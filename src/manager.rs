@@ -1,0 +1,1210 @@
+//! The Session Manager: group tree, filter, mouse selection and drag and drop.
+
+use std::collections::HashSet;
+
+use eframe::egui::{self, Color32, Sense, Stroke, StrokeKind, collapsing_header::CollapsingState};
+
+use crate::app::{Action, App};
+use crate::icons::{self, Look};
+
+/// Marks a drag of the selected sessions.
+struct Dragged;
+
+fn drop_target(ui: &egui::Ui, response: &egui::Response) -> bool {
+    if response.dnd_hover_payload::<Dragged>().is_some() {
+        let stroke = Stroke::new(1.5, ui.visuals().selection.stroke.color);
+        ui.painter()
+            .rect_stroke(response.rect, 3.0, stroke, StrokeKind::Inside);
+    }
+    response.dnd_release_payload::<Dragged>().is_some()
+}
+
+/// The tag chips of a host row from `x` on: thin outline; returns where the next thing starts.
+fn draw_tags(
+    painter: &egui::Painter,
+    session: &crate::config::Session,
+    mut x: f32,
+    rect: egui::Rect,
+    room: f32,
+    size: f32,
+) -> f32 {
+    for tag in session.tag_list() {
+        let look = crate::config::tag_look(&tag, false);
+        let c = look.border.gamma_multiply(look.opacity);
+        let g = painter.layout_no_wrap(
+            tag,
+            egui::FontId::proportional((look.font * size / 14.0).max(7.0)),
+            c,
+        );
+        let r = egui::Rect::from_min_size(
+            egui::pos2(x, rect.center().y - g.size().y / 2.0 - 1.0),
+            g.size() + egui::vec2(8.0, 2.0),
+        );
+        if r.right() > rect.right() - room - 40.0 {
+            break;
+        }
+        if let Some(f) = look.fill {
+            painter.rect_filled(r, 4.0, f.gamma_multiply(look.opacity));
+        }
+        painter.rect_stroke(r, 4.0, Stroke::new(1.0, c), egui::StrokeKind::Inside);
+        painter.galley(r.min + egui::vec2(4.0, 1.0), g, c);
+        x = r.right() + 5.0;
+    }
+    x
+}
+
+/// Tags in a column at the right edge, left edge not before `min_x`. Returns
+/// the left edge of what was (or would be) drawn; `right` when nothing fits.
+fn draw_tags_right(
+    painter: &egui::Painter,
+    session: &crate::config::Session,
+    right: f32,
+    rect: egui::Rect,
+    size: f32,
+    min_x: f32,
+    paint: bool,
+) -> f32 {
+    let mut items = Vec::new();
+    let mut total = 0.0;
+    for tag in session.tag_list() {
+        let look = crate::config::tag_look(&tag, false);
+        let c = look.border.gamma_multiply(look.opacity);
+        let g = painter.layout_no_wrap(
+            tag,
+            egui::FontId::proportional((look.font * size / 14.0).max(7.0)),
+            c,
+        );
+        let w = g.size().x + 8.0;
+        if right - total - w < min_x {
+            break;
+        }
+        total += w + 5.0;
+        items.push((g, look, c, w));
+    }
+    let mut x = right - total + 5.0;
+    let left = x;
+    if paint {
+        for (g, look, c, w) in items {
+            let r = egui::Rect::from_min_size(
+                egui::pos2(x, rect.center().y - g.size().y / 2.0 - 1.0),
+                egui::vec2(w, g.size().y + 2.0),
+            );
+            if let Some(f) = look.fill {
+                painter.rect_filled(r, 4.0, f.gamma_multiply(look.opacity));
+            }
+            painter.rect_stroke(r, 4.0, Stroke::new(1.0, c), egui::StrokeKind::Inside);
+            painter.galley(r.min + egui::vec2(4.0, 1.0), g, c);
+            x = r.right() + 5.0;
+        }
+    }
+    if total == 0.0 { right } else { left }
+}
+
+impl App {
+    pub fn manager(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        // The filter and the two buttons share one look: same height and
+        // corners.
+        const HEIGHT: f32 = 28.0;
+        ui.add_space(2.0);
+        ui.scope(|ui| {
+            let visuals = ui.visuals_mut();
+            for w in [
+                &mut visuals.widgets.inactive,
+                &mut visuals.widgets.hovered,
+                &mut visuals.widgets.active,
+            ] {
+                w.corner_radius = egui::CornerRadius::same(6);
+            }
+            // Bevelled: a lighter fill and a visible edge.
+            let edge = visuals
+                .widgets
+                .noninteractive
+                .bg_stroke
+                .color
+                .gamma_multiply(1.6);
+            visuals.widgets.inactive.bg_stroke = Stroke::new(1.5, edge);
+            visuals.widgets.hovered.bg_stroke = Stroke::new(1.5, edge);
+            visuals.widgets.inactive.weak_bg_fill =
+                visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.25);
+            visuals.extreme_bg_color = visuals.extreme_bg_color.gamma_multiply(0.9);
+            if self.settings.sessions_look.show_search {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.filter)
+                        .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
+                        .margin(egui::vec2(8.0, 6.0))
+                        .min_size(egui::vec2(0.0, HEIGHT))
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(2.0);
+            }
+            if self.settings.sessions_look.show_quick {
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                    let size = egui::vec2(width, HEIGHT);
+                    if ui
+                        .add(egui::Button::new(crate::lang::tr("+ Session")).min_size(size))
+                        .clicked()
+                    {
+                        actions.push(Action::New(String::new()));
+                    }
+                    if ui
+                        .add(egui::Button::new(crate::lang::tr("+ Group")).min_size(size))
+                        .on_hover_text(crate::lang::tr("Selected sessions go into the new group"))
+                        .clicked()
+                    {
+                        // Selected sessions go into the new group.
+                        let members = self.selected.iter().copied().collect();
+                        actions.push(Action::NewFolder(String::new(), members));
+                    }
+                });
+            }
+        });
+        // Tag filter chips: click to show only the sessions with that tag.
+        let mut all_tags: Vec<String> = self
+            .store
+            .sessions
+            .iter()
+            .flat_map(|s| s.tag_list())
+            .collect();
+        all_tags.sort();
+        all_tags.dedup();
+        if !all_tags.is_empty() && self.settings.sessions_look.tag_row {
+            ui.add_space(8.0);
+            let tags_id = ui.make_persistent_id("tags row open");
+            let tags_open = ui.data(|d| d.get_temp::<bool>(tags_id)).unwrap_or(true);
+            ui.horizontal(|ui| {
+                let head = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!(
+                            "{} {}",
+                            if tags_open { "▼" } else { "▶" },
+                            crate::lang::tr("TAGS")
+                        ))
+                        .strong(),
+                    )
+                    .sense(Sense::click()),
+                );
+                if head.clicked() {
+                    ui.data_mut(|d| d.insert_temp(tags_id, !tags_open));
+                }
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), Sense::hover());
+                ui.painter().line_segment(
+                    [rect.left_center(), rect.right_center()],
+                    Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+                );
+            });
+            if tags_open {
+                ui.horizontal_wrapped(|ui| {
+                    for tag in &all_tags {
+                        let c = crate::config::tag_color(tag);
+                        let on = self.tag_filter.as_deref() == Some(tag.as_str());
+                        let text = egui::RichText::new(tag).strong().color(if on {
+                            Color32::from_rgb(0x14, 0x16, 0x1c)
+                        } else {
+                            c.gamma_multiply(1.15)
+                        });
+                        let b = egui::Button::new(text)
+                            .fill(if on { c } else { c.gamma_multiply(0.25) })
+                            .stroke(Stroke::new(1.5, c))
+                            .corner_radius(7.0);
+                        if ui.add(b).clicked() {
+                            self.tag_filter = if on { None } else { Some(tag.clone()) };
+                        }
+                    }
+                });
+            }
+        }
+        // Below the buttons, so that selecting never shifts the tree.
+        if self.selected.len() > 1 {
+            ui.weak(format!("{} selected", self.selected.len()));
+        }
+        ui.add_space(6.0);
+
+        let filter = self.filter.trim().to_lowercase();
+        let visible: HashSet<usize> = self
+            .store
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                self.tag_filter
+                    .as_ref()
+                    .is_none_or(|t| s.tag_list().contains(t))
+                    && (filter.is_empty()
+                        || [&s.name, &s.host, &s.folder, &s.tags]
+                            .iter()
+                            .any(|v| v.to_lowercase().contains(&filter)))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let mut visible = visible;
+        {
+            let look = &self.settings.sessions_look;
+            let history: Vec<usize> = self
+                .store
+                .sessions
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.folder == "History")
+                .map(|(i, _)| i)
+                .collect();
+            // The newest are the last ones added; the older stay saved but hidden.
+            let keep = if look.show_history {
+                look.history_max as usize
+            } else {
+                0
+            };
+            let hidden = history.len().saturating_sub(keep);
+            for i in history.into_iter().take(hidden) {
+                visible.remove(&i);
+            }
+        }
+        let folders = self.store.all_folders();
+
+        // A bar of its own beside the list, not floating over the rows.
+        ui.spacing_mut().scroll.floating = false;
+        ui.spacing_mut().scroll.bar_inner_margin = 2.0;
+        egui::ScrollArea::vertical()
+            .id_salt(("sessions list", self.settings.sessions_look.width_rev))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.visuals_mut().indent_has_left_vline = self.settings.sessions_look.guide_lines;
+                ui.add_space(4.0);
+                let mut order = Vec::new();
+                let filtering = !filter.is_empty() || self.tag_filter.is_some();
+                let mut favorites: Vec<usize> = visible
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        self.store.sessions[i].favorite
+                            && self.settings.sessions_look.show_favorites
+                    })
+                    .collect();
+                favorites.sort_by_key(|&i| (self.store.sessions[i].name.to_lowercase(), i));
+                if !favorites.is_empty() {
+                    ui.label(
+                        egui::RichText::new(format!("★ {}", crate::lang::tr("FAVORITES")))
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                    for i in favorites {
+                        ui.push_id(("favorite", i), |ui| {
+                            self.session_row(ui, i, &folders, actions)
+                        });
+                    }
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(crate::lang::tr("ALL SESSIONS"))
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                }
+                self.tree(ui, "", &folders, &visible, filtering, &mut order, actions);
+                self.order = order;
+                if self.store.sessions.is_empty() && folders.is_empty() {
+                    ui.weak(crate::lang::tr("No sessions yet."));
+                    if ui
+                        .button(crate::lang::tr("Import PuTTY Sessions"))
+                        .clicked()
+                    {
+                        actions.push(Action::Import);
+                    }
+                }
+                // The empty space below: drop here to leave all groups.
+                let size = ui.available_size().max(egui::vec2(0.0, 30.0));
+                let rest = ui.allocate_response(size, Sense::click());
+                if rest.clicked() {
+                    self.clear_selection();
+                }
+                if self.settings.sessions_look.drag_drop && drop_target(ui, &rest) {
+                    let moved = self.selected.iter().copied().collect();
+                    actions.push(Action::Move(moved, String::new()));
+                }
+            });
+    }
+
+    /// Remembers whether a group is open (when that is on).
+    fn note_group(&mut self, folder: &str, open: bool) {
+        if !self.settings.sessions_look.remember_open {
+            return;
+        }
+        let closed = &mut self.settings.closed_groups;
+        let had = closed.iter().any(|f| f == folder);
+        if open && had {
+            closed.retain(|f| f != folder);
+        } else if !open && !had {
+            closed.push(folder.to_string());
+        } else {
+            return;
+        }
+        self.save_settings();
+    }
+
+    /// Opens a session in place of the tab that is active now.
+    fn open_in_active(&self, session: &crate::config::Session, actions: &mut Vec<Action>) {
+        let old = self.tabs.get(self.active).map(|t| t.id);
+        actions.push(Action::Connect(vec![session.clone()]));
+        if let Some(id) = old {
+            actions.push(Action::CloseTab(id));
+        }
+    }
+
+    fn click_session(&mut self, i: usize, modifiers: egui::Modifiers) {
+        let range = self.anchor.and_then(|anchor| {
+            let a = self.order.iter().position(|&x| x == anchor)?;
+            let b = self.order.iter().position(|&x| x == i)?;
+            Some(a.min(b)..=a.max(b))
+        });
+        match range {
+            Some(range) if modifiers.shift => {
+                self.selected = self.order[range].iter().copied().collect();
+            }
+            _ if modifiers.command => {
+                if !self.selected.remove(&i) {
+                    self.selected.insert(i);
+                }
+                self.anchor = Some(i);
+            }
+            _ => {
+                self.selected = [i].into();
+                self.anchor = Some(i);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tree(
+        &mut self,
+        ui: &mut egui::Ui,
+        parent: &str,
+        folders: &[String],
+        visible: &HashSet<usize>,
+        filtering: bool,
+        order: &mut Vec<usize>,
+        actions: &mut Vec<Action>,
+    ) {
+        let mut children: Vec<&String> = folders
+            .iter()
+            .filter(|f| match f.rsplit_once('/') {
+                Some((head, _)) => head == parent,
+                None => parent.is_empty(),
+            })
+            .collect();
+        match self.settings.sessions_look.group_sort {
+            0 => children.sort_by_key(|f| {
+                self.store
+                    .folders
+                    .iter()
+                    .position(|x| x == *f)
+                    .unwrap_or(usize::MAX)
+            }),
+            2 => children.sort_by_key(|f| {
+                let prefix = format!("{f}/");
+                let n = self
+                    .store
+                    .sessions
+                    .iter()
+                    .filter(|s| &s.folder == *f || s.folder.starts_with(&prefix))
+                    .count();
+                std::cmp::Reverse(n)
+            }),
+            _ => {}
+        }
+        let siblings: Vec<String> = children.iter().map(|f| (*f).clone()).collect();
+        for folder in children {
+            if folder == "History" && !self.settings.sessions_look.show_history {
+                continue;
+            }
+            let prefix = format!("{folder}/");
+            let has_match = visible.iter().any(|&i| {
+                let f = &self.store.sessions[i].folder;
+                f == folder || f.starts_with(&prefix)
+            });
+            if filtering && !has_match {
+                continue;
+            }
+            let name = folder.rsplit('/').next().unwrap_or(folder);
+            let chosen = self.store.icons.get(folder).map(|t| Look::parse(t));
+            let size = self.settings.list_font_size;
+            let icon_dir = icons::dir_of(&self.path);
+            let id = ui.make_persistent_id(("folder", folder));
+            let remembered_open = !(self.settings.sessions_look.remember_open
+                && self.settings.closed_groups.contains(folder));
+            let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, remembered_open);
+            let was_open = state.is_open();
+            if filtering {
+                state.set_open(true);
+            }
+            // The heading is tinted with the group's colour, when it has one.
+            let color = self
+                .store
+                .group_styles
+                .get(folder)
+                .and_then(crate::tabcolor::tab_color);
+            // A group named like a tag (PROD, TEST, DEV) takes its color.
+            let upper = name.to_uppercase();
+            let auto = crate::config::tag_def(&upper).map(|_| crate::config::tag_color(&upper));
+            let color = color.or(auto);
+            let count = self
+                .store
+                .sessions
+                .iter()
+                .filter(|s| &s.folder == folder || s.folder.starts_with(&prefix))
+                .count();
+            let back = ui.painter().add(egui::Shape::Noop);
+            ui.add_space(2.0);
+            let header = state.show_header(ui, |ui| {
+                ui.set_min_height(size + 10.0);
+                if self.settings.sessions_look.group_icons {
+                    match &chosen {
+                        Some(look) => look.show(ui, &icon_dir, size + 2.0),
+                        None => crate::kindicon::show(
+                            ui,
+                            crate::kindicon::kind_for_group(folder),
+                            color.unwrap_or(ui.visuals().text_color().gamma_multiply(0.75)),
+                            size + 2.0,
+                        ),
+                    }
+                }
+                ui.add(
+                    egui::Label::new(egui::RichText::new(name).size(size).strong())
+                        .selectable(false),
+                );
+                if self.settings.sessions_look.show_counts {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(count.to_string())
+                                .size(size - 2.0)
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    });
+                }
+            });
+            let (_, head, _) = header
+                .body(|ui| self.tree(ui, folder, folders, visible, filtering, order, actions));
+            if !filtering {
+                let open_now =
+                    CollapsingState::load_with_default_open(ui.ctx(), id, remembered_open)
+                        .is_open();
+                if open_now != was_open {
+                    if open_now && self.settings.sessions_look.auto_collapse {
+                        for other in siblings.iter().filter(|o| *o != folder) {
+                            let oid = ui.make_persistent_id(("folder", other));
+                            let mut st =
+                                CollapsingState::load_with_default_open(ui.ctx(), oid, true);
+                            st.set_open(false);
+                            st.store(ui.ctx());
+                            self.note_group(other, false);
+                        }
+                        ui.ctx().request_repaint();
+                    }
+                    self.note_group(folder, open_now);
+                }
+            }
+            {
+                let mut rect = head.response.rect;
+                rect.max.x = ui.max_rect().max.x;
+                let visuals = ui.visuals();
+                let fill = match color {
+                    Some(c) => c.gamma_multiply(self.settings.sessions_look.group_tint),
+                    None => visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.0),
+                };
+                ui.painter().set(
+                    back,
+                    egui::Shape::rect_filled(rect, self.settings.sessions_look.group_radius, fill),
+                );
+                ui.painter().rect_stroke(
+                    rect.shrink(0.5),
+                    7.0,
+                    Stroke::new(
+                        1.0,
+                        visuals
+                            .widgets
+                            .noninteractive
+                            .bg_stroke
+                            .color
+                            .gamma_multiply(1.5),
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().line_segment(
+                    [
+                        rect.left_top() + egui::vec2(7.0, 1.5),
+                        rect.right_top() + egui::vec2(-7.0, 1.5),
+                    ],
+                    Stroke::new(1.0, Color32::from_white_alpha(22)),
+                );
+                if let Some(c) = color {
+                    let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
+                    ui.painter().rect_filled(
+                        bar,
+                        egui::CornerRadius {
+                            nw: 6,
+                            sw: 6,
+                            ne: 0,
+                            se: 0,
+                        },
+                        c,
+                    );
+                }
+            }
+            // The whole row (not the arrow) toggles, takes drops and has a menu.
+            let mut rect = head.response.rect;
+            rect.min.x += size + 4.0;
+            rect.max.x = ui.max_rect().max.x;
+            let row = ui.interact(rect, id.with("row"), Sense::click());
+            if row.clicked() {
+                let mut state =
+                    CollapsingState::load_with_default_open(ui.ctx(), id, remembered_open);
+                state.toggle(ui);
+                state.store(ui.ctx());
+            }
+            if self.settings.sessions_look.drag_drop && drop_target(ui, &row) {
+                let moved = self.selected.iter().copied().collect();
+                actions.push(Action::Move(moved, folder.clone()));
+            }
+            row.context_menu(|ui| {
+                let shown = folder.rsplit('/').next().unwrap_or(folder).to_string();
+                crate::menu::header(ui, crate::menu::Mark::Icon("Group"), &shown, "");
+                if crate::iconset::button(ui, "New Session…", "New Session…", true).clicked() {
+                    actions.push(Action::New(folder.clone()));
+                }
+                if crate::iconset::button(ui, "New Subgroup", "New Subgroup…", true).clicked() {
+                    actions.push(Action::NewFolder(folder.clone(), Vec::new()));
+                }
+                if crate::iconset::button(ui, "Name and Icon", "Name and Icon…", true).clicked() {
+                    actions.push(Action::EditFolder(folder.clone()));
+                }
+                if crate::iconset::button(ui, "Name and Icon", "Group look settings…", true)
+                    .clicked()
+                {
+                    actions.push(Action::Options(crate::options::Page::SessionsPanel));
+                }
+                let mut new_icon: Option<Option<String>> = None;
+                crate::iconset::submenu(ui, "Name and Icon", &crate::lang::tr("Icon"), |ui| {
+                    let tint = chosen
+                        .as_ref()
+                        .map_or(Color32::from_rgb(0x8b, 0x94, 0x9e), |l| l.color);
+                    if ui.button(crate::lang::tr("Automatic (by name)")).clicked() {
+                        new_icon = Some(None);
+                        ui.close();
+                    }
+                    for (kind, label) in crate::kindicon::KINDS {
+                        ui.horizontal(|ui| {
+                            crate::kindicon::show(ui, kind, tint, 16.0);
+                            if ui.button(crate::lang::tr(label)).clicked() {
+                                new_icon = Some(Some(format!(
+                                    "kind:{kind} #{:02x}{:02x}{:02x}",
+                                    tint.r(),
+                                    tint.g(),
+                                    tint.b()
+                                )));
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+                if let Some(choice) = new_icon {
+                    match choice {
+                        Some(text) => {
+                            self.store.icons.insert(folder.clone(), text);
+                        }
+                        None => {
+                            self.store.icons.remove(folder);
+                        }
+                    }
+                    self.save();
+                }
+                if crate::iconset::button(ui, "Set Color", "Set Color…", true).clicked() {
+                    actions.push(Action::SetColor(crate::app::ColorTarget::Group(
+                        folder.clone(),
+                    )));
+                }
+                if crate::iconset::button(
+                    ui,
+                    "Login for All Sessions",
+                    "Login for All Sessions…",
+                    true,
+                )
+                .on_hover_text(crate::lang::tr(
+                    "One KeePass login (and login script) for every session in the group",
+                ))
+                .clicked()
+                {
+                    actions.push(Action::GroupLogin(folder.clone()));
+                }
+                if !self.settings.gateways.is_empty()
+                    && crate::iconset::button(
+                        ui,
+                        "Gateway for All Sessions",
+                        "Gateway for All Sessions…",
+                        true,
+                    )
+                    .on_hover_text(crate::lang::tr(
+                        "Send every session in the group through one gateway",
+                    ))
+                    .clicked()
+                {
+                    actions.push(Action::GroupGateway(folder.clone()));
+                }
+                if crate::iconset::danger(ui, "Delete Group", "Delete Group", true).clicked() {
+                    actions.push(Action::DeleteFolder(folder.clone()));
+                }
+            });
+        }
+
+        let mut here: Vec<usize> = visible
+            .iter()
+            .copied()
+            .filter(|&i| self.store.sessions[i].folder == parent)
+            .collect();
+        here.sort_by_key(|&i| (self.store.sessions[i].name.to_lowercase(), i));
+        match self.settings.sessions_look.sort {
+            1 => here.reverse(),
+            2 => here.sort_by_key(|&i| {
+                let host = self.store.sessions[i].host.to_lowercase();
+                match host.parse::<std::net::Ipv4Addr>() {
+                    Ok(a) => (0, u32::from(a), String::new(), i),
+                    Err(_) => (1, 0, host, i),
+                }
+            }),
+            3 => here.sort_by_key(|&i| {
+                std::cmp::Reverse(
+                    self.settings
+                        .last_connected
+                        .get(&self.store.sessions[i].name)
+                        .copied()
+                        .unwrap_or(0),
+                )
+            }),
+            4 => here.sort_by_key(|&i| !self.store.sessions[i].has_prod_tag()),
+            5 => here.sort(),
+            _ => {}
+        }
+        for i in here {
+            order.push(i);
+            self.session_row(ui, i, folders, actions);
+        }
+    }
+
+    /// One session as a row: colour stripe, status dot, name (cut with "…"
+    /// when long), and Connect / SFTP / Edit buttons while the pointer is on it.
+    fn session_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        i: usize,
+        folders: &[String],
+        actions: &mut Vec<Action>,
+    ) {
+        let session = self.store.sessions[i].clone();
+        let open = self.tabs.iter().any(|t| {
+            t.session.name == session.name && t.session.host == session.host && t.is_running()
+        });
+        let size = self.settings.list_font_size;
+        let selected = self.selected.contains(&i);
+        // A row of its own: status dot, name, the host on the right and
+        // the session's own colour as a bar at the left edge.
+        let width = ui.available_width();
+        let mut height =
+            size + match self.settings.sessions_look.density {
+                0 => 7.0,
+                2 => 20.0,
+                _ => 12.0,
+            } + self.settings.sessions_look.row_pad * 2.0;
+        let look_now = self.settings.sessions_look.clone();
+        let icon_room = if look_now.show_os_icon {
+            size + 6.0
+        } else {
+            0.0
+        };
+        let tag_room = if self.settings.tag_cfg.badge_in_tree {
+            session.tag_list().len() as f32 * 48.0
+        } else {
+            0.0
+        };
+        let name_width = (width - 34.0 - icon_room - tag_room - 84.0).max(40.0);
+        if look_now.wrap_names {
+            let mut job = egui::text::LayoutJob::simple(
+                session.name.clone(),
+                egui::FontId::proportional(size),
+                Color32::WHITE,
+                name_width,
+            );
+            job.wrap.max_rows = 3;
+            let lines = ui.painter().layout_job(job).size().y;
+            height = height.max(lines + 10.0);
+        }
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(width, height),
+            if look_now.drag_drop {
+                Sense::click_and_drag()
+            } else {
+                Sense::click()
+            },
+        );
+        ui.add_space(look_now.row_gap);
+        let hit = rect;
+        let rect = rect.shrink2(egui::vec2(look_now.row_margin, 0.0));
+        let _ = hit;
+        let status = if open { "connected" } else { "disconnected" };
+        let who = if session.user.is_empty() {
+            format!("{}:{}", session.host, session.port)
+        } else {
+            format!("{}@{}:{}", session.user, session.host, session.port)
+        };
+        let cipher_note = if session.is_ssh() {
+            let one = |sftp: bool, label: &str| {
+                crate::ssh::negotiated_cipher(&session, sftp)
+                    .map(|c| format!("\n{label}: {}", crate::ssh::cipher_short(&c)))
+                    .unwrap_or_default()
+            };
+            format!("{}{}", one(false, "SSH cipher"), one(true, "SFTP cipher"))
+        } else {
+            String::new()
+        };
+        let response =
+            response.on_hover_text(format!("{}\n{who} · {status}{cipher_note}", session.name));
+        let hover = response.hovered() || ui.rect_contains_pointer(rect);
+        if ui.is_rect_visible(rect) {
+            let visuals = ui.visuals();
+            let painter = ui.painter();
+            let rad = self.settings.sessions_look.row_radius;
+            if selected {
+                painter.rect_filled(rect, rad, visuals.selection.bg_fill);
+            } else if response.hovered() {
+                painter.rect_filled(rect, rad, visuals.widgets.hovered.weak_bg_fill);
+            } else if self.settings.sessions_look.row_bg_on {
+                let [r, g, b, a] = self.settings.sessions_look.row_bg;
+                painter.rect_filled(rect, rad, Color32::from_rgba_unmultiplied(r, g, b, a));
+            }
+            if self.settings.sessions_look.prod_highlight && session.has_prod_tag() {
+                let red = if self.settings.sessions_look.prod_color_on {
+                    let [r, g, b] = self.settings.sessions_look.prod_color;
+                    Color32::from_rgb(r, g, b)
+                } else {
+                    crate::config::tag_color("PROD")
+                };
+                let rad = self.settings.sessions_look.row_radius;
+                // A soft red glow around the row.
+                for (grow, alpha) in [(5.0, 14u8), (3.5, 26), (2.0, 44)] {
+                    painter.rect_stroke(
+                        rect.expand(grow),
+                        rad + grow,
+                        Stroke::new(
+                            1.5,
+                            Color32::from_rgba_unmultiplied(red.r(), red.g(), red.b(), alpha),
+                        ),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                painter.rect_filled(
+                    rect,
+                    rad,
+                    red.gamma_multiply(if selected { 0.18 } else { 0.28 }),
+                );
+                painter.rect_stroke(
+                    rect.shrink(0.5),
+                    rad,
+                    Stroke::new(1.5, red.gamma_multiply(0.95)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let own = !session.style.is_empty() && self.settings.sessions_look.color_stripe;
+            if let Some(color) = own
+                .then(|| crate::tabcolor::tab_color(&self.store.style_of(&session)))
+                .flatten()
+            {
+                let bar = egui::Rect::from_min_size(
+                    rect.min + egui::vec2(0.0, 4.0),
+                    egui::vec2(3.0, rect.height() - 8.0),
+                );
+                painter.rect_filled(bar, 1.5, color);
+            }
+            let text = if selected {
+                visuals.selection.stroke.color
+            } else {
+                visuals.text_color()
+            };
+            let weak = if selected {
+                text.gamma_multiply(0.75)
+            } else {
+                visuals.weak_text_color()
+            };
+            let dot = if self.settings.sessions_look.dot_right {
+                rect.right_center() - egui::vec2(12.0, 0.0)
+            } else {
+                rect.left_center() + egui::vec2(12.0, 0.0)
+            };
+            let dot_right = self.settings.sessions_look.dot_right;
+            if !self.settings.host_status {
+            } else if open {
+                painter.circle_filled(dot, 4.0, Color32::from_rgb(0x3f, 0xb9, 0x50));
+            } else {
+                painter.circle_stroke(dot, 3.5, Stroke::new(1.3, weak));
+            }
+            let font = egui::FontId::proportional(size);
+            let room = if hover {
+                84.0
+            } else if dot_right {
+                26.0
+            } else {
+                10.0
+            };
+            // The tags come first, then the name: thin outline, no fill.
+            let mut x = if dot_right {
+                rect.left() + 10.0
+            } else {
+                dot.x + 10.0
+            };
+            if self.settings.sessions_look.show_os_icon {
+                let isz = (size + 2.0 + self.settings.sessions_look.icon_delta).max(8.0);
+                let r = egui::Rect::from_min_size(
+                    egui::pos2(x, rect.center().y - isz / 2.0),
+                    egui::vec2(isz, isz),
+                );
+                crate::kindicon::draw(ui, r, crate::kindicon::kind_for_session(&session), weak);
+                x += isz + 4.0;
+            }
+            let tags_on = self.settings.tag_cfg.badge_in_tree;
+            let after = self.settings.sessions_look.tag_after;
+            let tags_right = self.settings.sessions_look.tags_right;
+            if tags_on && !after && !tags_right {
+                x = draw_tags(painter, &session, x, rect, room, size);
+            }
+            // Tags in an even column at the right edge, the host left of them.
+            let edge = rect.right() - if dot_right { 24.0 } else { 8.0 };
+            let mut right_edge = edge;
+            if tags_on && tags_right && !hover {
+                let min_x = x + 60.0;
+                right_edge = draw_tags_right(painter, &session, edge, rect, size, min_x, true);
+            }
+            let room = if tags_on && tags_right && !hover {
+                room + (edge - right_edge)
+            } else {
+                room
+            };
+            let avail = (rect.right() - x - room).max(20.0);
+            let job = if self.settings.sessions_look.wrap_names {
+                let mut j = egui::text::LayoutJob::simple(
+                    session.name.clone(),
+                    font.clone(),
+                    text,
+                    avail.min(name_width),
+                );
+                j.wrap.max_rows = 3;
+                j
+            } else {
+                let mut j = egui::text::LayoutJob::simple_singleline(
+                    session.name.clone(),
+                    font.clone(),
+                    text,
+                );
+                j.wrap = egui::text::TextWrapping::truncate_at_width(avail);
+                j
+            };
+            let name = painter.layout_job(job);
+            let name_pos = egui::pos2(x, rect.center().y - name.size().y / 2.0);
+            let name_right = name_pos.x + name.size().x;
+            painter.galley(name_pos, name, text);
+            let mut chip_x = name_right + 6.0;
+            if tags_on && tags_right && !hover && right_edge < edge {
+                draw_tags_right(painter, &session, edge, rect, size, x + 60.0, true);
+            }
+            if tags_on && after && !tags_right {
+                chip_x = draw_tags(painter, &session, chip_x, rect, room, size);
+            }
+            // The host, if there is room for it.
+            let look = &self.settings.sessions_look;
+            let who_host = match look.ip_format {
+                0 => session.host.clone(),
+                1 if !session.user.is_empty() => format!("{}@{}", session.user, session.host),
+                1 => session.host.clone(),
+                _ if !session.user.is_empty() => {
+                    format!("{}@{}:{}", session.user, session.host, session.port)
+                }
+                _ => format!("{}:{}", session.host, session.port),
+            };
+            let host = if session.is_local() || !look.show_address {
+                String::new()
+            } else if let Some(c) = (open && look.show_cipher)
+                .then(|| {
+                    crate::ssh::negotiated_cipher(&session, false)
+                        .or_else(|| crate::ssh::negotiated_cipher(&session, true))
+                })
+                .flatten()
+            {
+                format!("{} · {}", who_host, crate::ssh::cipher_short(&c))
+            } else {
+                who_host
+            };
+            let small = egui::FontId::monospace(look.host_font);
+            let host = painter.layout_no_wrap(host, small, weak);
+            let host_x = right_edge - if right_edge < edge { 6.0 } else { 0.0 } - host.size().x;
+            if !hover && host_x > chip_x + 8.0 {
+                painter.galley(
+                    egui::pos2(host_x, rect.center().y - host.size().y / 2.0),
+                    host,
+                    weak,
+                );
+            }
+        }
+        let mut button_hit = false;
+        if hover && self.settings.sessions_look.hover_buttons {
+            let side = 22.0;
+            for (n, (tip, color)) in [
+                ("Connect", Color32::from_rgb(0x42, 0x85, 0xf4)),
+                ("Open SFTP", Color32::from_rgb(0x1f, 0xb5, 0x9f)),
+                ("Properties", Color32::from_rgb(0x8d, 0x99, 0xb0)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let x = rect.right() - 6.0 - side * (3 - n) as f32 - 3.0 * (2 - n) as f32;
+                let b = egui::Rect::from_min_size(
+                    egui::pos2(x, rect.center().y - 9.0),
+                    egui::vec2(side - 4.0, 18.0),
+                );
+                let r = ui
+                    .interact(b, ui.scope_id().with(("row button", i, n)), Sense::click())
+                    .on_hover_text(crate::lang::tr(tip));
+                let p = ui.painter();
+                p.rect_filled(
+                    b,
+                    4.0,
+                    if r.hovered() {
+                        color
+                    } else {
+                        color.gamma_multiply(0.8)
+                    },
+                );
+                let c = b.center();
+                let white = Stroke::new(1.5, Color32::WHITE);
+                // A picked icon style (not the thin lines) draws its own icon.
+                let icons = crate::iconset::current(ui);
+                let key = ["Connect selected session", "Open SFTP", "Properties"][n];
+                let picked = (!crate::iconset::is_plain(&icons.style))
+                    .then(|| crate::iconset::icon(ui, &icons, key, true))
+                    .flatten();
+                if let Some(image) = picked {
+                    image.paint_at(ui, egui::Rect::from_center_size(c, egui::Vec2::splat(14.0)));
+                } else {
+                    match n {
+                        0 => p.add(egui::Shape::convex_polygon(
+                            vec![
+                                c + egui::vec2(-3.0, -4.5),
+                                c + egui::vec2(4.5, 0.0),
+                                c + egui::vec2(-3.0, 4.5),
+                            ],
+                            Color32::WHITE,
+                            Stroke::NONE,
+                        )),
+                        1 => {
+                            p.line_segment(
+                                [c + egui::vec2(-2.5, 4.0), c + egui::vec2(-2.5, -4.0)],
+                                white,
+                            );
+                            p.line_segment(
+                                [c + egui::vec2(-5.0, -1.5), c + egui::vec2(-2.5, -4.0)],
+                                white,
+                            );
+                            p.line_segment(
+                                [c + egui::vec2(-0.0, -1.5), c + egui::vec2(-2.5, -4.0)],
+                                white,
+                            );
+                            p.line_segment(
+                                [c + egui::vec2(2.5, -4.0), c + egui::vec2(2.5, 4.0)],
+                                white,
+                            );
+                            p.line_segment(
+                                [c + egui::vec2(0.0, 1.5), c + egui::vec2(2.5, 4.0)],
+                                white,
+                            );
+                            p.line_segment(
+                                [c + egui::vec2(5.0, 1.5), c + egui::vec2(2.5, 4.0)],
+                                white,
+                            );
+                            p.add(egui::Shape::Noop)
+                        }
+                        _ => {
+                            p.line_segment(
+                                [c + egui::vec2(-4.0, 4.0), c + egui::vec2(3.5, -3.5)],
+                                white,
+                            );
+                            p.add(egui::Shape::Noop)
+                        }
+                    };
+                }
+                if r.clicked() {
+                    button_hit = true;
+                    match n {
+                        0 => actions.push(Action::Connect(vec![session.clone()])),
+                        1 => actions.push(Action::Files(session.clone())),
+                        _ => actions.push(Action::Edit(i)),
+                    }
+                }
+            }
+        }
+        if response.clicked() && !button_hit {
+            let modifiers = ui.input(|input| input.modifiers);
+            self.click_session(i, modifiers);
+            if look_now.single_click == 1 && !modifiers.shift && !modifiers.command {
+                self.open_in_active(&session, actions);
+            }
+        }
+        // Acting on an unselected row selects just that row.
+        if (response.secondary_clicked() || response.drag_started()) && !self.selected.contains(&i)
+        {
+            self.selected = [i].into();
+            self.anchor = Some(i);
+        }
+        if response.dragged() {
+            response.dnd_set_drag_payload(Dragged);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        if response.double_clicked() && !button_hit && look_now.single_click == 0 {
+            match self.settings.sessions_look.dblclick {
+                1 => actions.push(Action::Files(session.clone())),
+                2 => actions.push(Action::Edit(i)),
+                3 => self.open_in_active(&session, actions),
+                _ => actions.push(Action::Connect(vec![session.clone()])),
+            }
+        }
+        response.context_menu(|ui| self.session_menu(ui, i, folders, actions));
+    }
+
+    fn session_menu(
+        &self,
+        ui: &mut egui::Ui,
+        clicked: usize,
+        folders: &[String],
+        actions: &mut Vec<Action>,
+    ) {
+        let selected: Vec<usize> = self.selected.iter().copied().collect();
+        let sessions: Vec<_> = selected
+            .iter()
+            .filter_map(|&i| self.store.sessions.get(i).cloned())
+            .collect();
+        let many = selected.len() > 1;
+        if let Some(s) = self.store.sessions.get(clicked).filter(|_| !many) {
+            let dot = crate::tabcolor::tab_color(&self.store.style_of(s))
+                .unwrap_or(ui.visuals().weak_text_color());
+            let detail = if s.user.is_empty() {
+                s.host.clone()
+            } else {
+                format!("{}@{}", s.user, s.host)
+            };
+            crate::menu::header_sub(
+                ui,
+                crate::menu::Mark::Dot(dot),
+                &s.name,
+                &detail,
+                &crate::lang::tr("Session Actions"),
+            );
+        }
+        let connect = if many {
+            format!("Connect {} Sessions", selected.len())
+        } else {
+            "Connect".into()
+        };
+        if crate::iconset::button(ui, "Connect selected session", &connect, true).clicked() {
+            actions.push(Action::Connect(sessions.clone()));
+        }
+        if !many {
+            if crate::iconset::button(ui, "Open SFTP", "Open SFTP", true).clicked()
+                && let Some(s) = sessions.first()
+            {
+                actions.push(Action::Files(s.clone()));
+            }
+            if crate::iconset::button(ui, "Properties", "Host settings…", true).clicked() {
+                actions.push(Action::Edit(clicked));
+            }
+            if sessions.first().is_some_and(crate::config::Session::is_ssh)
+                && crate::iconset::button(ui, "Lock xTemir", "Install SSH key on server…", true)
+                    .on_hover_text(crate::lang::tr(
+                        "Makes a key for xTemir and puts it on the server (like ssh-copy-id). \
+                         The password is asked once.",
+                    ))
+                    .clicked()
+            {
+                actions.push(Action::InstallKey(clicked));
+            }
+            let fav = s_favorite(&self.store.sessions, clicked);
+            if crate::menu::Item::new("", crate::lang::tr("Favorite"))
+                .radio(fav)
+                .show(ui)
+                .clicked()
+            {
+                actions.push(Action::Favorite(clicked));
+            }
+            if crate::iconset::button(ui, "Duplicate", "Duplicate…", true).clicked() {
+                actions.push(Action::Duplicate(clicked));
+            }
+            if crate::iconset::button(ui, "Set Color", "Set Color…", true).clicked() {
+                actions.push(Action::SetColor(crate::app::ColorTarget::Session(clicked)));
+            }
+            if crate::iconset::button(ui, "Add Tag", "Add tag…", true).clicked() {
+                actions.push(Action::AddTag(clicked));
+            }
+        }
+        let running = selected.iter().any(|&i| {
+            self.store.sessions.get(i).is_some_and(|s| {
+                self.tabs
+                    .iter()
+                    .any(|t| t.session.name == s.name && t.session.host == s.host && t.is_running())
+            })
+        });
+        if crate::iconset::button(ui, "Disconnect", "Disconnect", running).clicked() {
+            actions.push(Action::DisconnectSessions(selected.clone()));
+        }
+        crate::menu::separator(ui);
+        if crate::iconset::button(ui, "Group Selected", "Group Selected…", true).clicked() {
+            actions.push(Action::NewFolder(String::new(), selected.clone()));
+        }
+        crate::iconset::submenu(ui, "Move to", &crate::lang::tr("Move to"), |ui| {
+            if ui.button(crate::lang::tr("(no group)")).clicked() {
+                actions.push(Action::Move(selected.clone(), String::new()));
+            }
+            for folder in folders {
+                if crate::iconset::button(ui, "Group", folder, true).clicked() {
+                    actions.push(Action::Move(selected.clone(), folder.clone()));
+                }
+            }
+        });
+        crate::menu::separator(ui);
+        if crate::iconset::danger(ui, "Delete", "Delete…", true).clicked() {
+            actions.push(Action::Delete(selected));
+        }
+    }
+}
+
+fn s_favorite(sessions: &[crate::config::Session], i: usize) -> bool {
+    sessions.get(i).is_some_and(|s| s.favorite)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icons_exist_in_the_built_in_fonts() {
+        use skrifa::MetadataProvider;
+
+        let definitions = egui::FontDefinitions::default();
+        let fonts = &definitions.families[&egui::FontFamily::Proportional];
+        let missing: Vec<&&str> = crate::icons::GLYPHS
+            .iter()
+            .chain(&["⬆", "⟳", "➡", "⬅", "📄", "×"])
+            .filter(|s| {
+                let c = s.chars().next().unwrap_or(' ');
+                !fonts.iter().any(|name| {
+                    let data = &definitions.font_data[name];
+                    skrifa::FontRef::from_index(AsRef::<[u8]>::as_ref(&*data.font), data.index)
+                        .is_ok_and(|font| font.charmap().map(c).is_some())
+                })
+            })
+            .collect();
+        assert!(missing.is_empty(), "missing glyphs: {missing:?}");
+    }
+}

@@ -1,0 +1,81 @@
+[package]
+name = "xTemir"
+version = "0.6.72"
+edition = "2024"
+rust-version = "1.95"
+description = "Tabbed SSH session manager for Windows and Linux"
+license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
+license-file = "LICENSE"
+
+[dependencies]
+sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
+alacritty_terminal = "0.26"
+anyhow = "1"
+argon2 = "0.6.0"
+base64 = "0.23.1"
+chacha20poly1305 = "0.11.0"
+chrono = "0.4"
+directories = "6"
+eframe = { version = "0.38", default-features = false, features = [
+    "clipboard",
+    "default_fonts",
+    "glow",
+    "links",
+    "wayland",
+    "wgpu",
+    "x11",
+] }
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+egui_extras = { version = "0.38", default-features = false, features = ["file", "image", "svg"] }
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+fontdb = "0.24.0"
+getrandom = "0.4.4"
+hmac = "0.13"
+sha1 = "0.11"
+sha2 = "0.11"
+keepass = { version = "0.18", features = ["save_kdbx4"] }
+portable-pty = "0.9"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+serialport = { version = "4", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+skrifa = "0.49.0"
+toml = "0.8"
+trash = "5.4.0"
+uuid = "1"
+zeroize = "1.9.2"
+pelite = { version = "0.10.0", default-features = false, features = ["std"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+ssh-key = { version = "0.6", default-features = false, features = ["ed25519", "rsa", "encryption", "std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+aes = "0.8"
+cbc = "0.1"
+suppaftp = { version = "13.1.0", default-features = false, features = ["rustls-ring"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+tray-icon = { version = "0.28.0", default-features = false }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+winreg = "0.55"
+
+[target."cfg(unix)".dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# Password hashing is far too slow without optimisation.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.rust-argon2]
+opt-level = 3
+[profile.dev.package.blake2b_simd]
+opt-level = 3
+
+[build-dependencies]
+winresource = "0.1.34"
