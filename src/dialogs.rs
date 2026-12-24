@@ -357,7 +357,8 @@ impl App {
                         });
                         let max_height = (ui.ctx().content_rect().height() - 330.0).clamp(120.0, 600.0);
                         let ssh_now = draft.is_ssh();
-                        if !ssh_now && matches!(*tab, 1 | 2) {
+                        let rdp_now = draft.protocol == "rdp";
+                        if !ssh_now && (!rdp_now && matches!(*tab, 1 | 2) || rdp_now && *tab == 1) {
                             *tab = 0;
                         }
                         ui.horizontal_top(|ui| {
@@ -365,6 +366,8 @@ impl App {
                             ui.set_width(190.0);
                             let pages: &[(u8, &str)] = if ssh_now {
                                 &[(0, "General & Connection"), (5, "Tags & Environment"), (3, "Appearance"), (1, "SFTP"), (2, "Advanced")]
+                            } else if rdp_now {
+                                &[(0, "General & Connection"), (5, "Tags & Environment"), (3, "Appearance"), (2, "Advanced")]
                             } else {
                                 &[(0, "General & Connection"), (5, "Tags & Environment"), (3, "Appearance")]
                             };
@@ -490,7 +493,7 @@ let (ssh, serial, local) =
                             (draft.is_ssh(), draft.is_serial(), draft.is_local());
                         let mut browse_key = false;
                         // Other protocols have no SFTP and Advanced pages.
-                        if !ssh && (*tab == 1 || *tab == 2) {
+                        if !ssh && (*tab == 1 || *tab == 2 && draft.protocol != "rdp") {
                             *tab = 0;
                         }
                         let tab_now = *tab;
@@ -800,6 +803,8 @@ let (ssh, serial, local) =
                             });
 
                         }
+                        } else if tab_now == 2 && draft.protocol == "rdp" {
+                            crate::rdpbar::advanced_ui(ui, &mut draft.rdp);
                         } else if tab_now == 1 {
                         if draft.is_ssh() {
                                 ui.add_space(6.0);

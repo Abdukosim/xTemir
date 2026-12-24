@@ -7,21 +7,19 @@
 //! `kind: u8, length: u32 (little endian), payload`.
 //!
 //! plugin -> xTemir: 0 token, 1 size (w u16, h u16), 2 rectangle (x, y, w, h
-//! u16, then RGBA bytes), 3 status text, 4 ended (text), 5 needs a password,
-//! 6 connection numbers (see below).
+//! u16, then RGBA bytes), 3 status text, 4 ended (text), 5 needs a password.
 //!
 //! xTemir -> plugin: 10 key (pressed u8, key name), 11 modifiers (bit 1 ctrl,
 //! 2 alt, 4 shift), 12 mouse move (x, y u16 in remote pixels), 13 mouse button
 //! (pressed u8, button u8: 0 left, 1 right, 2 middle, 3 and 4 extra), 14 wheel
 //! (vertical u8, units i16), 15 Ctrl+Alt+Del, 16 password (text), 17 close,
-//! 18 release all keys, 19 speed (0 low, 1 medium, 2 quality), 20 tap (key name),
-//! 21 switches (bit 1 no wallpaper, 2 no audio, 4 no animations and effects:
-//! sent, before 19, when the user changes the speed profile of the bar; the
-//! plugin connects again once, and only if speed or switches differ), 22 mute (u8),
-//! 23 clipboard sync (u8), 24 special keys (0 Win+L, 1 Alt+Tab).
-//!
-//! plugin -> xTemir, also: 6 connection numbers (round trip ms u32, or
-//! `u32::MAX` when unknown; then the protocol text, e.g. `RDP 10 / H.264`).
+//! 18 release all keys, 19 speed profile (0 low, 1 medium, 2 quality, 3 custom;
+//! sent last: the plugin connects again, once, when it or the switches before
+//! it differ from what it uses), 20 tap (key name), 21 switches that are on
+//! (1 wallpaper, 2 animations, 4 shadows, 8 smoothing, 16 32-bit colour,
+//! 32 themes), 22 clipboard on/off for now (u8), 23 clipboard in the
+//! connection (u8), 24 special keys (0 Win+L, 1 Alt+Tab), 25 folder to share
+//! (text, empty = none).
 //!
 //! What happens is written to `xtemir-frames.log` in the temp folder.
 
@@ -33,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Event, EventFilter, PointerButton, Sense, TextureOptions, vec2};
 
-use crate::rdpbar::{BarEvent, Effective, Env, RdpBar, RdpProfile, Scale, SpecialKey, Telemetry};
+use crate::rdpbar::{BarEvent, Env, RdpBar, RdpProfile, Scale, SpecialKey};
 
 const MAX_PAYLOAD: usize = 64 << 20;
 
@@ -47,28 +45,17 @@ pub fn log(text: &str) {
     }
 }
 
-/// Bits of message 21: 1 no wallpaper, 2 no audio, 4 no animations or effects.
-fn switch_bits(e: Effective) -> u8 {
-    u8::from(e.wallpaper_off) | u8::from(e.audio_off) << 1 | u8::from(e.effects_off) << 2
-}
-
-/// The speed byte of message 19 for a profile: 0 low, 1 medium, 2 quality.
-fn speed_byte(e: Effective) -> u8 {
-    match u8::from(e.wallpaper_off) + u8::from(e.audio_off) + u8::from(e.effects_off) {
-        0 => 2,
-        3 => 0,
-        _ => 1,
-    }
-}
-
 /// Environment for the plugin at start, so that it connects once with the
-/// profile of the host: `XTEMIR_RDP_SPEED` (0, 1, 2) and `XTEMIR_RDP_FX`
-/// (the bits of message 21).
+/// profile of the host: `XTEMIR_RDP_SPEED` and `XTEMIR_RDP_FX` (see the
+/// messages 19 and 21), `XTEMIR_RDP_CLIP` (0 or 1) and `XTEMIR_RDP_DRIVE`
+/// (the folder to share, or nothing).
 pub fn profile_env(profile: &RdpProfile) -> Vec<(String, String)> {
-    let e = profile.effective(None, None);
+    let spec = profile.spec();
     vec![
-        ("XTEMIR_RDP_SPEED".into(), speed_byte(e).to_string()),
-        ("XTEMIR_RDP_FX".into(), switch_bits(e).to_string()),
+        ("XTEMIR_RDP_SPEED".into(), spec.speed.to_string()),
+        ("XTEMIR_RDP_FX".into(), spec.bits.to_string()),
+        ("XTEMIR_RDP_CLIP".into(), u8::from(profile.clipboard).to_string()),
+        ("XTEMIR_RDP_DRIVE".into(), profile.shared_folder().unwrap_or_default()),
     ]
 }
 
@@ -88,11 +75,6 @@ struct Shared {
     ended: Option<String>,
     need_password: bool,
     connected: bool,
-    rtt_ms: Option<u32>,
-    codec: String,
-    /// Bytes of picture data and number of updates received so far.
-    bytes: u64,
-    updates: u64,
 }
 
 #[derive(Default)]
@@ -102,8 +84,6 @@ struct View {
     mods: u8,
     had_focus: bool,
     bar: Option<RdpBar>,
-    stats: Option<(Instant, u64, u64)>,
-    telemetry: Telemetry,
     fullscreen: bool,
     /// Visible part of the picture, 0..1 (when it is shown larger than the tab).
     uv: Option<egui::Rect>,
@@ -277,8 +257,6 @@ impl Frames {
                         Some((a, b, c, d)) => (a.min(x), b.min(y), c.max(x + w), d.max(y + h)),
                         None => (x, y, x + w, y + h),
                     });
-                    s.bytes += body.len() as u64;
-                    s.updates += 1;
                     rects += 1;
                     if rects == 1 {
                         log("first rectangle received");
@@ -290,11 +268,6 @@ impl Frames {
                     log(&format!("ended: {text}"));
                     s.ended = Some(text);
                     break;
-                }
-                6 => {
-                    let rtt = body.get(0..4).map_or(u32::MAX, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-                    s.rtt_ms = (rtt != u32::MAX).then_some(rtt);
-                    s.codec = String::from_utf8_lossy(body.get(4..).unwrap_or(&[])).into_owned();
                 }
                 5 => {
                     s.need_password = true;
@@ -426,30 +399,8 @@ impl Frames {
         ui.painter().rect_filled(avail, 0.0, Color32::BLACK);
         ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
 
-        // Numbers for the bar: the speed and rate of the picture data.
-        {
-            let (bytes, updates, rtt_ms, codec) = {
-                let s = lock(&self.shared);
-                (s.bytes, s.updates, s.rtt_ms, s.codec.clone())
-            };
-            let now = Instant::now();
-            match view.stats {
-                None => view.stats = Some((now, bytes, updates)),
-                Some((at, b0, u0)) => {
-                    let secs = now.duration_since(at).as_secs_f32();
-                    if secs >= 1.0 {
-                        view.telemetry.mbps = Some((bytes - b0) as f32 * 8.0 / secs / 1e6);
-                        view.telemetry.fps = Some(((updates - u0) as f32 / secs).min(60.0));
-                        view.stats = Some((now, bytes, updates));
-                    }
-                }
-            }
-            view.telemetry.rtt_ms = rtt_ms;
-            view.telemetry.codec = if codec.is_empty() { "RDP".into() } else { codec };
-        }
-        let telemetry = view.telemetry.clone();
         let bar = view.bar.as_mut()?;
-        let events = bar.show(ui.ctx(), avail, &telemetry);
+        let events = bar.show(ui.ctx(), avail);
         let mut saved = None;
         let mut shot = false;
         for event in events {
@@ -461,17 +412,13 @@ impl Frames {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(full));
                     }
                 }
-                BarEvent::Clipboard(on) => self.send(23, &[u8::from(on)]),
-                BarEvent::Mute(on) => self.send(22, &[u8::from(on)]),
+                BarEvent::Clipboard(on) => self.send(22, &[u8::from(on)]),
                 BarEvent::Keys(SpecialKey::CtrlAltDel) => self.send(15, &[]),
                 BarEvent::Keys(SpecialKey::WinL) => self.send(24, &[0]),
                 BarEvent::Keys(SpecialKey::AltTab) => self.send(24, &[1]),
                 BarEvent::Screenshot => shot = true,
                 BarEvent::Disconnect => self.send(17, &[]),
-                BarEvent::Profile(p) => {
-                    // The user chose a profile: connect again with it.
-                    self.send_profile(p.effective(telemetry.mbps, telemetry.rtt_ms));
-                }
+                BarEvent::Apply(p) => self.send_profile(&p),
                 BarEvent::SaveProfile(p) => saved = Some(p),
             }
         }
@@ -507,13 +454,14 @@ impl Frames {
         saved
     }
 
-    /// Sends the speed and the switches of the profile to the plugin.
-    fn send_profile(&self, e: Effective) {
-        let speed = speed_byte(e);
-        // The switches first: the speed message makes the plugin connect
-        // again with both (once, and only when something differs).
-        self.send(21, &[switch_bits(e)]);
-        self.send(19, &[speed]);
+    /// Tells the plugin the profile. The speed goes last: it makes the
+    /// plugin connect again (once) when anything differs.
+    fn send_profile(&self, p: &RdpProfile) {
+        let spec = p.spec();
+        self.send(21, &[spec.bits]);
+        self.send(23, &[u8::from(p.clipboard)]);
+        self.send(25, p.shared_folder().unwrap_or_default().as_bytes());
+        self.send(19, &[spec.speed]);
     }
 
     /// Saves the screen as a PNG in the pictures folder (or the temp folder).

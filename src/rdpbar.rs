@@ -31,122 +31,157 @@ const GREEN: Color32 = Color32::from_rgb(0xa3, 0xbe, 0x8c);
 
 const ICON: f32 = 16.0;
 const STROKE: f32 = 1.6;
-const BAR_H: f32 = 34.0;
+const BAR_H: f32 = 32.0;
 const HANDLE_H: f32 = 5.0;
 /// Where the bar sits (below the top edge of the picture) when it is shown.
 const TOP_GAP: f32 = 8.0;
 const TOAST_FOR: Duration = Duration::from_millis(2600);
 
 /// Speed and quality profile of the connection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Speed {
-    /// Chosen from the measured speed and latency.
+    /// Slowest links: 16-bit colour, lossy, nothing decorative.
     #[default]
-    Auto,
-    Lan,
-    Broadband,
-    LowWan,
-    Manual,
+    Low,
+    Medium,
+    Quality,
+    /// The switches below, chosen by hand.
+    Custom,
 }
 
 impl Speed {
-    pub const ALL: [Speed; 5] = [
-        Speed::Auto,
-        Speed::Lan,
-        Speed::Broadband,
-        Speed::LowWan,
-        Speed::Manual,
-    ];
+    pub const ALL: [Speed; 4] = [Speed::Low, Speed::Medium, Speed::Quality, Speed::Custom];
 
     pub fn label(self) -> &'static str {
         match self {
-            Speed::Auto => "Auto-detect",
-            Speed::Lan => "LAN (10 Mbps+)",
-            Speed::Broadband => "Broadband (2–10 Mbps)",
-            Speed::LowWan => "Low-speed WAN (< 2 Mbps)",
-            Speed::Manual => "Manual",
+            Speed::Low => "Low",
+            Speed::Medium => "Medium",
+            Speed::Quality => "Quality",
+            Speed::Custom => "Custom",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Speed::Low => "Slow links: 16-bit colour, no effects",
+            Speed::Medium => "16-bit colour with themes",
+            Speed::Quality => "32-bit colour, smooth fonts",
+            Speed::Custom => "Choose each switch yourself",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Speed::Low => "low",
+            Speed::Medium => "medium",
+            Speed::Quality => "quality",
+            Speed::Custom => "custom",
+        }
+    }
+
+    fn parse(text: &str) -> Speed {
+        match text {
+            "medium" => Speed::Medium,
+            "quality" => Speed::Quality,
+            "custom" => Speed::Custom,
+            _ => Speed::Low,
         }
     }
 }
 
-/// What is saved for a host: the profile and the manual switches.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+impl Serialize for Speed {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.key())
+    }
+}
+
+impl<'de> Deserialize<'de> for Speed {
+    /// Unknown words (from older versions) become `Low`.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Speed::parse(&String::deserialize(d)?))
+    }
+}
+
+/// What is saved for a host: the profile, the switches of `Custom`, and what
+/// is shared with the remote side. Shown in the session's Advanced page and
+/// in the bar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RdpProfile {
     pub speed: Speed,
-    /// Used when `speed` is `Manual`.
-    pub disable_wallpaper: bool,
-    pub disable_audio: bool,
-    pub disable_effects: bool,
+    // Used when `speed` is `Custom`: what is switched on.
+    pub wallpaper: bool,
+    pub animations: bool,
+    /// Shadows and other cursor and window effects.
+    pub shadows: bool,
+    /// Font smoothing and desktop composition.
+    pub smoothing: bool,
+    /// 32-bit colour (otherwise 16).
+    pub depth32: bool,
+    /// Copy and paste of text and files.
+    pub clipboard: bool,
+    /// Share a local folder with the remote side (file transfer).
+    pub drive: bool,
+    /// The folder; empty is the Downloads folder.
+    pub drive_path: String,
 }
 
-/// What the connection has to switch off.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Effective {
-    pub wallpaper_off: bool,
-    pub audio_off: bool,
-    /// Menu and window animations, font smoothing, composition.
-    pub effects_off: bool,
-}
-
-impl RdpProfile {
-    /// The switches this profile gives. `Auto` looks at the measured speed
-    /// (`mbps`) and delay (`rtt_ms`); with no measurement yet it takes the
-    /// quiet default. A running connection is only changed by the user, never
-    /// by a new measurement (changing it means connecting again).
-    pub fn effective(&self, mbps: Option<f32>, rtt_ms: Option<u32>) -> Effective {
-        match self.speed {
-            Speed::Lan => Effective::default(),
-            Speed::Broadband => Effective {
-                wallpaper_off: true,
-                effects_off: true,
-                ..Effective::default()
-            },
-            Speed::LowWan => Effective {
-                wallpaper_off: true,
-                audio_off: true,
-                effects_off: true,
-            },
-            Speed::Manual => Effective {
-                wallpaper_off: self.disable_wallpaper,
-                audio_off: self.disable_audio,
-                effects_off: self.disable_effects,
-            },
-            Speed::Auto => {
-                // Without a measurement: the quiet default (no wallpaper, no
-                // animations or effects; audio stays on).
-                let base = Effective {
-                    wallpaper_off: true,
-                    effects_off: true,
-                    ..Effective::default()
-                };
-                let slow = mbps.is_some_and(|m| m < 2.0) || rtt_ms.is_some_and(|r| r > 250);
-                let fast = mbps.is_some_and(|m| m >= 10.0) && rtt_ms.is_none_or(|r| r <= 100);
-                if slow {
-                    RdpProfile {
-                        speed: Speed::LowWan,
-                        ..Self::default()
-                    }
-                    .effective(None, None)
-                } else if fast {
-                    Effective::default()
-                } else {
-                    base
-                }
-            }
+impl Default for RdpProfile {
+    fn default() -> Self {
+        Self {
+            speed: Speed::Low,
+            wallpaper: false,
+            animations: false,
+            shadows: false,
+            smoothing: false,
+            depth32: false,
+            clipboard: true,
+            drive: false,
+            drive_path: String::new(),
         }
     }
 }
 
-/// Live numbers of the connection, given by the caller each frame.
-#[derive(Clone, Debug, Default)]
-pub struct Telemetry {
-    pub rtt_ms: Option<u32>,
-    pub mbps: Option<f32>,
-    pub fps: Option<f32>,
-    /// For example `RDP 10 / H.264`.
-    pub codec: String,
+/// What the plugin is told: the speed byte (0 low, 1 medium, 2 quality,
+/// 3 custom) and the switches that are on: 1 wallpaper, 2 animations,
+/// 4 shadows and cursor effects, 8 font smoothing and composition,
+/// 16 32-bit colour, 32 themes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spec {
+    pub speed: u8,
+    pub bits: u8,
+}
+
+impl RdpProfile {
+    pub fn spec(&self) -> Spec {
+        match self.speed {
+            Speed::Low => Spec { speed: 0, bits: 0 },
+            Speed::Medium => Spec { speed: 1, bits: 32 },
+            Speed::Quality => Spec { speed: 2, bits: 8 | 16 | 32 },
+            Speed::Custom => Spec {
+                speed: 3,
+                bits: u8::from(self.wallpaper)
+                    | u8::from(self.animations) << 1
+                    | u8::from(self.shadows) << 2
+                    | u8::from(self.smoothing) << 3
+                    | u8::from(self.depth32) << 4
+                    | 32,
+            },
+        }
+    }
+
+    /// The folder to share, if file transfer is on.
+    pub fn shared_folder(&self) -> Option<String> {
+        if !self.drive {
+            return None;
+        }
+        let path = self.drive_path.trim();
+        if !path.is_empty() {
+            return Some(path.to_string());
+        }
+        directories::UserDirs::new()
+            .and_then(|d| d.download_dir().map(|p| p.display().to_string()))
+    }
 }
 
 /// The environment of a host, from its tags.
@@ -256,14 +291,13 @@ impl SpecialKey {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BarEvent {
     Scale(Scale),
+    /// Copy and paste on or off for the running connection.
     Clipboard(bool),
-    /// `true` = muted.
-    Mute(bool),
     Keys(SpecialKey),
     Screenshot,
     Disconnect,
-    /// The profile changed: apply it to the running connection.
-    Profile(RdpProfile),
+    /// "Apply": connect again with this profile.
+    Apply(RdpProfile),
     /// "Save to Host Settings": keep the profile in the session.
     SaveProfile(RdpProfile),
 }
@@ -274,7 +308,7 @@ enum Open {
     Env,
     Scale,
     Keys,
-    Perf,
+    Conn,
 }
 
 /// The state of the bar of one RDP tab.
@@ -282,11 +316,14 @@ pub struct RdpBar {
     id: Id,
     host: String,
     env: Option<Env>,
+    /// What the boxes edit.
     pub profile: RdpProfile,
+    /// What the running connection uses.
+    applied: RdpProfile,
     pub pinned: bool,
     pub scale: Scale,
-    pub clipboard: bool,
-    pub muted: bool,
+    /// Clipboard on or off for now (only when the connection has it).
+    pub clip_on: bool,
     open: Open,
     toast: Option<(String, Instant)>,
     /// Where the bar and the box are, so that clicks there stay out of the
@@ -296,17 +333,17 @@ pub struct RdpBar {
 
 impl RdpBar {
     /// `host` is shown as is, for example `win-srv-01 (10.10.4.7)`;
-    /// `profile` is the one saved for the host.
+    /// `profile` is the one saved for the host (the connection started with it).
     pub fn new(id: Id, host: impl Into<String>, env: Option<Env>, profile: RdpProfile) -> Self {
         Self {
             id,
             host: host.into(),
             env,
+            applied: profile.clone(),
+            clip_on: profile.clipboard,
             profile,
             pinned: true,
             scale: Scale::Fit,
-            clipboard: true,
-            muted: false,
             open: Open::None,
             toast: None,
             covered: Vec::new(),
@@ -328,70 +365,71 @@ impl RdpBar {
     }
 
     /// Draws the bar over `view` (the rectangle of the remote picture).
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        view: Rect,
-        telemetry: &Telemetry,
-    ) -> Vec<BarEvent> {
+    pub fn show(&mut self, ctx: &egui::Context, view: Rect) -> Vec<BarEvent> {
         let mut events = Vec::new();
         self.covered.clear();
 
         // Esc closes the open box first; only then it may reach the picture.
-        if self.open != Open::None && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if self.open != Open::None
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.open = Open::None;
         }
 
-        // Slide: unpinned, the bar goes up to the edge and leaves a handle.
+        // The width the bar had last frame (it sizes itself to its buttons).
+        let width = ctx
+            .data(|d| d.get_temp::<f32>(self.id.with("width")))
+            .unwrap_or(420.0);
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        let width = self.bar_width(ctx);
-        let shown_rect = Rect::from_min_size(
-            pos2(view.center().x - width / 2.0, view.top() + TOP_GAP),
-            vec2(width, BAR_H),
-        );
+        let shown_x = view.center().x - width / 2.0;
         let near = pointer.is_some_and(|p| {
-            let zone = Rect::from_min_max(
-                pos2(shown_rect.left() - 12.0, view.top()),
-                pos2(shown_rect.right() + 12.0, shown_rect.bottom() + 6.0),
-            );
-            zone.contains(p)
+            Rect::from_min_max(
+                pos2(shown_x - 12.0, view.top()),
+                pos2(shown_x + width + 12.0, view.top() + TOP_GAP + BAR_H + 6.0),
+            )
+            .contains(p)
         });
+        // Unpinned, the bar goes up to the edge and leaves a handle.
         let up = !self.pinned && !near && self.open == Open::None;
         let t = ctx.animate_value_with_time(self.id.with("slide"), if up { 0.0 } else { 1.0 }, 0.16);
         let hidden_y = view.top() - BAR_H + HANDLE_H;
-        let y = hidden_y + (shown_rect.top() - hidden_y) * t;
-        let bar_rect = Rect::from_min_size(pos2(shown_rect.left(), y), vec2(width, BAR_H));
-        self.covered.push(bar_rect.expand(1.0));
+        let shown_y = view.top() + TOP_GAP;
+        let y = hidden_y + (shown_y - hidden_y) * t;
 
-        egui::Area::new(self.id.with("bar"))
+        let area = egui::Area::new(self.id.with("bar"))
             .order(Order::Foreground)
-            .fixed_pos(bar_rect.min)
+            .fixed_pos(pos2(shown_x, y))
+            .sense(Sense::click_and_drag())
             .show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(bar_rect.size(), Sense::click_and_drag());
-                // The bar swallows clicks, also between its buttons.
-                let p = ui.painter();
-                p.rect_filled(rect, CornerRadius::same(10), BAR);
-                p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, BORDER), StrokeKind::Inside);
+                let framed = egui::Frame::new()
+                    .fill(BAR)
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(6, 3))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
+                            self.contents(ui, &mut events);
+                        });
+                    });
+                let rect = framed.response.rect;
                 if t < 0.98 {
                     // The grab handle that stays at the edge.
                     let h = Rect::from_center_size(
                         pos2(rect.center().x, rect.bottom() - HANDLE_H / 2.0),
                         vec2(36.0, 3.0),
                     );
-                    p.rect_filled(h, CornerRadius::same(2), MUTED);
+                    ui.painter().rect_filled(h, CornerRadius::same(2), MUTED);
                 }
-                let mut ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(rect.shrink2(vec2(6.0, 3.0)))
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
-                self.contents(&mut ui, telemetry, &mut events);
+                rect
             });
+        let bar_rect = area.inner;
+        ctx.data_mut(|d| d.insert_temp(self.id.with("width"), bar_rect.width()));
+        self.covered.push(bar_rect.expand(1.0));
 
         let anchor = self.anchor(ctx);
         if t > 0.9 {
-            self.boxes(ctx, bar_rect, anchor, telemetry, &mut events);
+            self.boxes(ctx, bar_rect, anchor, &mut events);
         } else if self.open != Open::None {
             self.open = Open::None;
         }
@@ -405,18 +443,7 @@ impl RdpBar {
             .unwrap_or_default()
     }
 
-    fn bar_width(&self, ctx: &egui::Context) -> f32 {
-        let font = FontId::proportional(12.5);
-        let host = ctx.fonts_mut(|f| {
-            f.layout_no_wrap(self.host.clone(), font.clone(), TEXT).size().x
-        });
-        let latency = 62.0;
-        let env = if self.env.is_some() { 52.0 } else { 0.0 };
-        // pin + host + latency + 5 icons + separators.
-        (host.min(260.0) + env + latency + 28.0 + 5.0 * 30.0 + 40.0).max(420.0)
-    }
-
-    fn contents(&mut self, ui: &mut egui::Ui, telemetry: &Telemetry, events: &mut Vec<BarEvent>) {
+    fn contents(&mut self, ui: &mut egui::Ui, events: &mut Vec<BarEvent>) {
         let mut anchors = Anchors::default();
 
         // 1. Pin.
@@ -442,13 +469,13 @@ impl RdpBar {
         label.on_hover_text(crate::lang::tr("Environment of this host"));
         separator(ui);
 
-        // 3. Signal / latency.
-        let r = latency_button(ui, telemetry.rtt_ms, self.open == Open::Perf);
+        // 3. Connection profile.
+        let r = profile_button(ui, self.applied.speed, self.open == Open::Conn);
         if r.clicked() {
-            self.toggle(Open::Perf);
+            self.toggle(Open::Conn);
         }
-        anchors.perf = r.rect;
-        r.on_hover_text(crate::lang::tr("Connection & Performance"));
+        anchors.conn = r.rect;
+        r.on_hover_text(crate::lang::tr("Connection settings"));
         separator(ui);
 
         // 4. Quick actions.
@@ -458,21 +485,18 @@ impl RdpBar {
         }
         anchors.scale = r.rect;
 
-        let r = icon_button(ui, Icon::Clipboard, self.clipboard, if self.clipboard { "Clipboard sync: on" } else { "Clipboard sync: off" });
-        if r.clicked() {
-            self.clipboard = !self.clipboard;
-            events.push(BarEvent::Clipboard(self.clipboard));
-        }
-
-        let r = icon_button(
-            ui,
-            if self.muted { Icon::Muted } else { Icon::Audio },
-            self.muted,
-            if self.muted { "Unmute remote audio" } else { "Mute remote audio" },
-        );
-        if r.clicked() {
-            self.muted = !self.muted;
-            events.push(BarEvent::Mute(self.muted));
+        let have = self.applied.clipboard;
+        let tip = if !have {
+            "Clipboard is off for this host (Advanced)"
+        } else if self.clip_on {
+            "Clipboard sync: on"
+        } else {
+            "Clipboard sync: off"
+        };
+        let r = ui.add_enabled_ui(have, |ui| icon_button(ui, Icon::Clipboard, have && self.clip_on, tip)).inner;
+        if r.clicked() && have {
+            self.clip_on = !self.clip_on;
+            events.push(BarEvent::Clipboard(self.clip_on));
         }
 
         let r = icon_button(ui, Icon::Keys, self.open == Open::Keys, "Special keys");
@@ -495,14 +519,7 @@ impl RdpBar {
         self.open = if self.open == what { Open::None } else { what };
     }
 
-    fn boxes(
-        &mut self,
-        ctx: &egui::Context,
-        bar: Rect,
-        anchor: Anchors,
-        telemetry: &Telemetry,
-        events: &mut Vec<BarEvent>,
-    ) {
+    fn boxes(&mut self, ctx: &egui::Context, bar: Rect, anchor: Anchors, events: &mut Vec<BarEvent>) {
         match self.open {
             Open::None => {}
             Open::Env => {
@@ -558,107 +575,90 @@ impl RdpBar {
                     events.push(BarEvent::Keys(k));
                 }
             }
-            Open::Perf => {
-                let at = pos2(anchor.perf.center().x - 170.0, bar.bottom() + 6.0);
-                let rect = self.perf_box(ctx, at, telemetry, events);
+            Open::Conn => {
+                let at = pos2(anchor.conn.left() - 20.0, bar.bottom() + 6.0);
+                let rect = self.conn_box(ctx, at, events);
                 self.covered.push(rect);
             }
         }
     }
 
-    fn perf_box(
-        &mut self,
-        ctx: &egui::Context,
-        at: Pos2,
-        telemetry: &Telemetry,
-        events: &mut Vec<BarEvent>,
-    ) -> Rect {
-        let mut changed = false;
+    fn conn_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
         let mut save = false;
+        let mut apply = false;
         let host = self.short_host().to_string();
+        let dirty = self.profile != self.applied;
         let profile = &mut self.profile;
-        let effective = profile.effective(telemetry.mbps, telemetry.rtt_ms);
-        let rect = popup(ctx, self.id.with("perf"), at, 340.0, |ui| {
-            ui.label(egui::RichText::new(crate::lang::tr("Connection & Performance")).size(13.0).strong().color(TEXT));
-            ui.add_space(6.0);
-
-            // Telemetry.
-            ui.columns(4, |cols| {
-                let rtt = telemetry.rtt_ms.map_or("–".to_string(), |v| v.to_string());
-                let mbps = telemetry.mbps.map_or("–".to_string(), |v| format!("{v:.1}"));
-                let fps = telemetry.fps.map_or("–".to_string(), |v| format!("{v:.0}"));
-                tile(&mut cols[0], &rtt, "ms");
-                tile(&mut cols[1], &mbps, "Mbps");
-                tile(&mut cols[2], &fps, "FPS");
-                let (first, rest) = telemetry.codec.split_once(" / ").unwrap_or((telemetry.codec.as_str(), ""));
-                tile(&mut cols[3], if first.is_empty() { "–" } else { first }, rest);
-            });
-            if !telemetry.codec.is_empty() {
-                ui.add_space(2.0);
-                ui.label(egui::RichText::new(&telemetry.codec).size(11.0).color(MUTED));
-            }
+        let rect = popup(ctx, self.id.with("conn"), at, 330.0, |ui| {
+            ui.label(egui::RichText::new(crate::lang::tr("Connection settings")).size(13.0).strong().color(TEXT));
             section(ui, "Speed & quality");
-
             for s in Speed::ALL {
-                if radio_row(ui, s.label(), profile.speed == s).clicked() && profile.speed != s {
-                    // Manual starts from what the current profile gives.
-                    if s == Speed::Manual {
-                        profile.disable_wallpaper = effective.wallpaper_off;
-                        profile.disable_audio = effective.audio_off;
-                        profile.disable_effects = effective.effects_off;
-                    }
+                if radio_row(ui, s.label(), profile.speed == s).clicked() {
                     profile.speed = s;
-                    changed = true;
                 }
             }
-            section(ui, "Manual optimization");
+            ui.label(egui::RichText::new(crate::lang::tr(profile.speed.hint())).size(11.0).color(MUTED));
 
-            let manual = profile.speed == Speed::Manual;
-            let shown = profile.effective(telemetry.mbps, telemetry.rtt_ms);
-            ui.add_enabled_ui(manual, |ui| {
-                let mut wall = if manual { profile.disable_wallpaper } else { shown.wallpaper_off };
-                if switch_row(ui, "Disable desktop wallpaper", &mut wall) && manual {
-                    profile.disable_wallpaper = wall;
-                    changed = true;
-                }
-                let mut audio = if manual { profile.disable_audio } else { shown.audio_off };
-                if switch_row(ui, "Disable / mute remote audio", &mut audio) && manual {
-                    profile.disable_audio = audio;
-                    changed = true;
-                }
-                let mut fx = if manual { profile.disable_effects } else { shown.effects_off };
-                if switch_row(ui, "Disable animations & UI effects", &mut fx) && manual {
-                    profile.disable_effects = fx;
-                    changed = true;
-                }
-            });
-            if !manual {
-                ui.label(egui::RichText::new(crate::lang::tr("Choose Manual to change these by hand.")).size(11.0).color(MUTED));
+            let custom = profile.speed == Speed::Custom;
+            if custom {
+                section(ui, "Custom");
+                switch_row(ui, "Desktop wallpaper", &mut profile.wallpaper);
+                switch_row(ui, "Menu & window animations", &mut profile.animations);
+                switch_row(ui, "Shadows & cursor effects", &mut profile.shadows);
+                switch_row(ui, "Font smoothing & composition", &mut profile.smoothing);
+                switch_row(ui, "32-bit colour", &mut profile.depth32);
+            }
+
+            section(ui, "Sharing");
+            switch_row(ui, "Clipboard (text and files)", &mut profile.clipboard);
+            switch_row(ui, "File transfer (share a folder)", &mut profile.drive);
+            if profile.drive {
+                ui.add(
+                    egui::TextEdit::singleline(&mut profile.drive_path)
+                        .hint_text(crate::lang::tr("Folder (empty: Downloads)"))
+                        .desired_width(f32::INFINITY),
+                );
             }
 
             ui.add_space(10.0);
-            let button = egui::Button::new(
-                egui::RichText::new(crate::lang::tr("Save to Host Settings")).size(12.5).color(BAR).strong(),
-            )
-            .fill(ACCENT)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(6))
-            .min_size(vec2(ui.available_width(), 28.0));
-            if ui.add(button).clicked() {
-                save = true;
-            }
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - 6.0) / 2.0;
+                let apply_btn = egui::Button::new(
+                    egui::RichText::new(crate::lang::tr("Apply")).size(12.5).color(if dirty { BAR } else { MUTED }).strong(),
+                )
+                .fill(if dirty { ACCENT } else { HOVER })
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(6))
+                .min_size(vec2(w, 28.0));
+                if ui.add_enabled(dirty, apply_btn).on_hover_text(crate::lang::tr("Connects again with these settings")).clicked() {
+                    apply = true;
+                }
+                let save_btn = egui::Button::new(
+                    egui::RichText::new(crate::lang::tr("Save to Host Settings")).size(12.5).color(TEXT).strong(),
+                )
+                .fill(HOVER)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(6))
+                .min_size(vec2(w, 28.0));
+                if ui.add(save_btn).clicked() {
+                    save = true;
+                }
+            });
             ui.add_space(3.0);
             ui.label(
                 egui::RichText::new(format!(
                     "{} {host}",
-                    crate::lang::tr("Apply these performance settings as the default for"),
+                    crate::lang::tr("Apply these settings as the default for"),
                 ))
                 .size(11.0)
                 .color(MUTED),
             );
         });
-        if changed {
-            events.push(BarEvent::Profile(self.profile.clone()));
+        if apply {
+            self.applied = self.profile.clone();
+            self.clip_on = self.profile.clipboard;
+            events.push(BarEvent::Apply(self.profile.clone()));
+            self.open = Open::None;
         }
         if save {
             events.push(BarEvent::SaveProfile(self.profile.clone()));
@@ -708,7 +708,7 @@ impl RdpBar {
 #[derive(Clone, Copy)]
 struct Anchors {
     env: Rect,
-    perf: Rect,
+    conn: Rect,
     scale: Rect,
     keys: Rect,
 }
@@ -717,7 +717,7 @@ impl Default for Anchors {
     fn default() -> Self {
         Self {
             env: Rect::ZERO,
-            perf: Rect::ZERO,
+            conn: Rect::ZERO,
             scale: Rect::ZERO,
             keys: Rect::ZERO,
         }
@@ -756,21 +756,6 @@ fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(6.0);
     ui.label(egui::RichText::new(crate::lang::tr(title)).size(11.5).color(MUTED));
     ui.add_space(2.0);
-}
-
-fn tile(ui: &mut egui::Ui, value: &str, unit: &str) {
-    egui::Frame::new()
-        .fill(HOVER)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(egui::Margin::symmetric(6, 4))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new(value).size(14.0).strong().color(TEXT));
-                ui.label(egui::RichText::new(unit).size(10.5).color(MUTED));
-            });
-        });
 }
 
 fn menu_row(ui: &mut egui::Ui, text: &str, current: bool) -> egui::Response {
@@ -853,38 +838,25 @@ fn badge_button(ui: &mut egui::Ui, env: Env, host: &str) -> egui::Response {
     r
 }
 
-fn signal_color(rtt: Option<u32>) -> Color32 {
-    match rtt {
-        Some(ms) if ms < 60 => GREEN,
-        Some(ms) if ms < 150 => YELLOW,
-        Some(_) => RED,
-        None => MUTED,
-    }
-}
-
-fn latency_button(ui: &mut egui::Ui, rtt: Option<u32>, open: bool) -> egui::Response {
-    let text = rtt.map_or("– ms".to_string(), |ms| format!("{ms} ms"));
-    let galley = ui.painter().layout_no_wrap(text, FontId::proportional(12.5), TEXT);
+fn profile_button(ui: &mut egui::Ui, speed: Speed, open: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(crate::lang::tr(speed.label()).to_string(), FontId::proportional(12.5), TEXT);
     let size = vec2(6.0 + ICON + 6.0 + galley.size().x + 8.0, 26.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     if open || r.hovered() || r.has_focus() {
         ui.painter().rect_filled(rect, CornerRadius::same(6), HOVER);
     }
     let icon = Rect::from_center_size(pos2(rect.left() + 6.0 + ICON / 2.0, rect.center().y), Vec2::splat(ICON));
-    // Signal bars: as many lit as the connection is good.
-    let lit = match rtt {
-        Some(ms) if ms < 60 => 4,
-        Some(ms) if ms < 100 => 3,
-        Some(ms) if ms < 150 => 2,
-        Some(_) => 1,
-        None => 0,
+    // Three bars: as many lit as the quality asks for.
+    let lit = match speed {
+        Speed::Low => 1,
+        Speed::Medium => 2,
+        Speed::Quality | Speed::Custom => 3,
     };
-    let color = signal_color(rtt);
-    for i in 0..4 {
-        let h = 4.0 + i as f32 * 3.0;
-        let x = icon.left() + 1.5 + i as f32 * 4.0;
-        let bar = Rect::from_min_max(pos2(x, icon.bottom() - 1.0 - h), pos2(x + 2.5, icon.bottom() - 1.0));
-        let c = if i < lit { color } else { BORDER };
+    for i in 0..3 {
+        let h = 5.0 + i as f32 * 4.0;
+        let x = icon.left() + 1.5 + i as f32 * 5.0;
+        let bar = Rect::from_min_max(pos2(x, icon.bottom() - 1.0 - h), pos2(x + 3.0, icon.bottom() - 1.0));
+        let c = if i < lit { ACCENT } else { BORDER };
         ui.painter().rect_filled(bar, CornerRadius::same(1), c);
     }
     ui.painter().galley(pos2(icon.right() + 6.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
@@ -896,8 +868,6 @@ enum Icon {
     Pin,
     Display,
     Clipboard,
-    Audio,
-    Muted,
     Keys,
     Camera,
     Power,
@@ -951,15 +921,6 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
             line(at(5.5, 8.0), at(10.5, 8.0));
             line(at(5.5, 11.0), at(9.0, 11.0));
         }
-        Icon::Audio | Icon::Muted => {
-            p.add(Shape::line(vec![at(2.0, 6.0), at(5.0, 6.0), at(9.0, 2.5), at(9.0, 13.5), at(5.0, 10.0), at(2.0, 10.0), at(2.0, 6.0)], s));
-            if matches!(icon, Icon::Audio) {
-                p.add(Shape::line(vec![at(11.5, 5.5), at(13.0, 8.0), at(11.5, 10.5)], s));
-            } else {
-                line(at(11.0, 5.5), at(14.5, 10.5));
-                line(at(14.5, 5.5), at(11.0, 10.5));
-            }
-        }
         Icon::Keys => {
             p.rect_stroke(Rect::from_min_max(at(1.2, 4.0), at(14.8, 12.5)), CornerRadius::same(1), s, StrokeKind::Middle);
             for x in [4.0, 7.0, 10.0, 12.5] {
@@ -987,44 +948,96 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
     }
 }
 
+/// The RDP settings of a host, for the Advanced page of the session
+/// properties (and the same fields the bar's box edits).
+pub fn advanced_ui(ui: &mut egui::Ui, p: &mut RdpProfile) {
+    use crate::lang::tr;
+    ui.label(egui::RichText::new(tr("Connection speed & quality")).strong());
+    for s in Speed::ALL {
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut p.speed, s, tr(s.label()));
+            ui.weak(tr(s.hint()));
+        });
+    }
+    if p.speed == Speed::Custom {
+        ui.add_space(4.0);
+        ui.indent("rdp custom", |ui| {
+            crate::menu::check(ui, &mut p.wallpaper, &tr("Desktop wallpaper"));
+            crate::menu::check(ui, &mut p.animations, &tr("Menu & window animations"));
+            crate::menu::check(ui, &mut p.shadows, &tr("Shadows & cursor effects"));
+            crate::menu::check(ui, &mut p.smoothing, &tr("Font smoothing & composition"));
+            crate::menu::check(ui, &mut p.depth32, &tr("32-bit colour"));
+        });
+    }
+    ui.add_space(8.0);
+    ui.separator();
+    ui.label(egui::RichText::new(tr("Sharing")).strong());
+    crate::menu::check(ui, &mut p.clipboard, &tr("Clipboard (copy and paste of text and files)"));
+    crate::menu::check(ui, &mut p.drive, &tr("File transfer (share a local folder as a drive)"));
+    if p.drive {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut p.drive_path)
+                    .hint_text(tr("Folder (empty: Downloads)"))
+                    .desired_width(240.0),
+            );
+            if ui.button(tr("Browse…")).clicked()
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            {
+                p.drive_path = dir.display().to_string();
+            }
+        });
+    }
+    ui.add_space(4.0);
+    ui.weak(tr("Changes apply the next time the session connects."));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn auto_follows_the_measured_speed() {
-        let auto = RdpProfile::default();
-        let quiet = auto.effective(None, None);
-        assert!(quiet.wallpaper_off && quiet.effects_off && !quiet.audio_off);
-        assert_eq!(auto.effective(Some(50.0), Some(10)), Effective::default());
-        let slow = auto.effective(Some(1.0), Some(300));
-        assert!(slow.wallpaper_off && slow.audio_off && slow.effects_off);
-        assert_eq!(auto.effective(Some(5.0), Some(20)), quiet);
+    fn presets_give_their_switches() {
+        let p = |speed| RdpProfile { speed, ..RdpProfile::default() };
+        assert_eq!(p(Speed::Low).spec(), Spec { speed: 0, bits: 0 });
+        assert_eq!(p(Speed::Medium).spec().speed, 1);
+        let q = p(Speed::Quality).spec();
+        assert!(q.bits & 16 != 0 && q.bits & 8 != 0 && q.bits & 1 == 0);
     }
 
     #[test]
-    fn manual_uses_the_switches() {
-        let p = RdpProfile {
-            speed: Speed::Manual,
-            disable_audio: true,
-            ..RdpProfile::default()
-        };
-        let e = p.effective(Some(100.0), Some(1));
-        assert!(e.audio_off && !e.wallpaper_off && !e.effects_off);
+    fn custom_uses_the_switches() {
+        let p = RdpProfile { speed: Speed::Custom, wallpaper: true, depth32: true, ..RdpProfile::default() };
+        let s = p.spec();
+        assert_eq!(s.speed, 3);
+        assert!(s.bits & 1 != 0 && s.bits & 16 != 0 && s.bits & 2 == 0);
     }
 
     #[test]
     fn profile_round_trips_in_toml() {
         let p = RdpProfile {
-            speed: Speed::LowWan,
-            disable_wallpaper: true,
+            speed: Speed::Custom,
+            wallpaper: true,
+            drive: true,
+            drive_path: "C:\\Share".into(),
             ..RdpProfile::default()
         };
         let text = toml::to_string(&p).unwrap();
-        assert!(text.contains("low_wan"));
+        assert!(text.contains("custom"));
         assert_eq!(toml::from_str::<RdpProfile>(&text).unwrap(), p);
-        // Old files without the field still load.
+        // Old files without the fields, or with an old speed word, still load.
         assert_eq!(toml::from_str::<RdpProfile>("").unwrap(), RdpProfile::default());
+        assert_eq!(toml::from_str::<RdpProfile>("speed = \"auto\"").unwrap().speed, Speed::Low);
+        assert!(toml::from_str::<RdpProfile>("").unwrap().clipboard);
+    }
+
+    #[test]
+    fn shared_folder_needs_the_switch() {
+        let mut p = RdpProfile::default();
+        assert_eq!(p.shared_folder(), None);
+        p.drive = true;
+        p.drive_path = " /tmp/x ".into();
+        assert_eq!(p.shared_folder().as_deref(), Some("/tmp/x"));
     }
 
     #[test]
