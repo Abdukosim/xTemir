@@ -23,6 +23,7 @@ mod lang;
 mod manager;
 mod menu;
 mod offer;
+mod oldimport;
 mod options;
 mod panes;
 mod plugin;
