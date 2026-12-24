@@ -17,8 +17,7 @@
 //! sent last: the plugin connects again, once, when it or the switches before
 //! it differ from what it uses), 20 tap (key name), 21 switches that are on
 //! (1 wallpaper, 2 animations, 4 shadows, 8 smoothing, 16 32-bit colour,
-//! 32 themes), 22 clipboard on/off for now (u8), 23 clipboard in the
-//! connection (u8), 24 special keys (0 Win+L, 1 Alt+Tab), 25 folder to share
+//! 32 themes), 23 clipboard in the connection (u8), 24 special keys (0 Win+L, 1 Alt+Tab), 25 folder to share
 //! (text, empty = none).
 //!
 //! What happens is written to `xtemir-frames.log` in the temp folder.
@@ -412,7 +411,6 @@ impl Frames {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(full));
                     }
                 }
-                BarEvent::Clipboard(on) => self.send(22, &[u8::from(on)]),
                 BarEvent::Keys(SpecialKey::CtrlAltDel) => self.send(15, &[]),
                 BarEvent::Keys(SpecialKey::WinL) => self.send(24, &[0]),
                 BarEvent::Keys(SpecialKey::AltTab) => self.send(24, &[1]),

@@ -291,8 +291,6 @@ impl SpecialKey {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BarEvent {
     Scale(Scale),
-    /// Copy and paste on or off for the running connection.
-    Clipboard(bool),
     Keys(SpecialKey),
     Screenshot,
     Disconnect,
@@ -322,8 +320,6 @@ pub struct RdpBar {
     applied: RdpProfile,
     pub pinned: bool,
     pub scale: Scale,
-    /// Clipboard on or off for now (only when the connection has it).
-    pub clip_on: bool,
     open: Open,
     toast: Option<(String, Instant)>,
     /// Where the bar and the box are, so that clicks there stay out of the
@@ -340,7 +336,6 @@ impl RdpBar {
             host: host.into(),
             env,
             applied: profile.clone(),
-            clip_on: profile.clipboard,
             profile,
             pinned: true,
             scale: Scale::Fit,
@@ -485,18 +480,15 @@ impl RdpBar {
         }
         anchors.scale = r.rect;
 
-        let have = self.applied.clipboard;
-        let tip = if !have {
-            "Clipboard is off for this host (Advanced)"
-        } else if self.clip_on {
-            "Clipboard sync: on"
+        // Copy and paste: shows whether the connection has it; the switch
+        // is in the connection box (it needs a new connection).
+        let tip = if self.applied.clipboard {
+            "Clipboard: on (change in Connection settings)"
         } else {
-            "Clipboard sync: off"
+            "Clipboard: off (change in Connection settings)"
         };
-        let r = ui.add_enabled_ui(have, |ui| icon_button(ui, Icon::Clipboard, have && self.clip_on, tip)).inner;
-        if r.clicked() && have {
-            self.clip_on = !self.clip_on;
-            events.push(BarEvent::Clipboard(self.clip_on));
+        if icon_button(ui, Icon::Clipboard, self.applied.clipboard, tip).clicked() {
+            self.toggle(Open::Conn);
         }
 
         let r = icon_button(ui, Icon::Keys, self.open == Open::Keys, "Special keys");
@@ -656,7 +648,6 @@ impl RdpBar {
         });
         if apply {
             self.applied = self.profile.clone();
-            self.clip_on = self.profile.clipboard;
             events.push(BarEvent::Apply(self.profile.clone()));
             self.open = Open::None;
         }
