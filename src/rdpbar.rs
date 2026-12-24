@@ -92,8 +92,9 @@ pub struct Effective {
 
 impl RdpProfile {
     /// The switches this profile gives. `Auto` looks at the measured speed
-    /// (`mbps`) and delay (`rtt_ms`); with no measurement yet it keeps
-    /// everything on, like a LAN.
+    /// (`mbps`) and delay (`rtt_ms`); with no measurement yet it takes the
+    /// quiet default. A running connection is only changed by the user, never
+    /// by a new measurement (changing it means connecting again).
     pub fn effective(&self, mbps: Option<f32>, rtt_ms: Option<u32>) -> Effective {
         match self.speed {
             Speed::Lan => Effective::default(),
@@ -113,22 +114,25 @@ impl RdpProfile {
                 effects_off: self.disable_effects,
             },
             Speed::Auto => {
+                // Without a measurement: the quiet default (no wallpaper, no
+                // animations or effects; audio stays on).
+                let base = Effective {
+                    wallpaper_off: true,
+                    effects_off: true,
+                    ..Effective::default()
+                };
                 let slow = mbps.is_some_and(|m| m < 2.0) || rtt_ms.is_some_and(|r| r > 250);
-                let medium = mbps.is_some_and(|m| m < 10.0) || rtt_ms.is_some_and(|r| r > 100);
+                let fast = mbps.is_some_and(|m| m >= 10.0) && rtt_ms.is_none_or(|r| r <= 100);
                 if slow {
                     RdpProfile {
                         speed: Speed::LowWan,
                         ..Self::default()
                     }
                     .effective(None, None)
-                } else if medium {
-                    RdpProfile {
-                        speed: Speed::Broadband,
-                        ..Self::default()
-                    }
-                    .effective(None, None)
-                } else {
+                } else if fast {
                     Effective::default()
+                } else {
+                    base
                 }
             }
         }
@@ -990,12 +994,12 @@ mod tests {
     #[test]
     fn auto_follows_the_measured_speed() {
         let auto = RdpProfile::default();
-        assert_eq!(auto.effective(None, None), Effective::default());
+        let quiet = auto.effective(None, None);
+        assert!(quiet.wallpaper_off && quiet.effects_off && !quiet.audio_off);
         assert_eq!(auto.effective(Some(50.0), Some(10)), Effective::default());
         let slow = auto.effective(Some(1.0), Some(300));
         assert!(slow.wallpaper_off && slow.audio_off && slow.effects_off);
-        let mid = auto.effective(Some(5.0), Some(20));
-        assert!(mid.wallpaper_off && mid.effects_off && !mid.audio_off);
+        assert_eq!(auto.effective(Some(5.0), Some(20)), quiet);
     }
 
     #[test]

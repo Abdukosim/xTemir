@@ -16,7 +16,8 @@
 //! (vertical u8, units i16), 15 Ctrl+Alt+Del, 16 password (text), 17 close,
 //! 18 release all keys, 19 speed (0 low, 1 medium, 2 quality), 20 tap (key name),
 //! 21 switches (bit 1 no wallpaper, 2 no audio, 4 no animations and effects:
-//! sent with 19 whenever the speed profile of the bar changes), 22 mute (u8),
+//! sent, before 19, when the user changes the speed profile of the bar; the
+//! plugin connects again once, and only if speed or switches differ), 22 mute (u8),
 //! 23 clipboard sync (u8), 24 special keys (0 Win+L, 1 Alt+Tab).
 //!
 //! plugin -> xTemir, also: 6 connection numbers (round trip ms u32, or
@@ -44,6 +45,31 @@ pub fn log(text: &str) {
     {
         let _ = writeln!(f, "{text}");
     }
+}
+
+/// Bits of message 21: 1 no wallpaper, 2 no audio, 4 no animations or effects.
+fn switch_bits(e: Effective) -> u8 {
+    u8::from(e.wallpaper_off) | u8::from(e.audio_off) << 1 | u8::from(e.effects_off) << 2
+}
+
+/// The speed byte of message 19 for a profile: 0 low, 1 medium, 2 quality.
+fn speed_byte(e: Effective) -> u8 {
+    match u8::from(e.wallpaper_off) + u8::from(e.audio_off) + u8::from(e.effects_off) {
+        0 => 2,
+        3 => 0,
+        _ => 1,
+    }
+}
+
+/// Environment for the plugin at start, so that it connects once with the
+/// profile of the host: `XTEMIR_RDP_SPEED` (0, 1, 2) and `XTEMIR_RDP_FX`
+/// (the bits of message 21).
+pub fn profile_env(profile: &RdpProfile) -> Vec<(String, String)> {
+    let e = profile.effective(None, None);
+    vec![
+        ("XTEMIR_RDP_SPEED".into(), speed_byte(e).to_string()),
+        ("XTEMIR_RDP_FX".into(), switch_bits(e).to_string()),
+    ]
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -76,8 +102,6 @@ struct View {
     mods: u8,
     had_focus: bool,
     bar: Option<RdpBar>,
-    /// The switches last sent to the plugin.
-    sent: Option<Effective>,
     stats: Option<(Instant, u64, u64)>,
     telemetry: Telemetry,
     fullscreen: bool,
@@ -424,15 +448,8 @@ impl Frames {
             view.telemetry.codec = if codec.is_empty() { "RDP".into() } else { codec };
         }
         let telemetry = view.telemetry.clone();
-        let View { bar, sent, .. } = &mut *view;
-        let bar = bar.as_mut()?;
+        let bar = view.bar.as_mut()?;
         let events = bar.show(ui.ctx(), avail, &telemetry);
-        // The profile of Auto follows the numbers; others stay as chosen.
-        let effective = bar.profile.effective(telemetry.mbps, telemetry.rtt_ms);
-        if *sent != Some(effective) {
-            *sent = Some(effective);
-            self.send_profile(effective);
-        }
         let mut saved = None;
         let mut shot = false;
         for event in events {
@@ -451,7 +468,10 @@ impl Frames {
                 BarEvent::Keys(SpecialKey::AltTab) => self.send(24, &[1]),
                 BarEvent::Screenshot => shot = true,
                 BarEvent::Disconnect => self.send(17, &[]),
-                BarEvent::Profile(_) => {}
+                BarEvent::Profile(p) => {
+                    // The user chose a profile: connect again with it.
+                    self.send_profile(p.effective(telemetry.mbps, telemetry.rtt_ms));
+                }
                 BarEvent::SaveProfile(p) => saved = Some(p),
             }
         }
@@ -489,17 +509,11 @@ impl Frames {
 
     /// Sends the speed and the switches of the profile to the plugin.
     fn send_profile(&self, e: Effective) {
-        let off = u8::from(e.wallpaper_off) + u8::from(e.audio_off) + u8::from(e.effects_off);
-        let speed = match off {
-            0 => 2,
-            3 => 0,
-            _ => 1,
-        };
+        let speed = speed_byte(e);
+        // The switches first: the speed message makes the plugin connect
+        // again with both (once, and only when something differs).
+        self.send(21, &[switch_bits(e)]);
         self.send(19, &[speed]);
-        self.send(
-            21,
-            &[u8::from(e.wallpaper_off) | u8::from(e.audio_off) << 1 | u8::from(e.effects_off) << 2],
-        );
     }
 
     /// Saves the screen as a PNG in the pictures folder (or the temp folder).

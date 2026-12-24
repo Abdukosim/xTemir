@@ -1433,6 +1433,7 @@ impl App {
                                     format!("{} ({})", session.name, session.host)
                                 };
                                 let tags = session.tag_list();
+                                envs.extend(crate::frames::profile_env(&session.rdp));
                                 f.configure(label, crate::rdpbar::Env::from_tags(&tags), session.rdp.clone());
                                 frames = Some(f);
                             }
