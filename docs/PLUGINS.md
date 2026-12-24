@@ -67,7 +67,9 @@ frames = true
 The program has no window at all. xTemir listens on `127.0.0.1` and gives the
 program `XTEMIR_FRAMES=ADDR/TOKEN`; the program connects, sends the changed
 rectangles of the remote screen, and xTemir draws them inside the tab (with a
-small tool bar) and sends the keyboard and mouse back. The message list is at
+floating tool bar at the top: pin, host and PROD/TEST/DEV tag, latency and the
+Connection & Performance box, scaling, clipboard, audio, special keys,
+screenshot, disconnect; the speed profile is saved per host) and sends the keyboard and mouse back. The message list is at
 the top of `src/frames.rs`. It works on every system and replaces `embed` when
 both are set. What happens is logged to `xtemir-frames.log` in the temp folder.
 

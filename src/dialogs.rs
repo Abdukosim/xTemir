@@ -459,6 +459,31 @@ impl App {
                                             plugin.label(),
                                         );
                                     }
+                                    if draft.protocol != before {
+                                        // The port follows the protocol while it still
+                                        // holds a default (RDP: 3389).
+                                        let default_of = |protocol: &str| -> Option<u16> {
+                                            match protocol {
+                                                "" => Some(22),
+                                                "ftp" | "ftps" => Some(21),
+                                                "serial" | "local" => None,
+                                                other => self
+                                                    .plugins
+                                                    .iter()
+                                                    .find(|p| p.manifest.protocol == other)
+                                                    .map(|p| p.manifest.default_port)
+                                                    .filter(|p| *p != 0),
+                                            }
+                                        };
+                                        let old = default_of(&before);
+                                        let typed = port.trim().parse::<u16>().ok();
+                                        let untouched = port.trim().is_empty()
+                                            || typed.is_some_and(|t| Some(t) == old || t == 22 || t == 21);
+                                        if untouched && let Some(new) = default_of(&draft.protocol) {
+                                            *port = new.to_string();
+                                            draft.port = new;
+                                        }
+                                    }
                                 });
                         });
 let (ssh, serial, local) =

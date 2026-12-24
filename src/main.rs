@@ -28,6 +28,7 @@ mod options;
 mod panes;
 mod plugin;
 mod proxy;
+mod rdpbar;
 mod putty;
 mod script;
 mod serial;

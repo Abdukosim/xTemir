@@ -7,13 +7,20 @@
 //! `kind: u8, length: u32 (little endian), payload`.
 //!
 //! plugin -> xTemir: 0 token, 1 size (w u16, h u16), 2 rectangle (x, y, w, h
-//! u16, then RGBA bytes), 3 status text, 4 ended (text), 5 needs a password.
+//! u16, then RGBA bytes), 3 status text, 4 ended (text), 5 needs a password,
+//! 6 connection numbers (see below).
 //!
 //! xTemir -> plugin: 10 key (pressed u8, key name), 11 modifiers (bit 1 ctrl,
 //! 2 alt, 4 shift), 12 mouse move (x, y u16 in remote pixels), 13 mouse button
 //! (pressed u8, button u8: 0 left, 1 right, 2 middle, 3 and 4 extra), 14 wheel
 //! (vertical u8, units i16), 15 Ctrl+Alt+Del, 16 password (text), 17 close,
-//! 18 release all keys, 19 speed (0 low, 1 medium, 2 quality), 20 tap (key name).
+//! 18 release all keys, 19 speed (0 low, 1 medium, 2 quality), 20 tap (key name),
+//! 21 switches (bit 1 no wallpaper, 2 no audio, 4 no animations and effects:
+//! sent with 19 whenever the speed profile of the bar changes), 22 mute (u8),
+//! 23 clipboard sync (u8), 24 special keys (0 Win+L, 1 Alt+Tab).
+//!
+//! plugin -> xTemir, also: 6 connection numbers (round trip ms u32, or
+//! `u32::MAX` when unknown; then the protocol text, e.g. `RDP 10 / H.264`).
 //!
 //! What happens is written to `xtemir-frames.log` in the temp folder.
 
@@ -24,6 +31,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Event, EventFilter, PointerButton, Sense, TextureOptions, vec2};
+
+use crate::rdpbar::{BarEvent, Effective, Env, RdpBar, RdpProfile, Scale, SpecialKey, Telemetry};
 
 const MAX_PAYLOAD: usize = 64 << 20;
 
@@ -53,6 +62,11 @@ struct Shared {
     ended: Option<String>,
     need_password: bool,
     connected: bool,
+    rtt_ms: Option<u32>,
+    codec: String,
+    /// Bytes of picture data and number of updates received so far.
+    bytes: u64,
+    updates: u64,
 }
 
 #[derive(Default)]
@@ -61,7 +75,21 @@ struct View {
     password: String,
     mods: u8,
     had_focus: bool,
-    speed: u8,
+    bar: Option<RdpBar>,
+    /// The switches last sent to the plugin.
+    sent: Option<Effective>,
+    stats: Option<(Instant, u64, u64)>,
+    telemetry: Telemetry,
+    fullscreen: bool,
+    /// Visible part of the picture, 0..1 (when it is shown larger than the tab).
+    uv: Option<egui::Rect>,
+}
+
+/// What the bar shows: the host and the profile saved for it.
+struct BarCfg {
+    host: String,
+    env: Option<Env>,
+    profile: RdpProfile,
 }
 
 pub struct Frames {
@@ -71,6 +99,7 @@ pub struct Frames {
     ctx: egui::Context,
     token: String,
     addr: String,
+    cfg: Mutex<Option<BarCfg>>,
 }
 
 fn registry() -> &'static Mutex<HashMap<u32, Arc<Frames>>> {
@@ -127,10 +156,17 @@ impl Frames {
             ctx: ctx.clone(),
             token: token(),
             addr,
+            cfg: Mutex::new(None),
         });
         let me = frames.clone();
         std::thread::spawn(move || me.accept(&listener));
         Ok(frames)
+    }
+
+    /// What the tool bar shows: the host label (`name (address)`), its
+    /// environment tag and the speed profile saved for it.
+    pub fn configure(&self, host: String, env: Option<Env>, profile: RdpProfile) {
+        *lock(&self.cfg) = Some(BarCfg { host, env, profile });
     }
 
     pub fn env(&self) -> String {
@@ -217,6 +253,8 @@ impl Frames {
                         Some((a, b, c, d)) => (a.min(x), b.min(y), c.max(x + w), d.max(y + h)),
                         None => (x, y, x + w, y + h),
                     });
+                    s.bytes += body.len() as u64;
+                    s.updates += 1;
                     rects += 1;
                     if rects == 1 {
                         log("first rectangle received");
@@ -228,6 +266,11 @@ impl Frames {
                     log(&format!("ended: {text}"));
                     s.ended = Some(text);
                     break;
+                }
+                6 => {
+                    let rtt = body.get(0..4).map_or(u32::MAX, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                    s.rtt_ms = (rtt != u32::MAX).then_some(rtt);
+                    s.codec = String::from_utf8_lossy(body.get(4..).unwrap_or(&[])).into_owned();
                 }
                 5 => {
                     s.need_password = true;
@@ -265,38 +308,23 @@ impl Frames {
 
     /// Draws the toolbar and the remote screen in the free area of `ui`;
     /// `active` is false while a dialog covers the tab.
-    pub fn show(&self, ui: &mut egui::Ui, active: bool) {
+    pub fn show(&self, ui: &mut egui::Ui, active: bool) -> Option<RdpProfile> {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
         let mut view = lock(&self.view);
         let (status, ended, need_password, size, connected) = {
             let s = lock(&self.shared);
             (s.status.clone(), s.ended.clone(), s.need_password, s.size, s.connected)
         };
-        ui.horizontal(|ui| {
-            ui.colored_label(Color32::from_rgb(90, 200, 120), "TLS+NLA");
-            ui.label(if let Some(e) = &ended { e } else { &status });
-            if ended.is_none() && connected {
-                ui.separator();
-                if ui.button("Ctrl+Alt+Del").clicked() {
-                    self.send(15, &[]);
-                }
-                let label = ["Low", "Medium", "Quality"][usize::from(view.speed.min(2))];
-                ui.menu_button(format!("Speed: {label}"), |ui| {
-                    for (i, name) in ["Low", "Medium", "Quality"].iter().enumerate() {
-                        if ui.selectable_label(usize::from(view.speed) == i, *name).clicked() {
-                            view.speed = i as u8;
-                            self.send(19, &[i as u8]);
-                            ui.close();
-                        }
-                    }
-                });
-                if ui.button("Disconnect").clicked() {
-                    self.send(17, &[]);
-                }
-            }
-        });
+        // Once the picture is there the tool bar floats over it; before that
+        // (and after the end) one line tells what happens.
+        if ended.is_some() || !connected || need_password {
+            ui.horizontal(|ui| {
+                ui.colored_label(Color32::from_rgb(90, 200, 120), "TLS+NLA");
+                ui.label(if let Some(e) = &ended { e } else { &status });
+            });
+        }
         if ended.is_some() {
-            return;
+            return None;
         }
         if need_password {
             ui.horizontal(|ui| {
@@ -313,7 +341,7 @@ impl Frames {
                     lock(&self.shared).need_password = false;
                 }
             });
-            return;
+            return None;
         }
         // Copy what changed into the texture.
         {
@@ -339,23 +367,104 @@ impl Frames {
         }
         let Some(tex) = view.texture.clone() else {
             ui.label("Waiting for the first picture...");
-            return;
+            return None;
         };
         let avail = ui.available_rect_before_wrap();
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let scale = (avail.width() / w).min(avail.height() / h);
-        let rect = egui::Rect::from_center_size(avail.center(), vec2(w * scale, h * scale));
+        let ppp = ui.ctx().pixels_per_point();
+        let bar = view.bar.get_or_insert_with(|| {
+            let cfg = lock(&self.cfg);
+            let (host, env, profile) = cfg.as_ref().map_or_else(
+                || ("RDP".to_string(), None, RdpProfile::default()),
+                |c| (c.host.clone(), c.env, c.profile.clone()),
+            );
+            RdpBar::new(egui::Id::new("rdp bar"), host, env, profile)
+        });
+        let fit = (avail.width() / w).min(avail.height() / h);
+        let scale = match bar.scale {
+            Scale::Fit | Scale::FullScreen => fit,
+            Scale::Percent100 => 1.0 / ppp,
+            Scale::Percent125 => 1.25 / ppp,
+            Scale::Percent150 => 1.5 / ppp,
+        };
+        // A picture larger than the tab shows its middle part.
+        let shown = vec2((w * scale).min(avail.width()), (h * scale).min(avail.height()));
+        let rect = egui::Rect::from_center_size(avail.center(), shown);
+        let uv = egui::Rect::from_center_size(
+            egui::pos2(0.5, 0.5),
+            vec2((shown.x / (w * scale)).min(1.0), (shown.y / (h * scale)).min(1.0)),
+        );
+        view.uv = Some(uv);
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         if resp.clicked() || resp.drag_started() {
             resp.request_focus();
         }
         ui.painter().rect_filled(avail, 0.0, Color32::BLACK);
-        ui.painter().image(
-            tex.id(),
-            rect,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
+
+        // Numbers for the bar: the speed and rate of the picture data.
+        {
+            let (bytes, updates, rtt_ms, codec) = {
+                let s = lock(&self.shared);
+                (s.bytes, s.updates, s.rtt_ms, s.codec.clone())
+            };
+            let now = Instant::now();
+            match view.stats {
+                None => view.stats = Some((now, bytes, updates)),
+                Some((at, b0, u0)) => {
+                    let secs = now.duration_since(at).as_secs_f32();
+                    if secs >= 1.0 {
+                        view.telemetry.mbps = Some((bytes - b0) as f32 * 8.0 / secs / 1e6);
+                        view.telemetry.fps = Some(((updates - u0) as f32 / secs).min(60.0));
+                        view.stats = Some((now, bytes, updates));
+                    }
+                }
+            }
+            view.telemetry.rtt_ms = rtt_ms;
+            view.telemetry.codec = if codec.is_empty() { "RDP".into() } else { codec };
+        }
+        let telemetry = view.telemetry.clone();
+        let View { bar, sent, .. } = &mut *view;
+        let bar = bar.as_mut()?;
+        let events = bar.show(ui.ctx(), avail, &telemetry);
+        // The profile of Auto follows the numbers; others stay as chosen.
+        let effective = bar.profile.effective(telemetry.mbps, telemetry.rtt_ms);
+        if *sent != Some(effective) {
+            *sent = Some(effective);
+            self.send_profile(effective);
+        }
+        let mut saved = None;
+        let mut shot = false;
+        for event in events {
+            match event {
+                BarEvent::Scale(s) => {
+                    let full = s == Scale::FullScreen;
+                    if full != view.fullscreen {
+                        view.fullscreen = full;
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(full));
+                    }
+                }
+                BarEvent::Clipboard(on) => self.send(23, &[u8::from(on)]),
+                BarEvent::Mute(on) => self.send(22, &[u8::from(on)]),
+                BarEvent::Keys(SpecialKey::CtrlAltDel) => self.send(15, &[]),
+                BarEvent::Keys(SpecialKey::WinL) => self.send(24, &[0]),
+                BarEvent::Keys(SpecialKey::AltTab) => self.send(24, &[1]),
+                BarEvent::Screenshot => shot = true,
+                BarEvent::Disconnect => self.send(17, &[]),
+                BarEvent::Profile(_) => {}
+                BarEvent::SaveProfile(p) => saved = Some(p),
+            }
+        }
+        if shot {
+            let text = match self.screenshot() {
+                Ok(path) => format!("{} {path}", crate::lang::tr("Screenshot saved:")),
+                Err(e) => format!("{} {e}", crate::lang::tr("Cannot save the screenshot:")),
+            };
+            if let Some(b) = &mut view.bar {
+                b.toast(text);
+            }
+        }
+        let covered = view.bar.as_ref().map(|b| b.clone_covers());
         let focused = resp.has_focus() && active;
         if focused {
             ui.memory_mut(|m| {
@@ -369,15 +478,55 @@ impl Frames {
                     },
                 );
             });
-            self.forward(ui, rect, size, &mut view);
+            self.forward(ui, rect, uv, size, &mut view, covered.as_deref().unwrap_or(&[]));
         } else if view.had_focus {
             self.send(18, &[]);
             view.mods = 0;
         }
         view.had_focus = focused;
+        saved
     }
 
-    fn forward(&self, ui: &egui::Ui, rect: egui::Rect, size: (usize, usize), view: &mut View) {
+    /// Sends the speed and the switches of the profile to the plugin.
+    fn send_profile(&self, e: Effective) {
+        let off = u8::from(e.wallpaper_off) + u8::from(e.audio_off) + u8::from(e.effects_off);
+        let speed = match off {
+            0 => 2,
+            3 => 0,
+            _ => 1,
+        };
+        self.send(19, &[speed]);
+        self.send(
+            21,
+            &[u8::from(e.wallpaper_off) | u8::from(e.audio_off) << 1 | u8::from(e.effects_off) << 2],
+        );
+    }
+
+    /// Saves the screen as a PNG in the pictures folder (or the temp folder).
+    fn screenshot(&self) -> Result<String, String> {
+        let (w, h, fb) = {
+            let s = lock(&self.shared);
+            (s.size.0 as u32, s.size.1 as u32, s.fb.clone())
+        };
+        let dir = directories::UserDirs::new()
+            .and_then(|d| d.picture_dir().map(|p| p.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        let name = format!("xTemir-rdp-{}.png", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+        let path = dir.join(name);
+        image::save_buffer(&path, &fb, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
+        Ok(path.display().to_string())
+    }
+
+    fn forward(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        uv: egui::Rect,
+        size: (usize, usize),
+        view: &mut View,
+        covered: &[egui::Rect],
+    ) {
+        let over = |p: egui::Pos2| covered.iter().any(|r| r.contains(p));
         let (events, mods) = ui.input(|i| (i.events.clone(), i.modifiers));
         let bits = u8::from(mods.ctrl) | u8::from(mods.alt) << 1 | u8::from(mods.shift) << 2;
         if bits != view.mods {
@@ -385,8 +534,10 @@ impl Frames {
             self.send(11, &[bits]);
         }
         let remote = |p: egui::Pos2| {
-            let x = ((p.x - rect.min.x) / rect.width() * size.0 as f32).clamp(0.0, size.0 as f32 - 1.0);
-            let y = ((p.y - rect.min.y) / rect.height() * size.1 as f32).clamp(0.0, size.1 as f32 - 1.0);
+            let u = uv.min.x + (p.x - rect.min.x) / rect.width() * uv.width();
+            let v = uv.min.y + (p.y - rect.min.y) / rect.height() * uv.height();
+            let x = (u * size.0 as f32).clamp(0.0, size.0 as f32 - 1.0);
+            let y = (v * size.1 as f32).clamp(0.0, size.1 as f32 - 1.0);
             let mut b = (x as u16).to_le_bytes().to_vec();
             b.extend_from_slice(&(y as u16).to_le_bytes());
             b
@@ -402,8 +553,8 @@ impl Frames {
                 Event::Copy => self.send_key(20, None, egui::Key::C.name()),
                 Event::Cut => self.send_key(20, None, egui::Key::X.name()),
                 Event::Paste(_) => self.send_key(20, None, egui::Key::V.name()),
-                Event::PointerMoved(p) if rect.contains(p) => self.send(12, &remote(p)),
-                Event::PointerButton { pos, button, pressed, .. } if rect.contains(pos) || !pressed => {
+                Event::PointerMoved(p) if rect.contains(p) && !over(p) => self.send(12, &remote(p)),
+                Event::PointerButton { pos, button, pressed, .. } if (rect.contains(pos) && !over(pos)) || !pressed => {
                     let b = match button {
                         PointerButton::Primary => 0,
                         PointerButton::Secondary => 1,
@@ -414,7 +565,7 @@ impl Frames {
                     self.send(12, &remote(pos));
                     self.send(13, &[u8::from(pressed), b]);
                 }
-                Event::MouseWheel { delta, .. } => {
+                Event::MouseWheel { delta, .. } if !ui.input(|i| i.pointer.hover_pos()).is_some_and(over) => {
                     for (vertical, d) in [(1u8, delta.y), (0u8, delta.x)] {
                         if d != 0.0 {
                             let units = (d.signum() * 120.0) as i16;
