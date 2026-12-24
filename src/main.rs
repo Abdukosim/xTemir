@@ -8,6 +8,7 @@ mod config;
 mod connlog;
 mod dialogs;
 mod embed;
+mod frames;
 mod fonts;
 mod ftp;
 mod iconb;
