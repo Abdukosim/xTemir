@@ -6,6 +6,10 @@ rust-version = "1.95"
 description = "Tabbed SSH session manager for Windows and Linux"
 license-file = "LICENSE"
 
+[[bin]]
+name = "xtemir"
+path = "src/main.rs"
+
 [dependencies]
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
 alacritty_terminal = "0.26"

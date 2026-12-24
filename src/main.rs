@@ -26,6 +26,7 @@ mod kindicon;
 mod lang;
 mod menu;
 mod offer;
+mod oldimport;
 mod options;
 mod panes;
 mod plugin;
