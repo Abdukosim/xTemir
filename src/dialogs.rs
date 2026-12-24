@@ -91,6 +91,8 @@ pub enum Dialog {
         then: Option<Box<Action>>,
     },
     CloseTabs(Vec<u64>),
+    /// Asks before importing the config folder of the old name, `tabterm`.
+    ImportOld(crate::oldimport::Plan),
     Paste {
         tab: u64,
         text: String,
@@ -1394,6 +1396,50 @@ let (ssh, serial, local) =
                                 keep = false;
                             }
                         });
+                    }
+                    Dialog::ImportOld(plan) => {
+                        ui.heading(crate::lang::tr("Import from old tabterm"));
+                        ui.label(format!("{}: {}", crate::lang::tr("Old folder"), plan.old.display()));
+                        ui.label(format!(
+                            "{} {}",
+                            plan.files.len(),
+                            crate::lang::tr("files, and the sessions, will be imported.")
+                        ));
+                        if !plan.existing.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(format!(
+                                "{} {}",
+                                plan.existing.len(),
+                                crate::lang::tr("already exist here (they are kept unless you overwrite):")
+                            ));
+                            for f in plan.existing.iter().take(8) {
+                                ui.weak(f.display().to_string());
+                            }
+                        }
+                        ui.add_space(4.0);
+                        let mut run = None;
+                        ui.horizontal(|ui| {
+                            if ui.button(crate::lang::tr("Import, keep existing")).clicked() {
+                                run = Some(false);
+                            }
+                            if !plan.existing.is_empty()
+                                && ui.button(crate::lang::tr("Import and overwrite")).clicked()
+                            {
+                                run = Some(true);
+                            }
+                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                                keep = false;
+                            }
+                        });
+                        if let Some(overwrite) = run {
+                            let plan = crate::oldimport::Plan {
+                                old: plan.old.clone(),
+                                files: plan.files.clone(),
+                                existing: plan.existing.clone(),
+                            };
+                            self.import_old(&plan, overwrite, ui.ctx());
+                            keep = false;
+                        }
                     }
                     Dialog::CloseTab(id) => {
                         ui.label(crate::lang::tr("The tab is still connected or transferring. Close it?"));

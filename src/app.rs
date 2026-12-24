@@ -458,6 +458,7 @@ pub enum Action {
     Import,
     LocalTerminal,
     ImportSshConfig,
+    ImportOld,
     Snippet(usize),
     CloseTab(u64),
     CloseTabs(Vec<u64>),
@@ -1374,6 +1375,32 @@ impl App {
         self.focus_terminal = true;
     }
 
+    /// Runs the import of the old `tabterm` config and shows what happened.
+    pub fn import_old(&mut self, plan: &crate::oldimport::Plan, overwrite: bool, ctx: &egui::Context) {
+        let message = match crate::oldimport::run(plan, &self.path, &mut self.store, overwrite) {
+            Ok(r) => {
+                self.clear_selection();
+                self.save();
+                self.settings = Settings::load(&self.settings_path);
+                self.reload_plugins();
+                ctx.request_repaint();
+                let mut text = format!(
+                    "Imported {} session(s) and {} file(s), replaced {}, kept {} existing.",
+                    r.sessions,
+                    r.copied,
+                    r.overwritten,
+                    r.kept
+                );
+                if r.locked {
+                    text += "\n\nThe old sessions file is protected by a master password, so its sessions were not read.";
+                }
+                text
+            }
+            Err(e) => format!("Import failed: {e:#}"),
+        };
+        self.dialog = Some(Dialog::Message(message));
+    }
+
     pub fn reload_plugins(&mut self) {
         let (plugins, problems) = crate::plugin::load(&crate::plugin::dir_of(&self.path));
         self.plugins = plugins;
@@ -2010,6 +2037,15 @@ impl App {
                     Err(e) => format!("No PuTTY sessions imported: {e:#}"),
                 };
                 self.dialog = Some(Dialog::Message(message));
+            }
+            Action::ImportOld => {
+                let new_dir = self.path.parent().unwrap_or(std::path::Path::new("."));
+                self.dialog = Some(match crate::oldimport::old_dir(&self.path) {
+                    Some(old) => Dialog::ImportOld(crate::oldimport::plan(&old, new_dir)),
+                    None => Dialog::Message(
+                        crate::lang::tr("No old tabterm folder found on this computer."),
+                    ),
+                });
             }
             Action::ImportSshConfig => {
                 let message = match crate::sshconfig::default_path() {
@@ -5258,6 +5294,20 @@ impl eframe::App for App {
                         .inner_margin(egui::Margin::symmetric(10, 8)),
                 )
                 .show(ui, |ui| {
+                    egui::Panel::bottom("sessions footer")
+                        .frame(egui::Frame::new())
+                        .show_separator_line(false)
+                        .show(ui, |ui| {
+                            ui.add_space(4.0);
+                            ui.menu_button("⚙", |ui| {
+                                if ui.button(crate::lang::tr("Import from old tabterm…")).clicked() {
+                                    actions.push(Action::ImportOld);
+                                    ui.close();
+                                }
+                            })
+                            .response
+                            .on_hover_text(crate::lang::tr("Settings"));
+                        });
                     self.manager_title(ui);
                     self.manager(ui, &mut actions);
                 });
