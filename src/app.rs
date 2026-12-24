@@ -594,6 +594,18 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Ctrl+Minus and friends belong to the remote shell.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        // For the RDP diagnostics: which OpenGL is drawing (a software one is slow).
+        if let Some(gl) = cc.gl.as_ref() {
+            use eframe::glow::HasContext;
+            // SAFETY: plain string queries on the context eframe just made.
+            let (renderer, version) = unsafe {
+                (
+                    gl.get_parameter_string(eframe::glow::RENDERER),
+                    gl.get_parameter_string(eframe::glow::VERSION),
+                )
+            };
+            crate::frames::log(&format!("OpenGL: {renderer} ({version}), xTemir {}", env!("CARGO_PKG_VERSION")));
+        }
         let path = Store::default_path();
         let settings_path = Settings::path_for(&path);
         let mut app = Self {
