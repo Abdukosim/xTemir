@@ -25,7 +25,8 @@ const KDBX_MAGIC: [u8; 8] = [0x03, 0xd9, 0xa2, 0x9a, 0x67, 0xfb, 0x4b, 0xb5];
 
 #[derive(Serialize, Deserialize)]
 struct File {
-    tabterm_export: u32,
+    #[serde(alias = "tabterm_export")]
+    xtemir_export: u32,
     /// False when only the KeePass database was exported.
     #[serde(default = "yes")]
     config: bool,
@@ -66,7 +67,7 @@ pub fn is_encrypted(path: &Path) -> Result<bool> {
     let text = read(path)?;
     let value: serde_json::Value =
         serde_json::from_str(&text).context("this is not a xTemir file")?;
-    Ok(value.get("tabterm_encrypted").is_some())
+    Ok(value.get("xtemir_encrypted").is_some() || value.get("tabterm_encrypted").is_some())
 }
 
 fn read(path: &Path) -> Result<String> {
@@ -122,7 +123,7 @@ pub fn export(
         None => None,
     };
     let file = File {
-        tabterm_export: 1,
+        xtemir_export: 1,
         config: parts.config,
         settings: if parts.config {
             settings.clone()
@@ -173,7 +174,7 @@ pub fn import(path: &Path, password: &str) -> Result<Backup> {
     let text = read(path)?;
     let value: serde_json::Value =
         serde_json::from_str(&text).context("this is not a xTemir file")?;
-    let plain = if value.get("tabterm_encrypted").is_some() {
+    let plain = if value.get("xtemir_encrypted").is_some() || value.get("tabterm_encrypted").is_some() {
         let envelope: Envelope =
             serde_json::from_value(value).context("this is not a xTemir file")?;
         Vault::open(&envelope, password)
@@ -183,7 +184,7 @@ pub fn import(path: &Path, password: &str) -> Result<Backup> {
         text.into_bytes()
     };
     let file: File = serde_json::from_slice(&plain).context("this is not a xTemir export")?;
-    if file.tabterm_export != 1 {
+    if file.xtemir_export != 1 {
         bail!("this export is from a newer xTemir");
     }
     let keepass = match file.keepass {

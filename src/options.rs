@@ -1287,7 +1287,7 @@ impl App {
             let tag = ui.add(
                 egui::TextEdit::singleline(&mut self.settings.keepass_tag)
                     .desired_width(120.0)
-                    .hint_text("tabterm"),
+                    .hint_text("xtemir"),
             );
             if tag.lost_focus() {
                 self.settings.keepass_tag = self.settings.keepass_tag.trim().to_string();
