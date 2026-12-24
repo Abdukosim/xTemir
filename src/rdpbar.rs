@@ -40,7 +40,7 @@ const TOAST_FOR: Duration = Duration::from_millis(2600);
 /// Speed and quality profile of the connection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Speed {
-    /// Slowest links: 16-bit colour, lossy, nothing decorative.
+    /// Nothing decorative.
     #[default]
     Low,
     Medium,
@@ -63,9 +63,9 @@ impl Speed {
 
     pub fn hint(self) -> &'static str {
         match self {
-            Speed::Low => "Slow links: 16-bit colour, no effects",
-            Speed::Medium => "16-bit colour with themes",
-            Speed::Quality => "32-bit colour, smooth fonts",
+            Speed::Low => "No themes, no effects",
+            Speed::Medium => "With themes",
+            Speed::Quality => "Smooth fonts and composition",
             Speed::Custom => "Choose each switch yourself",
         }
     }
@@ -116,7 +116,7 @@ pub struct RdpProfile {
     pub shadows: bool,
     /// Font smoothing and desktop composition.
     pub smoothing: bool,
-    /// 32-bit colour (otherwise 16).
+    /// 32-bit colour (otherwise 16: the server then cannot use RemoteFX, which is much slower).
     pub depth32: bool,
     /// Copy and paste of text and files.
     pub clipboard: bool,
@@ -134,7 +134,7 @@ impl Default for RdpProfile {
             animations: false,
             shadows: false,
             smoothing: false,
-            depth32: false,
+            depth32: true,
             clipboard: true,
             drive: false,
             drive_path: String::new(),
@@ -155,8 +155,8 @@ pub struct Spec {
 impl RdpProfile {
     pub fn spec(&self) -> Spec {
         match self.speed {
-            Speed::Low => Spec { speed: 0, bits: 0 },
-            Speed::Medium => Spec { speed: 1, bits: 32 },
+            Speed::Low => Spec { speed: 0, bits: 16 },
+            Speed::Medium => Spec { speed: 1, bits: 16 | 32 },
             Speed::Quality => Spec { speed: 2, bits: 8 | 16 | 32 },
             Speed::Custom => Spec {
                 speed: 3,
@@ -990,7 +990,7 @@ mod tests {
     #[test]
     fn presets_give_their_switches() {
         let p = |speed| RdpProfile { speed, ..RdpProfile::default() };
-        assert_eq!(p(Speed::Low).spec(), Spec { speed: 0, bits: 0 });
+        assert_eq!(p(Speed::Low).spec(), Spec { speed: 0, bits: 16 });
         assert_eq!(p(Speed::Medium).spec().speed, 1);
         let q = p(Speed::Quality).spec();
         assert!(q.bits & 16 != 0 && q.bits & 8 != 0 && q.bits & 1 == 0);

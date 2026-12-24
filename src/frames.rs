@@ -62,13 +62,53 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The changed parts of the screen not yet copied to the texture, as a few
+/// rectangles (x0, y0, x1, y1). Far apart changes (a clock in one corner, a
+/// caret in the other) stay separate: one big box would re-upload the whole
+/// screen each time.
+#[derive(Default)]
+struct Dirty(Vec<(usize, usize, usize, usize)>);
+
+impl Dirty {
+    const MAX: usize = 12;
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn add(&mut self, mut r: (usize, usize, usize, usize)) {
+        let area = |r: (usize, usize, usize, usize)| (r.2 - r.0) * (r.3 - r.1);
+        loop {
+            // Merge with a rectangle when the union is not much bigger than both.
+            let found = self.0.iter().position(|&o| {
+                let u = (r.0.min(o.0), r.1.min(o.1), r.2.max(o.2), r.3.max(o.3));
+                area(u) <= (area(r) + area(o)) * 3 / 2
+            });
+            match found {
+                Some(i) => {
+                    let o = self.0.swap_remove(i);
+                    r = (r.0.min(o.0), r.1.min(o.1), r.2.max(o.2), r.3.max(o.3));
+                }
+                None => break,
+            }
+        }
+        self.0.push(r);
+        if self.0.len() > Self::MAX {
+            let u = self.0.iter().fold((usize::MAX, usize::MAX, 0, 0), |u, o| {
+                (u.0.min(o.0), u.1.min(o.1), u.2.max(o.2), u.3.max(o.3))
+            });
+            self.0 = vec![u];
+        }
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     size: (usize, usize),
     /// The whole screen as RGBA.
     fb: Vec<u8>,
     /// Changed area not yet copied to the texture: x0, y0, x1, y1.
-    dirty: Option<(usize, usize, usize, usize)>,
+    dirty: Dirty,
     resized: bool,
     status: String,
     ended: Option<String>,
@@ -232,7 +272,8 @@ impl Frames {
                     s.size = (w, h);
                     s.fb = vec![0; w * h * 4];
                     s.resized = true;
-                    s.dirty = Some((0, 0, w, h));
+                    s.dirty.clear();
+                    s.dirty.add((0, 0, w, h));
                     s.connected = true;
                 }
                 2 => {
@@ -252,10 +293,7 @@ impl Frames {
                         let dst = ((y + row) * fw + x) * 4;
                         s.fb[dst..dst + w * 4].copy_from_slice(&data[row * w * 4..(row + 1) * w * 4]);
                     }
-                    s.dirty = Some(match s.dirty {
-                        Some((a, b, c, d)) => (a.min(x), b.min(y), c.max(x + w), d.max(y + h)),
-                        None => (x, y, x + w, y + h),
-                    });
+                    s.dirty.add((x, y, x + w, y + h));
                     rects += 1;
                     if rects == 1 {
                         log("first rectangle received");
@@ -348,8 +386,9 @@ impl Frames {
                     let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &s.fb);
                     view.texture = Some(ui.ctx().load_texture("remote-desktop", img, TextureOptions::LINEAR));
                     s.resized = false;
-                    s.dirty = None;
-                } else if let Some((x0, y0, x1, y1)) = s.dirty.take() {
+                    s.dirty.clear();
+                } else {
+                  for (x0, y0, x1, y1) in std::mem::take(&mut s.dirty.0) {
                     let mut part = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
                     for row in y0..y1 {
                         part.extend_from_slice(&s.fb[(row * w + x0) * 4..(row * w + x1) * 4]);
@@ -358,6 +397,7 @@ impl Frames {
                     if let Some(t) = &mut view.texture {
                         t.set_partial([x0, y0], img, TextureOptions::LINEAR);
                     }
+                  }
                 }
             }
         }
@@ -545,6 +585,23 @@ impl Frames {
 mod tests {
     use super::*;
 
+    #[test]
+    fn far_apart_changes_stay_separate() {
+        let mut d = Dirty::default();
+        d.add((0, 0, 60, 20));
+        d.add((1000, 700, 1060, 720));
+        assert_eq!(d.0.len(), 2);
+        // Touching ones merge.
+        d.add((60, 0, 120, 20));
+        assert_eq!(d.0.len(), 2);
+        assert!(d.0.contains(&(0, 0, 120, 20)));
+        // Too many pieces collapse into one box.
+        for i in 0..20 {
+            d.add((i * 100, 300, i * 100 + 10, 310));
+        }
+        assert!(d.0.len() <= Dirty::MAX);
+    }
+
     fn put(s: &mut TcpStream, kind: u8, body: &[u8]) {
         let mut m = vec![kind];
         m.extend_from_slice(&(body.len() as u32).to_le_bytes());
@@ -576,7 +633,7 @@ mod tests {
         {
             let sh = lock(&frames.shared);
             assert_eq!(sh.size, (4, 2));
-            assert_eq!(sh.dirty, Some((0, 0, 4, 2)));
+            assert_eq!(sh.dirty.0, vec![(0, 0, 4, 2)]);
             assert_eq!(&sh.fb[4..8], &[255, 255, 255, 255]);
             assert_eq!(&sh.fb[0..4], &[0, 0, 0, 0]);
         }
