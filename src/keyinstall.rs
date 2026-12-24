@@ -15,7 +15,13 @@ pub fn key_path() -> PathBuf {
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_default();
-    home.join(".ssh").join("tabterm_ed25519")
+    let ssh = home.join(".ssh");
+    // The key made before the rename keeps working.
+    let old = ssh.join("tabterm_ed25519");
+    if old.exists() {
+        return old;
+    }
+    ssh.join("xtemir_ed25519")
 }
 
 /// Makes the key pair when it is not there yet; gives the public key line.

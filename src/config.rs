@@ -391,7 +391,7 @@ impl Store {
         };
         let context = || format!("cannot parse {}", path.display());
         let value: serde_json::Value = serde_json::from_str(&text).with_context(context)?;
-        if value.get("tabterm_encrypted").is_some() {
+        if value.get("xtemir_encrypted").is_some() || value.get("tabterm_encrypted").is_some() {
             let envelope = serde_json::from_value(value).with_context(context)?;
             Ok(Loaded::Locked(envelope))
         } else {

@@ -1,4 +1,4 @@
-//! Passwords live in a KeePass database (`.kdbx`), never in tabterm's files.
+//! Passwords live in a KeePass database (`.kdbx`), never in xTemir's files.
 //!
 //! The database usually holds more than server passwords, so every write
 //! starts from the file as it is on disk now, is checked by reading it back,
@@ -14,8 +14,10 @@ use keepass::db::{EntryId, GroupRef};
 use keepass::{Database, DatabaseKey, DatabaseVersion};
 use zeroize::Zeroizing;
 
-/// Group that receives the entries created by tabterm.
-const GROUP: &str = "tabterm";
+/// Group that receives the entries created by xTemir.
+const GROUP: &str = "xtemir";
+/// Group name used before the rename to xTemir.
+const OLD_GROUP: &str = "xtemir";
 
 /// One entry, without its password.
 pub struct Found {
@@ -264,7 +266,12 @@ impl KeePass {
             }
             None => {
                 let mut root = db.root_mut();
-                let group = match root.as_ref().group_by_name(GROUP).map(|g| g.id()) {
+                let group = match {
+                    let r = root.as_ref();
+                    r.group_by_name(GROUP)
+                        .or_else(|| r.group_by_name(OLD_GROUP))
+                        .map(|g| g.id())
+                } {
                     Some(id) => id,
                     None => {
                         let mut group = root.add_group();
@@ -332,7 +339,7 @@ impl KeePass {
         let db = parse(&before, &self.password, &self.key_file)?;
         if !matches!(db.config.version, DatabaseVersion::KDB4(_)) {
             bail!(
-                "tabterm can only write KDBX 4 databases. In KeePassXC: \
+                "xTemir can only write KDBX 4 databases. In KeePassXC: \
                  Database > Database Settings > Security, choose KDBX 4."
             );
         }
@@ -371,7 +378,7 @@ impl KeePass {
             bail!("the new database did not verify; nothing was changed");
         }
 
-        let temporary = with_suffix(&self.path, ".tabterm-new");
+        let temporary = with_suffix(&self.path, ".xtemir-new");
         write_new(&temporary, &image)?;
         let replaced = (|| {
             if read(&self.path)? != before {
@@ -401,7 +408,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("tabterm-kp-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("xtemir-kp-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -467,17 +474,17 @@ mod tests {
         let path = dir.join("pw.kdbx");
         let mut kp = KeePass::create(&path, "database pw").unwrap();
         let a = kp
-            .store("", "web1", "root", "ssh://10.1.2.3:2200", "x", "tabterm")
+            .store("", "web1", "root", "ssh://10.1.2.3:2200", "x", "xtemir")
             .unwrap();
         let b = kp.store("", "other", "u", "", "y", "").unwrap();
         kp.set_tag(&b, "work", true).unwrap();
-        kp.set_tag(&b, "tabterm", true).unwrap();
-        kp.set_tag(&a, "tabterm", false).unwrap();
+        kp.set_tag(&b, "xtemir", true).unwrap();
+        kp.set_tag(&a, "xtemir", false).unwrap();
         let again = KeePass::open(&path, "database pw", "").unwrap();
         let found = again.entries();
         let get = |t: &str| found.iter().find(|f| f.title == t).unwrap();
-        assert!(!get("web1").has_tag("tabterm"));
-        assert!(get("other").has_tag("TabTerm") && get("other").has_tag("work"));
+        assert!(!get("web1").has_tag("xtemir"));
+        assert!(get("other").has_tag("XTemir") && get("other").has_tag("work"));
         assert_eq!(get("web1").target(), Some(("10.1.2.3".into(), 2200)));
         assert_eq!(get("other").target(), Some(("other".into(), 22)));
     }
@@ -528,7 +535,7 @@ mod tests {
             ("admin", GROUP)
         );
         assert!(with_suffix(&path, ".bak").exists());
-        assert!(!with_suffix(&path, ".tabterm-new").exists());
+        assert!(!with_suffix(&path, ".xtemir-new").exists());
 
         if let Some(shown) = keepassxc(
             "database pw",
@@ -539,7 +546,7 @@ mod tests {
                 "-a",
                 "Password",
                 path.to_str().unwrap(),
-                "tabterm/web1",
+                "xtemir/web1",
             ],
         ) {
             assert_eq!(shown.trim_end(), "two");
@@ -547,7 +554,7 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Entries added by KeePassXC while tabterm has the database open survive.
+    /// Entries added by KeePassXC while xTemir has the database open survive.
     #[test]
     fn changes_by_another_program_are_kept() {
         let dir = scratch("shared");

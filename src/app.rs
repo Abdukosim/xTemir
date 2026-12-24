@@ -1413,8 +1413,6 @@ impl App {
                     let mut envs = if plugin.embeds() {
                         vec![
                             ("XTEMIR_EMBED".to_string(), "1".to_string()),
-                            // Old plugins (before the rename) read this one.
-                            ("TABTERM_EMBED".to_string(), "1".to_string()),
                         ]
                     } else {
                         Vec::new()
@@ -1428,7 +1426,6 @@ impl App {
                         let _ = keepass.refresh();
                         if let Some(pw) = keepass.password(&session.keepass_entry) {
                             envs.push(("XTEMIR_PASSWORD".to_string(), pw.to_string()));
-                            envs.push(("TABTERM_PASSWORD".to_string(), pw.to_string()));
                         }
                     }
                     crate::plugin::command_for(plugin, session).and_then(|(program, args)| {

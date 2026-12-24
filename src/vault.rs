@@ -16,7 +16,8 @@ const PASSES: u32 = 3;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Envelope {
     /// Format version; its presence marks the file as encrypted.
-    pub tabterm_encrypted: u32,
+    #[serde(alias = "tabterm_encrypted")]
+    pub xtemir_encrypted: u32,
     memory_kib: u32,
     passes: u32,
     salt: String,
@@ -79,7 +80,7 @@ impl Vault {
             .encrypt(&XNonce::from(nonce), plain)
             .map_err(|_| anyhow!("encryption failed"))?;
         Ok(Envelope {
-            tabterm_encrypted: 1,
+            xtemir_encrypted: 1,
             memory_kib: self.memory_kib,
             passes: self.passes,
             salt: STANDARD.encode(self.salt),
@@ -89,7 +90,7 @@ impl Vault {
     }
 
     pub fn open(envelope: &Envelope, password: &str) -> Result<(Self, Vec<u8>)> {
-        if envelope.tabterm_encrypted != 1 {
+        if envelope.xtemir_encrypted != 1 {
             bail!("the file was written by a newer version");
         }
         let salt: [u8; 16] = STANDARD
