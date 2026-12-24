@@ -378,7 +378,7 @@ impl Frames {
                 || ("RDP".to_string(), None, RdpProfile::default()),
                 |c| (c.host.clone(), c.env, c.profile.clone()),
             );
-            RdpBar::new(egui::Id::new("rdp bar"), host, env, profile)
+            RdpBar::new(egui::Id::unique(), host, env, profile)
         });
         let fit = (avail.width() / w).min(avail.height() / h);
         let scale = match bar.scale {
