@@ -499,13 +499,18 @@ impl Frames {
 
     fn show_inner(&self, ui: &mut egui::Ui, active: bool) -> Option<RdpProfile> {
         let mut view = lock(&self.view);
-        if view.fullscreen {
-            FULL.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
         let (status, ended, need_password, size, connected) = {
             let s = lock(&self.shared);
             (s.status.clone(), s.ended.clone(), s.need_password, s.size, s.connected)
         };
+        // Full Screen only lasts while the picture (with its tool bar, the way
+        // out) is shown: after the connection ends the panels come back.
+        if view.fullscreen && (ended.is_some() || !connected || need_password) {
+            view.fullscreen = false;
+        }
+        if view.fullscreen {
+            FULL.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         // Once the picture is there the tool bar floats over it; before that
         // (and after the end) one line tells what happens.
         if ended.is_some() || !connected || need_password {

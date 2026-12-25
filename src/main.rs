@@ -6,6 +6,7 @@ mod audit;
 mod backup;
 mod config;
 mod connlog;
+mod dashboard;
 mod dialogs;
 mod embed;
 mod frames;

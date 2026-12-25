@@ -599,6 +599,22 @@ impl App {
                 &mut look.show_favorites,
                 tr("Favorites list above the groups"),
             );
+            ui.checkbox(&mut look.show_star, tr("Star on favorite hosts"));
+            ui.checkbox(
+                &mut look.proto_badge,
+                tr("RDP / SSH label in front of a name"),
+            );
+            ui.checkbox(&mut look.show_recent, tr("Recent sessions list"));
+            ui.add_enabled_ui(look.show_recent, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tr("Most hosts shown in Recent"));
+                    ui.add(egui::Slider::new(&mut look.recent_max, 1..=15));
+                });
+            });
+            ui.checkbox(
+                &mut look.show_footer,
+                tr("Import / Export / Manage bar at the bottom"),
+            );
             ui.checkbox(&mut look.show_history, tr("History group"));
             ui.add_enabled_ui(look.show_history, |ui| {
                 ui.horizontal(|ui| {
