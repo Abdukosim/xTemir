@@ -118,6 +118,8 @@ pub struct RdpProfile {
     pub smoothing: bool,
     /// 32-bit colour (otherwise 16: the server then cannot use RemoteFX, which is much slower).
     pub depth32: bool,
+    /// Visual themes (visual styles) of the remote desktop.
+    pub themes: bool,
     /// Copy and paste of text and files.
     pub clipboard: bool,
     /// Share a local folder with the remote side (file transfer).
@@ -137,6 +139,7 @@ impl Default for RdpProfile {
             shadows: false,
             smoothing: false,
             depth32: true,
+            themes: true,
             clipboard: true,
             drive: false,
             drive_path: String::new(),
@@ -168,8 +171,33 @@ impl RdpProfile {
                     | u8::from(self.shadows) << 2
                     | u8::from(self.smoothing) << 3
                     | u8::from(self.depth32) << 4
-                    | 32,
+                    | u8::from(self.themes) << 5,
             },
+        }
+    }
+
+    /// What the three quick boxes of the connection box show:
+    /// (font smoothing, visual themes, wallpaper and animations).
+    pub fn quick(&self) -> (bool, bool, bool) {
+        match self.speed {
+            Speed::Low => (false, false, false),
+            Speed::Medium => (false, true, false),
+            Speed::Quality => (true, true, false),
+            Speed::Custom => (self.smoothing, self.themes, self.wallpaper || self.animations),
+        }
+    }
+
+    /// Switches to `Custom`, keeping what the current profile does.
+    pub fn make_custom(&mut self) {
+        if self.speed != Speed::Custom {
+            let (smoothing, themes, fx) = self.quick();
+            self.smoothing = smoothing;
+            self.themes = themes;
+            self.wallpaper = fx;
+            self.animations = fx;
+            self.shadows = fx;
+            self.depth32 = true;
+            self.speed = Speed::Custom;
         }
     }
 
@@ -240,33 +268,27 @@ impl Env {
     }
 }
 
-/// How the remote picture is fitted to the window.
+/// How the remote picture is shown in the tab.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scale {
-    #[default]
+    /// The picture is scaled to the tab; the remote size stays as it is.
     Fit,
-    Percent100,
-    Percent125,
-    Percent150,
-    FullScreen,
+    /// The remote desktop is resized to the tab (1:1, sharp).
+    #[default]
+    MatchClient,
+    /// A fixed zoom, in percent (100 is the original size).
+    Percent(u16),
 }
 
 impl Scale {
-    const ALL: [Scale; 5] = [
-        Scale::Fit,
-        Scale::Percent100,
-        Scale::Percent125,
-        Scale::Percent150,
-        Scale::FullScreen,
-    ];
+    pub const PRESETS: [(u16, &'static str); 4] =
+        [(100, "100% (Original)"), (125, "125%"), (150, "150%"), (200, "200% (Zoom)")];
 
-    pub fn label(self) -> &'static str {
+    /// The zoom, if it is a fixed one.
+    pub fn percent(self) -> Option<f32> {
         match self {
-            Scale::Fit => "Fit to Window",
-            Scale::Percent100 => "100%",
-            Scale::Percent125 => "125%",
-            Scale::Percent150 => "150%",
-            Scale::FullScreen => "Full Screen",
+            Scale::Percent(p) => Some(f32::from(p) / 100.0),
+            _ => None,
         }
     }
 }
@@ -293,7 +315,8 @@ impl SpecialKey {
 /// What the user asked for; the caller acts on it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BarEvent {
-    Scale(Scale),
+    /// Full screen on or off (the window).
+    FullScreen(bool),
     Keys(SpecialKey),
     Screenshot,
     Disconnect,
@@ -310,6 +333,7 @@ enum Open {
     Scale,
     Keys,
     Conn,
+    Clip,
     Files,
 }
 
@@ -324,6 +348,16 @@ pub struct RdpBar {
     applied: RdpProfile,
     pub pinned: bool,
     pub scale: Scale,
+    /// Fit to Window keeps the proportions (off: the picture fills the tab).
+    pub keep_aspect: bool,
+    pub fullscreen: bool,
+    /// The zoom of "Custom Scaling" and whether its slider is shown.
+    custom_pct: u16,
+    custom_open: bool,
+    /// "Apply" in the connection box also keeps the profile for the host.
+    as_default: bool,
+    /// How long the picture took to answer the last input, in ms.
+    pub latency_ms: Option<u32>,
     open: Open,
     toast: Option<(String, Instant)>,
     /// Where the bar and the box are, so that clicks there stay out of the
@@ -342,7 +376,13 @@ impl RdpBar {
             applied: profile.clone(),
             profile,
             pinned: true,
-            scale: Scale::Fit,
+            scale: Scale::default(),
+            keep_aspect: true,
+            fullscreen: false,
+            custom_pct: 175,
+            custom_open: false,
+            as_default: true,
+            latency_ms: None,
             open: Open::None,
             toast: None,
             covered: Vec::new(),
@@ -373,6 +413,15 @@ impl RdpBar {
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.open = Open::None;
+        }
+
+        // F11 and Ctrl+Alt+F, as written in the display menu.
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F11)) {
+            self.fullscreen = !self.fullscreen;
+            events.push(BarEvent::FullScreen(self.fullscreen));
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Key::F)) {
+            self.scale = Scale::Fit;
         }
 
         // The width the bar had last frame (it sizes itself to its buttons).
@@ -487,16 +536,13 @@ impl RdpBar {
         }
         anchors.scale = r.rect;
 
-        // Copy and paste: shows whether the connection has it; the switch
-        // is in the connection box (it needs a new connection).
-        let tip = if self.applied.clipboard {
-            "Clipboard: on (change in Connection settings)"
-        } else {
-            "Clipboard: off (change in Connection settings)"
-        };
-        if icon_button(ui, Icon::Clipboard, self.applied.clipboard, tip).clicked() {
-            self.toggle(Open::Conn);
+        // Copy and paste: its box shows and changes the clipboard settings.
+        let tip = if self.applied.clipboard { "Clipboard: on" } else { "Clipboard: off" };
+        let r = icon_button(ui, Icon::Clipboard, self.open == Open::Clip || self.applied.clipboard, tip);
+        if r.clicked() {
+            self.toggle(Open::Clip);
         }
+        anchors.clip = r.rect;
 
         // File transfer: share a folder with the remote side.
         let tip = if self.applied.drive { "File transfer: on" } else { "File transfer" };
@@ -550,21 +596,9 @@ impl RdpBar {
                 self.covered.push(rect);
             }
             Open::Scale => {
-                let at = pos2(anchor.scale.left(), bar.bottom() + 6.0);
-                let mut pick = None;
-                let rect = popup(ctx, self.id.with("scale"), at, 170.0, |ui| {
-                    for s in Scale::ALL {
-                        if menu_row(ui, s.label(), self.scale == s).clicked() {
-                            pick = Some(s);
-                        }
-                    }
-                });
+                let at = pos2(anchor.scale.left() - 4.0, bar.bottom() + 6.0);
+                let rect = self.scale_box(ctx, at, events);
                 self.covered.push(rect);
-                if let Some(s) = pick {
-                    self.scale = s;
-                    self.open = Open::None;
-                    events.push(BarEvent::Scale(s));
-                }
             }
             Open::Keys => {
                 let at = pos2(anchor.keys.left(), bar.bottom() + 6.0);
@@ -587,6 +621,11 @@ impl RdpBar {
                 let rect = self.files_box(ctx, at, events);
                 self.covered.push(rect);
             }
+            Open::Clip => {
+                let at = pos2(anchor.clip.left() - 20.0, bar.bottom() + 6.0);
+                let rect = self.clip_box(ctx, at, events);
+                self.covered.push(rect);
+            }
             Open::Conn => {
                 let at = pos2(anchor.conn.left() - 20.0, bar.bottom() + 6.0);
                 let rect = self.conn_box(ctx, at, events);
@@ -595,43 +634,162 @@ impl RdpBar {
         }
     }
 
+    /// The display menu: how the picture is fitted, zoom, full screen.
+    fn scale_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
+        let (scale, keep, full, mut pct) = (self.scale, self.keep_aspect, self.fullscreen, self.custom_pct);
+        let custom_shown = self.custom_open || matches!(scale, Scale::Percent(p) if !Scale::PRESETS.iter().any(|(v, _)| *v == p));
+        let mut pick = None;
+        let mut toggle_keep = false;
+        let mut toggle_full = false;
+        let mut open_custom = false;
+        let rect = popup(ctx, self.id.with("scale"), at, 270.0, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
+            let dot = |on: bool| if on { Mark::Dot } else { Mark::None };
+            if menu_item(ui, "Fit to Window", "Ctrl+Alt+F", dot(scale == Scale::Fit), None, true).clicked() {
+                pick = Some(Scale::Fit);
+            }
+            let m = if keep { Mark::Check } else { Mark::None };
+            if menu_item(ui, "Keep Aspect Ratio", "", m, None, true)
+                .on_hover_text(crate::lang::tr("Used by Fit to Window; off stretches the picture to the tab"))
+                .clicked()
+            {
+                toggle_keep = true;
+            }
+            if menu_item(ui, "Match Client Resolution", "", dot(scale == Scale::MatchClient), None, true)
+                .on_hover_text(crate::lang::tr("The remote desktop takes the size of this tab"))
+                .clicked()
+            {
+                pick = Some(Scale::MatchClient);
+            }
+            menu_separator(ui);
+            for (p, label) in Scale::PRESETS {
+                if menu_item(ui, label, "", dot(scale == Scale::Percent(p)), None, true).clicked() {
+                    pick = Some(Scale::Percent(p));
+                }
+            }
+            let is_custom = matches!(scale, Scale::Percent(p) if !Scale::PRESETS.iter().any(|(v, _)| *v == p));
+            if menu_item(ui, "Custom Scaling...", "", dot(is_custom), None, true).clicked() {
+                open_custom = true;
+            }
+            if custom_shown {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.spacing_mut().slider_width = 140.0;
+                    if ui.add(egui::Slider::new(&mut pct, 25..=400).suffix("%")).changed() {
+                        pick = Some(Scale::Percent(pct));
+                    }
+                });
+            }
+            menu_separator(ui);
+            let m = if full { Mark::Check } else { Mark::None };
+            if menu_item(ui, "Full Screen", "F11", m, None, true).clicked() {
+                toggle_full = true;
+            }
+            menu_item(ui, "Span All Monitors", "", Mark::None, Some("Multi-Monitor Mode"), false);
+            menu_separator(ui);
+            menu_item(ui, "Display Settings...", "", Mark::None, None, false);
+        });
+        if open_custom {
+            self.custom_open = true;
+            self.scale = Scale::Percent(self.custom_pct);
+        }
+        if toggle_keep {
+            self.keep_aspect = !self.keep_aspect;
+        }
+        if let Some(s) = pick {
+            if let Scale::Percent(p) = s
+                && !Scale::PRESETS.iter().any(|(v, _)| *v == p)
+            {
+                // The slider: stays open while it is dragged.
+                self.custom_pct = p;
+            } else {
+                self.custom_open = false;
+                self.open = Open::None;
+            }
+            self.scale = s;
+        }
+        if toggle_full {
+            self.fullscreen = !self.fullscreen;
+            events.push(BarEvent::FullScreen(self.fullscreen));
+            self.open = Open::None;
+        }
+        rect
+    }
+
     fn conn_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
         let mut save = false;
         let mut apply = false;
+        let mut configure = false;
         let host = self.short_host().to_string();
         let dirty = self.profile != self.applied;
+        let latency = self.latency_ms;
         let profile = &mut self.profile;
-        let rect = popup(ctx, self.id.with("conn"), at, 330.0, |ui| {
-            ui.label(egui::RichText::new(crate::lang::tr("Connection settings")).size(13.0).strong().color(TEXT));
+        let as_default = &mut self.as_default;
+        let rect = popup(ctx, self.id.with("conn"), at, 430.0, |ui| {
+            ui.label(egui::RichText::new(crate::lang::tr("Connection settings")).size(14.0).strong().color(TEXT));
             section(ui, "Speed & quality");
-            for s in Speed::ALL {
-                if radio_row(ui, s.label(), profile.speed == s).clicked() {
-                    profile.speed = s;
+            let modes = [
+                (Speed::Low, "Low \u{2014} Fastest (low bandwidth, disables effects)"),
+                (Speed::Medium, "Medium \u{2014} Balanced (standard performance, recommended)"),
+                (Speed::Quality, "Quality / High \u{2014} Best graphics (high bandwidth, font smoothing)"),
+                (Speed::Custom, "Custom... (Advanced fine-tuning)"),
+            ];
+            for (s, text) in modes {
+                if radio_row(ui, text, profile.speed == s).clicked() {
+                    if s == Speed::Custom {
+                        profile.make_custom();
+                    } else {
+                        profile.speed = s;
+                    }
                 }
             }
-            ui.label(egui::RichText::new(crate::lang::tr(profile.speed.hint())).size(11.0).color(MUTED));
-
-            let custom = profile.speed == Speed::Custom;
-            if custom {
-                section(ui, "Custom");
-                switch_row(ui, "Desktop wallpaper", &mut profile.wallpaper);
-                switch_row(ui, "Menu & window animations", &mut profile.animations);
+            ui.add_space(2.0);
+            let (mut smoothing, mut themes, mut fx) = profile.quick();
+            let (mut c1, mut c2, mut c3) = (false, false, false);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                c1 = check_box(ui, "Font smoothing", &mut smoothing);
+                c2 = check_box(ui, "Visual themes", &mut themes);
+                c3 = check_box(ui, "Wallpaper & animations", &mut fx);
+            });
+            if c1 || c2 || c3 {
+                profile.make_custom();
+                profile.smoothing = smoothing;
+                profile.themes = themes;
+                profile.wallpaper = fx;
+                profile.animations = fx;
+                profile.shadows = fx;
+            }
+            if profile.speed == Speed::Custom {
                 switch_row(ui, "Shadows & cursor effects", &mut profile.shadows);
-                switch_row(ui, "Font smoothing & composition", &mut profile.smoothing);
                 switch_row(ui, "32-bit colour", &mut profile.depth32);
             }
+            let bandwidth = match profile.speed {
+                Speed::Low => "Low bandwidth",
+                Speed::Medium => "Medium bandwidth",
+                Speed::Quality => "High bandwidth",
+                Speed::Custom => "Custom bandwidth",
+            };
+            let mut line = crate::lang::tr("Current:").to_string();
+            if let Some(ms) = latency {
+                line.push_str(&format!(" ~{ms} ms {} \u{2022}", crate::lang::tr("latency")));
+            }
+            line.push_str(&format!(" {}", crate::lang::tr(bandwidth)));
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new(line).size(11.5).color(MUTED));
 
-            section(ui, "Sharing");
-            switch_row(ui, "Clipboard (text and files)", &mut profile.clipboard);
-            switch_row(ui, "File transfer (share a folder)", &mut profile.drive);
-            if profile.drive {
-                ui.add(
-                    egui::TextEdit::singleline(&mut profile.drive_path)
-                        .hint_text(crate::lang::tr("Folder (empty: Downloads)"))
-                        .desired_width(f32::INFINITY),
-                );
+            section(ui, "Sharing & Redirection");
+            switch_row(ui, "Clipboard (text and images)", &mut profile.clipboard);
+            if switch_link_row(ui, "File transfer (share folders)", &mut profile.drive, "Configure...") {
+                configure = true;
             }
             switch_row(ui, "Printers (redirect local printers)", &mut profile.printer);
+            disabled_switch(ui, "Audio & Sound (remote audio playback)", false, "Soon");
+            disabled_switch(ui, "Microphone & USB devices (redirection)", false, "Soon");
+
+            section(ui, "Advanced & Security");
+            disabled_switch(ui, "Network level authentication (NLA)", true, "Always on");
+            disabled_switch(ui, "Persistent bitmap caching", false, "Soon");
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -639,10 +797,10 @@ impl RdpBar {
                 let apply_btn = egui::Button::new(
                     egui::RichText::new(crate::lang::tr("Apply")).size(12.5).color(if dirty { BAR } else { MUTED }).strong(),
                 )
-                .fill(if dirty { ACCENT } else { HOVER })
-                .stroke(Stroke::NONE)
+                .fill(if dirty { ACCENT } else { BAR })
+                .stroke(Stroke::new(1.0, if dirty { ACCENT } else { BORDER }))
                 .corner_radius(CornerRadius::same(6))
-                .min_size(vec2(w, 28.0));
+                .min_size(vec2(w, 30.0));
                 if ui.add_enabled(dirty, apply_btn).on_hover_text(crate::lang::tr("Connects again with these settings")).clicked() {
                     apply = true;
                 }
@@ -652,20 +810,110 @@ impl RdpBar {
                 .fill(HOVER)
                 .stroke(Stroke::new(1.0, BORDER))
                 .corner_radius(CornerRadius::same(6))
-                .min_size(vec2(w, 28.0));
+                .min_size(vec2(w, 30.0));
                 if ui.add(save_btn).clicked() {
                     save = true;
                 }
             });
-            ui.add_space(3.0);
-            ui.label(
-                egui::RichText::new(format!(
-                    "{} {host}",
-                    crate::lang::tr("Apply these settings as the default for"),
-                ))
-                .size(11.0)
-                .color(MUTED),
-            );
+            ui.add_space(4.0);
+            let text = format!("{} {host}", crate::lang::tr("Apply these settings as default for"));
+            check_row(ui, &text, as_default);
+        });
+        if configure {
+            self.open = Open::Files;
+        }
+        if apply {
+            self.applied = self.profile.clone();
+            events.push(BarEvent::Apply(self.profile.clone()));
+            if self.as_default {
+                events.push(BarEvent::SaveProfile(self.profile.clone()));
+            }
+            self.open = Open::None;
+        }
+        if save {
+            events.push(BarEvent::SaveProfile(self.profile.clone()));
+            let text = format!("{} {}", crate::lang::tr("Saved as default for"), self.short_host());
+            self.toast(text);
+        }
+        rect
+    }
+
+    /// The clipboard box. Only the switch works so far (it needs a new
+    /// connection); the rest is marked as coming.
+    fn clip_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
+        let mut save = false;
+        let mut apply = false;
+        let dirty = self.profile != self.applied;
+        let active = self.applied.clipboard;
+        let changed = self.profile.clipboard != self.applied.clipboard;
+        let profile = &mut self.profile;
+        let rect = popup(ctx, self.id.with("clip"), at, 380.0, |ui| {
+            ui.label(egui::RichText::new(crate::lang::tr("Clipboard Settings")).size(14.0).strong().color(TEXT));
+            section(ui, "Clipboard synchronization");
+            switch_row(ui, "Enable Clipboard sync (bi-directional)", &mut profile.clipboard);
+
+            section(ui, "Sync Direction");
+            radio_row(ui, "Bi-directional (Local \u{21c4} Remote)", true);
+            disabled_radio(ui, "Local to Remote only (Local \u{2192} Remote)", "Soon");
+            disabled_radio(ui, "Remote to Local only (Remote \u{2192} Local)", "Soon");
+
+            section(ui, "Allowed Formats");
+            disabled_check(ui, "Text", true, "Always on");
+            disabled_check(ui, "Images & Screenshots", true, "Always on");
+            disabled_check(ui, "Files & Folders (Copy-Paste)", false, "Soon");
+
+            section(ui, "Quick Actions");
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - 6.0) / 2.0;
+                for text in ["Send Local Clipboard to Remote", "Fetch Remote Clipboard"] {
+                    let b = egui::Button::new(egui::RichText::new(crate::lang::tr(text)).size(11.5))
+                        .stroke(Stroke::new(1.0, BORDER))
+                        .corner_radius(CornerRadius::same(6))
+                        .min_size(vec2(w, 26.0));
+                    ui.add_enabled(false, b).on_disabled_hover_text(crate::lang::tr("Soon"));
+                }
+            });
+
+            section(ui, "Status & Activity");
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(crate::lang::tr("Status:")).size(12.5).color(TEXT2));
+                let (text, color) = if active {
+                    ("Connected & Synchronized", GREEN)
+                } else {
+                    ("Off in this connection", MUTED)
+                };
+                ui.label(egui::RichText::new(crate::lang::tr(text)).size(12.5).color(TEXT2));
+                let (r, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 3.5, color);
+            });
+            if changed {
+                ui.label(egui::RichText::new(crate::lang::tr("Press Apply to connect again with this change.")).size(11.0).color(YELLOW));
+            }
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - 6.0) / 2.0;
+                let apply_btn = egui::Button::new(
+                    egui::RichText::new(crate::lang::tr("Apply")).size(12.5).color(if dirty { BAR } else { MUTED }).strong(),
+                )
+                .fill(if dirty { ACCENT } else { BAR })
+                .stroke(Stroke::new(1.0, if dirty { ACCENT } else { BORDER }))
+                .corner_radius(CornerRadius::same(6))
+                .min_size(vec2(w, 30.0));
+                if ui.add_enabled(dirty, apply_btn).on_hover_text(crate::lang::tr("Connects again with these settings")).clicked() {
+                    apply = true;
+                }
+                let save_btn = egui::Button::new(
+                    egui::RichText::new(crate::lang::tr("Save as Default")).size(12.5).color(TEXT).strong(),
+                )
+                .fill(HOVER)
+                .stroke(Stroke::new(1.0, BORDER))
+                .corner_radius(CornerRadius::same(6))
+                .min_size(vec2(w, 30.0));
+                if ui.add(save_btn).clicked() {
+                    save = true;
+                }
+            });
         });
         if apply {
             self.applied = self.profile.clone();
@@ -684,18 +932,20 @@ impl RdpBar {
     fn files_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
         let mut apply = false;
         let dirty = self.profile != self.applied;
+        let shared = self.profile.shared_folder();
         let profile = &mut self.profile;
-        let rect = popup(ctx, self.id.with("files"), at, 330.0, |ui| {
-            ui.label(egui::RichText::new(crate::lang::tr("File transfer")).size(13.0).strong().color(TEXT));
+        let rect = popup(ctx, self.id.with("files"), at, 360.0, |ui| {
+            ui.label(egui::RichText::new(crate::lang::tr("File transfer")).size(14.0).strong().color(TEXT));
             ui.add_space(4.0);
             switch_row(ui, "Share a folder with the remote side", &mut profile.drive);
             if profile.drive {
-                ui.add_space(2.0);
+                ui.add_space(4.0);
+                small_title(ui, "Local folder:");
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut profile.drive_path)
                             .hint_text(crate::lang::tr("Folder (empty: Downloads)"))
-                            .desired_width(ui.available_width() - 74.0),
+                            .desired_width(ui.available_width() - 84.0),
                     );
                     if ui.button(crate::lang::tr("Browse...")).clicked()
                         && let Some(dir) = rfd::FileDialog::new().pick_folder()
@@ -703,22 +953,74 @@ impl RdpBar {
                         profile.drive_path = dir.display().to_string();
                     }
                 });
+                small_title(ui, "Share name:");
+                let mut name = String::from("xTemir");
+                ui.add_enabled(false, egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY))
+                    .on_disabled_hover_text(crate::lang::tr("The drive is always called xTemir for now"));
+                small_title(ui, "Access permissions:");
+                radio_row(ui, "Read & Write", true);
+                disabled_radio(ui, "Read-only", "Soon");
+
+                small_title(ui, "Shared folders list");
+                let mut stop = false;
+                egui::Frame::new()
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        if let Some(path) = &shared {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(path).size(11.5).color(TEXT2));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("\u{00d7}").on_hover_text(crate::lang::tr("Stop sharing")).clicked() {
+                                        stop = true;
+                                    }
+                                    ui.label(egui::RichText::new("Read-Write").size(10.5).color(GREEN));
+                                });
+                            });
+                        }
+                        ui.add_enabled(false, egui::Button::new(format!("+ {}", crate::lang::tr("Add Folder"))))
+                            .on_disabled_hover_text(crate::lang::tr("One folder for now"));
+                    });
+                if stop {
+                    profile.drive = false;
+                }
+            }
+            if dirty {
+                ui.add_space(8.0);
+                egui::Frame::new()
+                    .fill(HOVER)
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(crate::lang::tr("Requires reconnection to apply changes")).size(11.5).color(YELLOW),
+                        );
+                        ui.add_space(4.0);
+                        let btn = egui::Button::new(
+                            egui::RichText::new(crate::lang::tr("Apply & Reconnect")).size(12.5).color(BAR).strong(),
+                        )
+                        .fill(ACCENT)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(6))
+                        .min_size(vec2(ui.available_width(), 28.0));
+                        if ui.add(btn).clicked() {
+                            apply = true;
+                        }
+                    });
+            }
+            section(ui, "Transfer Queue / Progress");
+            ui.label(
+                egui::RichText::new(crate::lang::tr("Progress of transfers will be shown here (soon)."))
+                    .size(11.5)
+                    .color(MUTED),
+            );
+            if profile.drive {
                 ui.label(
-                    egui::RichText::new(crate::lang::tr("It appears on the remote side as the drive \"xTemir\" (This PC)."))
+                    egui::RichText::new(crate::lang::tr("The folder is the drive \"xTemir\" (This PC) on the remote side."))
                         .size(11.0)
                         .color(MUTED),
                 );
-            }
-            ui.add_space(8.0);
-            let btn = egui::Button::new(
-                egui::RichText::new(crate::lang::tr("Apply")).size(12.5).color(if dirty { BAR } else { MUTED }).strong(),
-            )
-            .fill(if dirty { ACCENT } else { HOVER })
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(6))
-            .min_size(vec2(ui.available_width(), 28.0));
-            if ui.add_enabled(dirty, btn).on_hover_text(crate::lang::tr("Connects again with these settings")).clicked() {
-                apply = true;
             }
         });
         if apply {
@@ -772,6 +1074,7 @@ struct Anchors {
     conn: Rect,
     scale: Rect,
     keys: Rect,
+    clip: Rect,
     files: Rect,
 }
 
@@ -782,6 +1085,7 @@ impl Default for Anchors {
             conn: Rect::ZERO,
             scale: Rect::ZERO,
             keys: Rect::ZERO,
+            clip: Rect::ZERO,
             files: Rect::ZERO,
         }
     }
@@ -1037,6 +1341,7 @@ pub fn advanced_ui(ui: &mut egui::Ui, p: &mut RdpProfile) {
             crate::menu::check(ui, &mut p.shadows, &tr("Shadows & cursor effects"));
             crate::menu::check(ui, &mut p.smoothing, &tr("Font smoothing & composition"));
             crate::menu::check(ui, &mut p.depth32, &tr("32-bit colour"));
+            crate::menu::check(ui, &mut p.themes, &tr("Visual themes"));
         });
     }
     ui.add_space(8.0);
@@ -1062,6 +1367,150 @@ pub fn advanced_ui(ui: &mut egui::Ui, p: &mut RdpProfile) {
     ui.weak(tr("Changes apply the next time the session connects."));
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    None,
+    Dot,
+    Check,
+}
+
+/// A row of the display menu: text, an optional shortcut on the right, a dot
+/// or a tick for the current choice. `enabled` false shows "Soon".
+fn menu_item(ui: &mut egui::Ui, text: &str, right: &str, mark: Mark, sub: Option<&str>, enabled: bool) -> egui::Response {
+    let h = if sub.is_some() { 38.0 } else { 28.0 };
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), h), if enabled { Sense::click() } else { Sense::hover() });
+    if enabled && (r.hovered() || r.has_focus() || mark == Mark::Dot) {
+        ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
+    }
+    let dim = if enabled { 1.0 } else { 0.45 };
+    let ty = if sub.is_some() { rect.top() + 12.0 } else { rect.center().y };
+    ui.painter().text(pos2(rect.left() + 10.0, ty), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT.gamma_multiply(dim));
+    if let Some(sub) = sub {
+        ui.painter().text(pos2(rect.left() + 10.0, rect.top() + 26.0), Align2::LEFT_CENTER, crate::lang::tr(sub), FontId::proportional(10.5), MUTED.gamma_multiply(dim));
+    }
+    let edge = rect.right() - 10.0;
+    match mark {
+        Mark::Dot => {
+            ui.painter().circle_filled(pos2(edge - 2.0, ty), 3.5, ACCENT);
+        }
+        Mark::Check => {
+            let s = Stroke::new(1.6, TEXT);
+            ui.painter().line_segment([pos2(edge - 10.0, ty), pos2(edge - 6.0, ty + 4.0)], s);
+            ui.painter().line_segment([pos2(edge - 6.0, ty + 4.0), pos2(edge + 1.0, ty - 4.0)], s);
+        }
+        Mark::None => {}
+    }
+    let hint = if enabled { right.to_string() } else { crate::lang::tr("Soon").to_string() };
+    if !hint.is_empty() {
+        let x = if mark == Mark::None { edge } else { edge - 22.0 };
+        ui.painter().text(pos2(x, ty), Align2::RIGHT_CENTER, hint, FontId::proportional(11.0), MUTED.gamma_multiply(if enabled { 1.0 } else { 0.8 }));
+    }
+    r
+}
+
+fn menu_separator(ui: &mut egui::Ui) {
+    ui.add_space(3.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(r, 0.0, BORDER);
+    ui.add_space(3.0);
+}
+
+/// A small label above a field.
+fn small_title(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(crate::lang::tr(text)).size(11.5).color(MUTED));
+}
+
+/// A tick box with its text, as wide as its text.
+fn check_box(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
+    let galley = ui.painter().layout_no_wrap(crate::lang::tr(text).to_string(), FontId::proportional(12.5), TEXT2);
+    let (rect, r) = ui.allocate_exact_size(vec2(20.0 + galley.size().x, 22.0), Sense::click());
+    paint_tick(ui, Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), Vec2::splat(15.0)), *on, ui.is_enabled());
+    ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, TEXT2);
+    if r.clicked() {
+        *on = !*on;
+        return true;
+    }
+    false
+}
+
+/// A tick box that takes the whole row.
+fn check_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    paint_tick(ui, Rect::from_center_size(pos2(rect.left() + 9.0, rect.center().y), Vec2::splat(15.0)), *on, true);
+    ui.painter().text(pos2(rect.left() + 24.0, rect.center().y), Align2::LEFT_CENTER, text, FontId::proportional(11.5), MUTED);
+    if r.clicked() {
+        *on = !*on;
+        return true;
+    }
+    false
+}
+
+fn paint_tick(ui: &egui::Ui, b: Rect, on: bool, enabled: bool) {
+    let dim = if enabled { 1.0 } else { 0.5 };
+    if on {
+        ui.painter().rect_filled(b, CornerRadius::same(3), ACCENT.gamma_multiply(dim));
+        let s = Stroke::new(1.7, BAR);
+        let c = b.center();
+        ui.painter().line_segment([c + vec2(-3.5, 0.0), c + vec2(-1.0, 3.0)], s);
+        ui.painter().line_segment([c + vec2(-1.0, 3.0), c + vec2(4.0, -3.5)], s);
+    } else {
+        ui.painter().rect_stroke(b, CornerRadius::same(3), Stroke::new(1.3, MUTED.gamma_multiply(dim)), StrokeKind::Inside);
+    }
+}
+
+/// A tick box that cannot be changed, with a note on the right.
+fn disabled_check(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    paint_tick(ui, Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), Vec2::splat(15.0)), on, false);
+    ui.painter().text(pos2(rect.left() + 28.0, rect.center().y), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT2.gamma_multiply(0.6));
+    ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, crate::lang::tr(note), FontId::proportional(11.0), MUTED);
+}
+
+/// A radio row that cannot be chosen yet.
+fn disabled_radio(ui: &mut egui::Ui, text: &str, note: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let c = pos2(rect.left() + 12.0, rect.center().y);
+    ui.painter().circle_stroke(c, 6.0, Stroke::new(1.5, MUTED.gamma_multiply(0.5)));
+    ui.painter().text(pos2(rect.left() + 28.0, rect.center().y), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT2.gamma_multiply(0.6));
+    ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, crate::lang::tr(note), FontId::proportional(11.0), MUTED);
+}
+
+/// A switch that is not available: drawn dim with a note beside it.
+fn disabled_switch(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    ui.painter().text(rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT2.gamma_multiply(0.55));
+    let track = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
+    ui.painter().rect_filled(track, CornerRadius::same(8), (if on { ACCENT } else { BORDER }).gamma_multiply(0.5));
+    let knob_x = if on { track.right() - 8.0 } else { track.left() + 8.0 };
+    ui.painter().circle_filled(pos2(knob_x, track.center().y), 6.0, TEXT.gamma_multiply(0.5));
+    ui.painter().text(pos2(track.left() - 8.0, rect.center().y), Align2::RIGHT_CENTER, crate::lang::tr(note), FontId::proportional(11.0), MUTED);
+}
+
+/// A switch row with a link on the right. Returns true when the link was clicked.
+fn switch_link_row(ui: &mut egui::Ui, text: &str, on: &mut bool, link: &str) -> bool {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+    if r.hovered() || r.has_focus() {
+        ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
+    }
+    ui.painter().text(rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT2);
+    let track = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
+    ui.painter().rect_filled(track, CornerRadius::same(8), if *on { ACCENT } else { BORDER });
+    let knob_x = if *on { track.right() - 8.0 } else { track.left() + 8.0 };
+    ui.painter().circle_filled(pos2(knob_x, track.center().y), 6.0, TEXT);
+    let galley = ui.painter().layout_no_wrap(crate::lang::tr(link).to_string(), FontId::proportional(12.0), ACCENT);
+    let lr = Rect::from_min_size(pos2(track.left() - 14.0 - galley.size().x, rect.center().y - 10.0), vec2(galley.size().x + 4.0, 20.0));
+    let lresp = ui.interact(lr, ui.scope_id().with(("link", text)), Sense::click());
+    ui.painter().galley(pos2(lr.left() + 2.0, rect.center().y - galley.size().y / 2.0), galley, if lresp.hovered() { TEXT } else { ACCENT });
+    if lresp.clicked() {
+        return true;
+    }
+    if r.clicked() && !lresp.hovered() {
+        *on = !*on;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1081,6 +1530,20 @@ mod tests {
         let s = p.spec();
         assert_eq!(s.speed, 3);
         assert!(s.bits & 1 != 0 && s.bits & 16 != 0 && s.bits & 2 == 0);
+    }
+
+    #[test]
+    fn quick_boxes_follow_the_preset_and_make_custom_keeps_it() {
+        let mut p = RdpProfile { speed: Speed::Quality, ..RdpProfile::default() };
+        assert_eq!(p.quick(), (true, true, false));
+        p.make_custom();
+        assert_eq!(p.speed, Speed::Custom);
+        assert_eq!((p.smoothing, p.themes, p.wallpaper), (true, true, false));
+        let s = p.spec();
+        assert!(s.bits & 8 != 0 && s.bits & 32 != 0 && s.bits & 1 == 0);
+        let mut low = RdpProfile::default();
+        low.make_custom();
+        assert_eq!(low.spec().bits & 32, 0, "Low has no themes");
     }
 
     #[test]

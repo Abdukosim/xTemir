@@ -87,11 +87,19 @@ struct Inner {
 }
 
 #[derive(Default)]
-struct Stats(Mutex<Inner>);
+struct Stats(Mutex<Inner>, std::sync::atomic::AtomicU32);
 
 impl Stats {
     fn with(&self, f: impl FnOnce(&mut Inner)) {
         f(&mut lock(&self.0));
+    }
+
+    /// How long the picture took to answer the last input (ms, at least 1).
+    fn latency_ms(&self) -> Option<u32> {
+        match self.1.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => None,
+            v => Some(v),
+        }
     }
 
     /// The line for the last second, and a fresh start. None when idle.
@@ -104,6 +112,9 @@ impl Stats {
             return None;
         }
         let avg = |sum: u64, n: u64| if n == 0 { 0 } else { sum / n };
+        if n.lat_n > 0 {
+            self.1.store(((avg(n.lat_sum, n.lat_n) / 1000) as u32).max(1), std::sync::atomic::Ordering::Relaxed);
+        }
         Some(format!(
             "stats/s: rx {} msgs {} KB {} kpx (apply avg {} max {} us, lock wait max {} us) | ui {} frames (show avg {} max {} us, gap max {} ms) | upload {} rects {} kpx avg {} max {} us | input tx {} (write max {} us) | input->picture {} samples avg {} max {} ms",
             n.rx_msgs,
@@ -582,17 +593,16 @@ impl Frames {
             );
             RdpBar::new(ui.scope_id().with("rdp bar"), host, env, profile)
         });
+        bar.latency_ms = self.stats.latency_ms();
+        let (bar_scale, keep_aspect) = (bar.scale, bar.keep_aspect);
         let fit = (avail.width() / w).min(avail.height() / h);
-        let scale = match bar.scale {
-            Scale::Fit | Scale::FullScreen => fit,
-            Scale::Percent100 => 1.0 / ppp,
-            Scale::Percent125 => 1.25 / ppp,
-            Scale::Percent150 => 1.5 / ppp,
-        };
+        let scale = bar_scale.percent().map_or(fit, |f| f / ppp);
+        // Fit to Window without "Keep Aspect Ratio" fills the tab.
+        let stretch = bar_scale == Scale::Fit && !keep_aspect;
         // The remote desktop follows the size of the tab (Fit and Full Screen):
         // asked once the size has stopped changing, so that dragging the window
         // edge does not flood the server.
-        if matches!(bar.scale, Scale::Fit | Scale::FullScreen) && avail.width() > 150.0 && avail.height() > 100.0 {
+        if bar_scale == Scale::MatchClient && avail.width() > 150.0 && avail.height() > 100.0 {
             let even = |v: f32| ((v * ppp).round() as i64).clamp(200, 8192) as u16 & !1;
             let want = (even(avail.width()), even(avail.height()));
             let now = Instant::now();
@@ -616,11 +626,19 @@ impl Frames {
             }
         }
         // A picture larger than the tab shows its middle part.
-        let shown = vec2((w * scale).min(avail.width()), (h * scale).min(avail.height()));
+        let shown = if stretch {
+            avail.size()
+        } else {
+            vec2((w * scale).min(avail.width()), (h * scale).min(avail.height()))
+        };
         let rect = egui::Rect::from_center_size(avail.center(), shown);
         let uv = egui::Rect::from_center_size(
             egui::pos2(0.5, 0.5),
-            vec2((shown.x / (w * scale)).min(1.0), (shown.y / (h * scale)).min(1.0)),
+            if stretch {
+                vec2(1.0, 1.0)
+            } else {
+                vec2((shown.x / (w * scale)).min(1.0), (shown.y / (h * scale)).min(1.0))
+            },
         );
         view.uv = Some(uv);
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -636,8 +654,7 @@ impl Frames {
         let mut shot = false;
         for event in events {
             match event {
-                BarEvent::Scale(s) => {
-                    let full = s == Scale::FullScreen;
+                BarEvent::FullScreen(full) => {
                     if full != view.fullscreen {
                         view.fullscreen = full;
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(full));
