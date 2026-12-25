@@ -224,6 +224,8 @@ struct BarCfg {
     host: String,
     env: Option<Env>,
     profile: RdpProfile,
+    /// RDP only: the TLS+NLA badge and file transfer. VNC has neither.
+    rdp: bool,
 }
 
 pub struct Frames {
@@ -312,8 +314,8 @@ impl Frames {
 
     /// What the tool bar shows: the host label (`name (address)`), its
     /// environment tag and the speed profile saved for it.
-    pub fn configure(&self, host: String, env: Option<Env>, profile: RdpProfile) {
-        *lock(&self.cfg) = Some(BarCfg { host, env, profile });
+    pub fn configure(&self, host: String, env: Option<Env>, profile: RdpProfile, rdp: bool) {
+        *lock(&self.cfg) = Some(BarCfg { host, env, profile, rdp });
     }
 
     pub fn env(&self) -> String {
@@ -515,7 +517,9 @@ impl Frames {
         // (and after the end) one line tells what happens.
         if ended.is_some() || !connected || need_password {
             ui.horizontal(|ui| {
-                ui.colored_label(Color32::from_rgb(90, 200, 120), "TLS+NLA");
+                if lock(&self.cfg).as_ref().is_none_or(|c| c.rdp) {
+                    ui.colored_label(Color32::from_rgb(90, 200, 120), "TLS+NLA");
+                }
                 ui.label(if let Some(e) = &ended { e } else { &status });
             });
         }
@@ -595,11 +599,13 @@ impl Frames {
         let ppp = ui.ctx().pixels_per_point();
         let bar = view.bar.get_or_insert_with(|| {
             let cfg = lock(&self.cfg);
-            let (host, env, profile) = cfg.as_ref().map_or_else(
-                || ("RDP".to_string(), None, RdpProfile::default()),
-                |c| (c.host.clone(), c.env, c.profile.clone()),
+            let (host, env, profile, rdp) = cfg.as_ref().map_or_else(
+                || ("RDP".to_string(), None, RdpProfile::default(), true),
+                |c| (c.host.clone(), c.env, c.profile.clone(), c.rdp),
             );
-            RdpBar::new(ui.scope_id().with("rdp bar"), host, env, profile)
+            let mut bar = RdpBar::new(ui.scope_id().with("rdp bar"), host, env, profile);
+            bar.files = rdp;
+            bar
         });
         let (bar_scale, keep_aspect) = (bar.scale, bar.keep_aspect);
         let fit = (avail.width() / w).min(avail.height() / h);

@@ -1476,7 +1476,7 @@ impl App {
                                 };
                                 let tags = session.tag_list();
                                 envs.extend(crate::frames::profile_env(&session.rdp));
-                                f.configure(label, crate::rdpbar::Env::from_tags(&tags), session.rdp.clone());
+                                f.configure(label, crate::rdpbar::Env::from_tags(&tags), session.rdp.clone(), plugin.manifest.protocol == "rdp");
                                 frames = Some(f);
                             }
                             Err(e) => crate::frames::log(&format!("cannot listen: {e}")),
