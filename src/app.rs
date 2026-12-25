@@ -4031,29 +4031,17 @@ impl App {
         };
         let files_ok = tab.session.is_ssh() || tab.session.is_ftp();
 
-        crate::menu::section(ui, "Session");
-        if btn(ui, "Connect selected session", "Connect", true) {
-            actions.push(Action::Connect(vec![tab.session.clone()]));
+        // The things used most come first; the rest sits in submenus.
+        if btn(ui, "Reconnect", "Reconnect", true) {
+            actions.push(Action::Reconnect);
             ui.close();
         }
-        if btn(ui, "Open SFTP", "Open SFTP", files_ok) {
-            actions.push(Action::Files(tab.session.clone()));
+        if btn(ui, "Disconnect", "Disconnect", tab.is_running()) {
+            actions.push(Action::DisconnectTab(tab.id));
             ui.close();
         }
-        if btn(ui, "Properties", "Host settings…", saved.is_some())
-            && let Some(index) = saved
-        {
-            actions.push(Action::Edit(index));
-            ui.close();
-        }
-        if btn(
-            ui,
-            "Lock xTemir",
-            "Install SSH key on server…",
-            saved.is_some() && tab.session.is_ssh(),
-        ) && let Some(index) = saved
-        {
-            actions.push(Action::InstallKey(index));
+        if btn(ui, "Rename Tab", "Rename Tab…", true) {
+            actions.push(Action::Rename(tab.id));
             ui.close();
         }
         let favorite = saved.is_some_and(|i| self.store.sessions[i].favorite);
@@ -4065,41 +4053,6 @@ impl App {
             && let Some(index) = saved
         {
             actions.push(Action::Favorite(index));
-            ui.close();
-        }
-        if btn(ui, "Reconnect", "Reconnect", true) {
-            actions.push(Action::Reconnect);
-            ui.close();
-        }
-        if btn(ui, "Disconnect", "Disconnect", tab.is_running()) {
-            actions.push(Action::DisconnectTab(tab.id));
-            ui.close();
-        }
-        if btn(ui, "Duplicate", "Duplicate…", saved.is_some())
-            && let Some(index) = saved
-        {
-            actions.push(Action::Duplicate(index));
-            ui.close();
-        }
-        if btn(ui, "Rename Tab", "Rename Tab…", true) {
-            actions.push(Action::Rename(tab.id));
-            ui.close();
-        }
-        if btn(ui, "Session Settings", "Session Settings…", true) {
-            actions.push(Action::SessionSettings(tab.id));
-            ui.close();
-        }
-        if btn(ui, "Connection Log", "Connection Log…", true) {
-            actions.push(Action::ShowLog(tab.id));
-            ui.close();
-        }
-        if crate::iconset::button(ui, "Copy", "Copy Session Log", true)
-            .on_hover_text(crate::lang::tr(
-                "Copies the connection log to the clipboard",
-            ))
-            .clicked()
-        {
-            actions.push(Action::CopyLog(tab.id));
             ui.close();
         }
         match crate::menu::submenu(ui, "Set Color", &crate::lang::tr("Set Color"), |ui| {
@@ -4116,55 +4069,100 @@ impl App {
             }
             None => {}
         }
-        if btn(ui, "Add Tag", "Add tag…", saved.is_some())
-            && let Some(index) = saved
-        {
-            actions.push(Action::AddTag(index));
-            ui.close();
-        }
-        if crate::iconset::danger(ui, "Delete", "Delete…", saved.is_some()).clicked()
-            && let Some(index) = saved
-        {
-            actions.push(Action::Delete(vec![index]));
-            ui.close();
-        }
-
-        crate::menu::section(ui, "Panes & View");
-        if crate::menu::Item::new("Session Manager", crate::lang::tr("Session Manager"))
-            .switch(self.show_manager)
-            .show(ui)
-            .clicked()
-        {
-            actions.push(Action::ToggleManager);
-        }
-        if crate::menu::Item::new(
-            "Pin Session Manager",
-            crate::lang::tr("Pin Session Manager"),
-        )
-        .switch(self.settings.sidebar_pinned)
-        .show(ui)
-        .clicked()
-        {
-            actions.push(Action::PinManager);
-        }
-        self.tab_bar_menu(ui, actions);
-        for (text, cmd) in [
-            ("Split Horizontally", PaneCmd::Split(false)),
-            ("Split Vertically", PaneCmd::Split(true)),
-            ("Next Pane", PaneCmd::Next),
-            ("Zoom Pane", PaneCmd::Zoom),
-        ] {
-            if btn(ui, text, text, true) {
-                actions.push(Action::Pane(cmd));
+        crate::menu::separator(ui);
+        crate::iconset::submenu(ui, "Properties", "Session", |ui| {
+            if btn(ui, "Connect selected session", "Connect (new tab)", true) {
+                actions.push(Action::Connect(vec![tab.session.clone()]));
                 ui.close();
             }
-        }
-        if crate::iconset::danger(ui, "Close Pane", "Close Pane", true).clicked() {
-            actions.push(Action::Pane(PaneCmd::Close));
-            ui.close();
-        }
-
-        crate::menu::section(ui, "Tab");
+            if btn(ui, "Open SFTP", "Open SFTP", files_ok) {
+                actions.push(Action::Files(tab.session.clone()));
+                ui.close();
+            }
+            if btn(ui, "Properties", "Host settings…", saved.is_some())
+                && let Some(index) = saved
+            {
+                actions.push(Action::Edit(index));
+                ui.close();
+            }
+            if btn(ui, "Session Settings", "Session Settings…", true) {
+                actions.push(Action::SessionSettings(tab.id));
+                ui.close();
+            }
+            if btn(
+                ui,
+                "Lock xTemir",
+                "Install SSH key on server…",
+                saved.is_some() && tab.session.is_ssh(),
+            ) && let Some(index) = saved
+            {
+                actions.push(Action::InstallKey(index));
+                ui.close();
+            }
+            if btn(ui, "Duplicate", "Duplicate…", saved.is_some())
+                && let Some(index) = saved
+            {
+                actions.push(Action::Duplicate(index));
+                ui.close();
+            }
+            if btn(ui, "Add Tag", "Add tag…", saved.is_some())
+                && let Some(index) = saved
+            {
+                actions.push(Action::AddTag(index));
+                ui.close();
+            }
+        });
+        crate::iconset::submenu(ui, "Connection Log", "Logs", |ui| {
+            if btn(ui, "Connection Log", "Connection Log…", true) {
+                actions.push(Action::ShowLog(tab.id));
+                ui.close();
+            }
+            if crate::iconset::button(ui, "Copy", "Copy Session Log", true)
+                .on_hover_text(crate::lang::tr(
+                    "Copies the connection log to the clipboard",
+                ))
+                .clicked()
+            {
+                actions.push(Action::CopyLog(tab.id));
+                ui.close();
+            }
+        });
+        crate::iconset::submenu(ui, "Tab Bar Position", "Panes & View", |ui| {
+            if crate::menu::Item::new("Session Manager", crate::lang::tr("Session Manager"))
+                .switch(self.show_manager)
+                .show(ui)
+                .clicked()
+            {
+                actions.push(Action::ToggleManager);
+            }
+            if crate::menu::Item::new(
+                "Pin Session Manager",
+                crate::lang::tr("Pin Session Manager"),
+            )
+            .switch(self.settings.sidebar_pinned)
+            .show(ui)
+            .clicked()
+            {
+                actions.push(Action::PinManager);
+            }
+            self.tab_bar_menu(ui, actions);
+            for (text, cmd) in [
+                ("Split Horizontally", PaneCmd::Split(false)),
+                ("Split Vertically", PaneCmd::Split(true)),
+                ("Next Pane", PaneCmd::Next),
+                ("Zoom Pane", PaneCmd::Zoom),
+            ] {
+                if btn(ui, text, text, true) {
+                    actions.push(Action::Pane(cmd));
+                    ui.close();
+                }
+            }
+            if crate::iconset::danger(ui, "Close Pane", "Close Pane", true).clicked() {
+                actions.push(Action::Pane(PaneCmd::Close));
+                ui.close();
+            }
+        });
+        crate::menu::separator(ui);
         if crate::menu::Item::new("Close Tab", crate::lang::tr("Close Tab"))
             .keys(&self.shortcut_text("close_tab"))
             .show(ui)
@@ -4173,24 +4171,35 @@ impl App {
             actions.push(Action::CloseTab(tab.id));
             ui.close();
         }
-        if btn(ui, "Close Other Tabs", "Close Other Tabs", ids.len() > 1) {
-            actions.push(Action::CloseTabs(
-                ids.iter().copied().filter(|id| *id != tab.id).collect(),
-            ));
-            ui.close();
-        }
-        if btn(
-            ui,
-            "Close Tabs to the Right",
-            "Close Tabs to the Right",
-            i + 1 < ids.len(),
-        ) {
-            actions.push(Action::CloseTabs(ids[i + 1..].to_vec()));
-            ui.close();
-        }
-        if crate::iconset::danger(ui, "Close All Tabs", "Close All Tabs", true).clicked() {
-            actions.push(Action::CloseTabs(ids.to_vec()));
-            ui.close();
+        crate::iconset::submenu(ui, "Close Other Tabs", "More ways to close", |ui| {
+            if btn(ui, "Close Other Tabs", "Close Other Tabs", ids.len() > 1) {
+                actions.push(Action::CloseTabs(
+                    ids.iter().copied().filter(|id| *id != tab.id).collect(),
+                ));
+                ui.close();
+            }
+            if btn(
+                ui,
+                "Close Tabs to the Right",
+                "Close Tabs to the Right",
+                i + 1 < ids.len(),
+            ) {
+                actions.push(Action::CloseTabs(ids[i + 1..].to_vec()));
+                ui.close();
+            }
+            if crate::iconset::danger(ui, "Close All Tabs", "Close All Tabs", true).clicked() {
+                actions.push(Action::CloseTabs(ids.to_vec()));
+                ui.close();
+            }
+        });
+        if saved.is_some() {
+            crate::menu::separator(ui);
+            if crate::iconset::danger(ui, "Delete", "Delete session…", true).clicked()
+                && let Some(index) = saved
+            {
+                actions.push(Action::Delete(vec![index]));
+                ui.close();
+            }
         }
     }
 

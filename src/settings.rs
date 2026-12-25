@@ -434,6 +434,8 @@ pub struct SessionsLook {
     pub show_footer: bool,
     /// The star of a favorite host on its row.
     pub show_star: bool,
+    /// Size of the search box, the buttons and the bottom icons: 0 small, 1 medium, 2 large.
+    pub controls_size: u8,
 }
 
 impl Default for SessionsLook {
@@ -490,6 +492,7 @@ impl Default for SessionsLook {
             recent_max: 5,
             show_footer: true,
             show_star: true,
+            controls_size: 1,
         }
     }
 }

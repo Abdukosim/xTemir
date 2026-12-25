@@ -415,6 +415,12 @@ impl App {
                 &mut look.show_total,
                 tr("Number of hosts next to the title"),
             );
+            ui.horizontal(|ui| {
+                ui.label(tr("Size of buttons and bottom icons"));
+                for (n, name) in ["Small", "Medium", "Large"].into_iter().enumerate() {
+                    ui.radio_value(&mut look.controls_size, n as u8, tr(name));
+                }
+            });
             ui.checkbox(&mut look.show_search, tr("Search bar"));
             ui.checkbox(&mut look.show_quick, tr("+ Session and + Group buttons"));
         });

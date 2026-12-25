@@ -1,12 +1,11 @@
 //! The Dashboard tab: Quick Connect, recent and favorite hosts, shortcuts and
 //! a port check. It shows only what is saved; nothing here is made up.
 
-use egui::{Color32, RichText, Sense, Stroke};
+use egui::{RichText, Stroke};
 
 use crate::app::{Action, App};
 use crate::config::Session;
 use crate::lang::tr;
-use crate::options::Page;
 
 /// What is typed on the Dashboard.
 pub struct DashState {
@@ -16,10 +15,6 @@ pub struct DashState {
     pub user: String,
     pub port: String,
     pub error: String,
-    /// The "host:port" of the port check.
-    pub check: String,
-    pub check_note: String,
-    check_rx: Option<std::sync::mpsc::Receiver<String>>,
 }
 
 impl Default for DashState {
@@ -30,9 +25,6 @@ impl Default for DashState {
             user: String::new(),
             port: "22".into(),
             error: String::new(),
-            check: String::new(),
-            check_note: String::new(),
-            check_rx: None,
         }
     }
 }
@@ -65,26 +57,6 @@ pub fn ago(secs: u64) -> String {
         60..=3599 => format!("{}m ago", d / 60),
         3600..=86399 => format!("{}h ago", d / 3600),
         _ => format!("{}d ago", d / 86400),
-    }
-}
-
-/// Opens a TCP connection to `target` (`host` or `host:port`, port 22 when
-/// missing) and tells how long it took.
-fn check_port(target: &str) -> String {
-    use std::net::ToSocketAddrs;
-    let target = target.trim();
-    let with_port = if target.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok()) {
-        target.to_string()
-    } else {
-        format!("{target}:22")
-    };
-    let Some(addr) = with_port.to_socket_addrs().ok().and_then(|mut a| a.next()) else {
-        return format!("{with_port}: name not found");
-    };
-    let start = std::time::Instant::now();
-    match std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(4)) {
-        Ok(_) => format!("{with_port}: open ({} ms)", start.elapsed().as_millis()),
-        Err(e) => format!("{with_port}: closed ({e})"),
     }
 }
 
@@ -148,18 +120,6 @@ impl App {
 
     /// The Dashboard, in a tab (or in place of the tabs when there are none).
     pub fn dashboard(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        if let Some(rx) = &self.dash.check_rx {
-            match rx.try_recv() {
-                Ok(note) => {
-                    self.dash.check_note = note;
-                    self.dash.check_rx = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-                }
-                Err(_) => self.dash.check_rx = None,
-            }
-        }
         let protocols = self.dash_protocols();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -169,10 +129,6 @@ impl App {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 10.0;
                         self.dash_quick(ui, &protocols, actions);
-                        self.dash_recent(ui, actions);
-                        self.dash_actions(ui, actions);
-                        self.dash_favorites(ui, actions);
-                        self.dash_tools(ui);
                     });
             });
     }
@@ -185,27 +141,23 @@ impl App {
     ) {
         card(ui, &tr("Quick Connect"), |ui| {
             let mut go = false;
+            // The protocol chips, all of one size.
             ui.horizontal(|ui| {
-                ui.label(tr("Protocol:"));
-                let current = protocols
-                    .iter()
-                    .find(|(id, _, _)| *id == self.dash.proto)
-                    .map_or("SSH".to_string(), |(_, l, _)| l.clone());
-                egui::ComboBox::from_id_salt("dash proto")
-                    .selected_text(current)
-                    .width(90.0)
-                    .show_ui(ui, |ui| {
-                        for (id, label, port) in protocols {
-                            if ui
-                                .selectable_value(&mut self.dash.proto, id.clone(), label)
-                                .clicked()
-                            {
-                                self.dash.port = port.to_string();
-                            }
-                        }
-                    });
+                for (id, label, port) in protocols {
+                    let on = *id == self.dash.proto;
+                    let b = egui::Button::new(RichText::new(label).strong())
+                        .selected(on)
+                        .min_size(egui::vec2(64.0, 26.0))
+                        .corner_radius(6.0);
+                    if ui.add(b).clicked() {
+                        self.dash.proto = id.clone();
+                        self.dash.port = port.to_string();
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
                 ui.label(tr("Host:"));
-                let w = (ui.available_width() - 330.0).max(120.0);
+                let w = (ui.available_width() - 380.0).max(120.0);
                 let host = ui.add(
                     egui::TextEdit::singleline(&mut self.dash.host)
                         .hint_text(tr("Enter IP or hostname…"))
@@ -221,15 +173,6 @@ impl App {
                     .clicked()
                 {
                     go = true;
-                }
-            });
-            ui.horizontal(|ui| {
-                for (id, label, port) in protocols {
-                    let on = *id == self.dash.proto;
-                    if ui.selectable_label(on, label).clicked() {
-                        self.dash.proto = id.clone();
-                        self.dash.port = port.to_string();
-                    }
                 }
             });
             if !self.dash.error.is_empty() {
@@ -258,153 +201,5 @@ impl App {
         list.sort_by_key(|&(_, t)| std::cmp::Reverse(t));
         list.truncate(max);
         list
-    }
-
-    fn dash_recent(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        card(ui, &tr("Recent Sessions"), |ui| {
-            let recent = self.recent_sessions(4);
-            if recent.is_empty() {
-                ui.weak(tr("Hosts you connect to appear here."));
-                return;
-            }
-            ui.columns(4, |cols| {
-                for (n, col) in cols.iter_mut().enumerate() {
-                    let Some(&(i, t)) = recent.get(n) else {
-                        continue;
-                    };
-                    let s = self.store.sessions[i].clone();
-                    let edge = col.visuals().widgets.noninteractive.bg_stroke.color;
-                    let resp = egui::Frame::new()
-                        .fill(col.visuals().extreme_bg_color)
-                        .stroke(Stroke::new(1.0, edge))
-                        .corner_radius(6.0)
-                        .inner_margin(egui::Margin::same(10))
-                        .show(col, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(
-                                RichText::new(format!("{} ({})", s.name, self.proto_label(&s)))
-                                    .strong(),
-                            );
-                            ui.weak(format!("{} • {}", s.host, ago(t)));
-                            ui.horizontal_wrapped(|ui| {
-                                for tag in s.tag_list() {
-                                    let c = crate::config::tag_color(&tag);
-                                    ui.label(RichText::new(tag).small().strong().color(c));
-                                }
-                            });
-                        })
-                        .response
-                        .interact(Sense::click())
-                        .on_hover_text(tr("Click to connect"));
-                    if resp.clicked() {
-                        actions.push(Action::Connect(vec![s]));
-                    }
-                }
-            });
-        });
-    }
-
-    fn dash_actions(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        card(ui, &tr("Quick Actions"), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(format!("＋ {}", tr("New Session"))).clicked() {
-                    actions.push(Action::New(String::new()));
-                }
-                ui.menu_button(format!("📂 {}", tr("Import Connections")), |ui| {
-                    if ui.button(tr("Import PuTTY Sessions")).clicked() {
-                        actions.push(Action::Import);
-                        ui.close();
-                    }
-                    if ui.button(tr("Import from ~/.ssh/config")).clicked() {
-                        actions.push(Action::ImportSshConfig);
-                        ui.close();
-                    }
-                    if ui.button(tr("Export / Import Settings…")).clicked() {
-                        actions.push(Action::Options(Page::Backup));
-                        ui.close();
-                    }
-                });
-                if ui.button(format!("🛡 {}", tr("Credentials Manager"))).clicked() {
-                    actions.push(Action::Options(Page::Credentials));
-                }
-                if ui.button(format!("⚙ {}", tr("Settings"))).clicked() {
-                    actions.push(Action::Options(Page::General));
-                }
-                if ui.button(format!("🛠 {}", tr("Network Tools"))).clicked() {
-                    actions.push(Action::Options(Page::Tools));
-                }
-            });
-        });
-    }
-
-    fn dash_favorites(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        card(ui, &tr("Favorites & Pinned"), |ui| {
-            let favs: Vec<usize> = self
-                .store
-                .sessions
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.favorite)
-                .map(|(i, _)| i)
-                .collect();
-            if favs.is_empty() {
-                ui.weak(tr("Mark a host as Favorite in its menu and it shows up here."));
-                return;
-            }
-            for i in favs {
-                let s = self.store.sessions[i].clone();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("★").color(Color32::from_rgb(0xf2, 0xb7, 0x2c)));
-                    let r = ui
-                        .add(
-                            egui::Label::new(format!("{} ({})", s.name, s.host))
-                                .sense(Sense::click()),
-                        )
-                        .on_hover_text(tr("Click to connect"));
-                    if r.clicked() {
-                        actions.push(Action::Connect(vec![s.clone()]));
-                    }
-                    for tag in s.tag_list() {
-                        let c = crate::config::tag_color(&tag);
-                        ui.label(RichText::new(format!("— {tag}")).color(c));
-                    }
-                });
-            }
-        });
-    }
-
-    fn dash_tools(&mut self, ui: &mut egui::Ui) {
-        card(ui, &tr("Utilities / Tools Panel"), |ui| {
-            ui.horizontal(|ui| {
-                let busy = self.dash.check_rx.is_some();
-                let w = (ui.available_width() - 110.0).max(100.0);
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.dash.check)
-                        .hint_text(tr("Port check: host or host:port (default 22)"))
-                        .desired_width(w),
-                );
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (ui.add_enabled(!busy, egui::Button::new(tr("Check"))).clicked() || enter)
-                    && !busy
-                    && !self.dash.check.trim().is_empty()
-                {
-                    let target = self.dash.check.clone();
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    let ctx = ui.ctx().clone();
-                    std::thread::spawn(move || {
-                        let _ = tx.send(check_port(&target));
-                        ctx.request_repaint();
-                    });
-                    self.dash.check_rx = Some(rx);
-                    self.dash.check_note = tr("Checking…");
-                }
-            });
-            if !self.dash.check_note.is_empty() {
-                ui.label(&self.dash.check_note);
-            }
-            ui.weak(tr(
-                "Double-click a session from the sidebar to open it, or use Quick Connect above.",
-            ));
-        });
     }
 }
