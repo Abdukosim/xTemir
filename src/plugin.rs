@@ -40,6 +40,10 @@ pub struct Manifest {
     /// `docs/PLUGINS.md`). The program gets `XTEMIR_EMBED=1` and should open
     /// a window without a frame. Other systems keep its own window.
     pub embed: bool,
+    /// The program draws no window: it sends the picture of the remote screen
+    /// to xTemir (`XTEMIR_FRAMES`, see `src/frames.rs`) and gets the keyboard
+    /// and mouse back. Used instead of `embed` when the program supports it.
+    pub frames: bool,
     pub linux: Command,
     pub macos: Command,
     pub windows: Command,
@@ -184,7 +188,12 @@ impl Plugin {
 
     /// Whether its window goes inside the tab on this system.
     pub fn embeds(&self) -> bool {
-        self.manifest.embed && crate::embed::AVAILABLE
+        self.manifest.embed && !self.manifest.frames && crate::embed::AVAILABLE
+    }
+
+    /// Whether the program's picture is drawn by xTemir inside the tab.
+    pub fn draws_frames(&self) -> bool {
+        self.manifest.frames
     }
 
     pub fn is_login_script(&self) -> bool {

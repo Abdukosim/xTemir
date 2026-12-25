@@ -1419,6 +1419,17 @@ impl App {
                     } else {
                         Vec::new()
                     };
+                    // The picture of the remote screen comes over a local socket.
+                    let mut frames = None;
+                    if plugin.draws_frames() {
+                        match crate::frames::Frames::start(ctx) {
+                            Ok(f) => {
+                                envs.push(("XTEMIR_FRAMES".to_string(), f.env()));
+                                frames = Some(f);
+                            }
+                            Err(e) => crate::frames::log(&format!("cannot listen: {e}")),
+                        }
+                    }
                     // The saved password goes in the environment, not in the
                     // arguments (those show in process lists); never logged.
                     if plugin.manifest.password
@@ -1432,7 +1443,11 @@ impl App {
                         }
                     }
                     crate::plugin::command_for(plugin, session).and_then(|(program, args)| {
-                        Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())
+                        let t = Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
+                        if let (Some(f), Some(pid)) = (frames, t.pid()) {
+                            crate::frames::register(pid, f);
+                        }
+                        Ok(t)
                     })
                 }
                 None => Err(anyhow::anyhow!(
@@ -4533,6 +4548,11 @@ impl App {
                         .iter()
                         .any(|p| p.manifest.protocol == tab.session.protocol && p.embeds())
                 });
+                if let Some(frames) = terminal.pid().and_then(crate::frames::get) {
+                    // The remote screen is drawn here; the plugin has no window.
+                    ui.push_id(id, |ui| frames.show(ui, !blocked));
+                    return;
+                }
                 if let Some(pid) = embedded {
                     let rect = ui.available_rect_before_wrap();
                     ui.allocate_rect(rect, Sense::hover());

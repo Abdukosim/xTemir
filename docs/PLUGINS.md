@@ -58,6 +58,19 @@ window without a frame (no title bar) when it sees it. The window is hidden
 while another tab or a dialog is shown, and the tab is closed with the program.
 On other systems `embed` is ignored and the program keeps its own window.
 
+### Picture drawn by xTemir (`frames`)
+
+```toml
+frames = true
+```
+
+The program has no window at all. xTemir listens on `127.0.0.1` and gives the
+program `XTEMIR_FRAMES=ADDR/TOKEN`; the program connects, sends the changed
+rectangles of the remote screen, and xTemir draws them inside the tab (with a
+small tool bar) and sends the keyboard and mouse back. The message list is at
+the top of `src/frames.rs`. It works on every system and replaces `embed` when
+both are set. What happens is logged to `xtemir-frames.log` in the temp folder.
+
 ### Placeholders
 
 Written in `program` and in `args`:
