@@ -358,6 +358,8 @@ pub struct RdpBar {
     as_default: bool,
     open: Open,
     toast: Option<(String, Instant)>,
+    /// Show the file transfer button (RDP only).
+    pub files: bool,
     /// Where the bar and the box are, so that clicks there stay out of the
     /// remote picture.
     covered: Vec<Rect>,
@@ -384,6 +386,7 @@ impl RdpBar {
             as_default: true,
             open: Open::None,
             toast: None,
+            files: true,
             covered: Vec::new(),
             away_since: None,
         }
@@ -565,13 +568,16 @@ impl RdpBar {
         }
         anchors.clip = r.rect;
 
-        // File transfer: share a folder with the remote side.
-        let tip = if self.applied.drive { "File transfer: on" } else { "File transfer" };
-        let r = icon_button(ui, Icon::Folder, self.open == Open::Files || self.applied.drive, tip);
-        if r.clicked() {
-            self.toggle(Open::Files);
+        if self.files {
+            // File transfer: share a folder with the remote side.
+            let tip = if self.applied.drive { "File transfer: on" } else { "File transfer" };
+            let r = icon_button(ui, Icon::Folder, self.open == Open::Files || self.applied.drive, tip);
+            if r.clicked() {
+                self.toggle(Open::Files);
+            }
+            anchors.files = r.rect;
+
         }
-        anchors.files = r.rect;
 
         let r = icon_button(ui, Icon::Keys, self.open == Open::Keys, "Special keys");
         if r.clicked() {
