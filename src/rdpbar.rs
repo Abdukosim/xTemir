@@ -320,6 +320,8 @@ pub enum BarEvent {
     Keys(SpecialKey),
     Screenshot,
     Disconnect,
+    /// The file transfer button of a VNC tab: the caller shows its own window.
+    Files,
     /// "Apply": connect again with this profile.
     Apply(RdpProfile),
     /// "Save to Host Settings": keep the profile in the session.
@@ -358,8 +360,10 @@ pub struct RdpBar {
     as_default: bool,
     open: Open,
     toast: Option<(String, Instant)>,
-    /// Show the file transfer button (RDP only).
+    /// Show the file transfer button.
     pub files: bool,
+    /// The button opens the file window of the caller (VNC), not the share box.
+    pub remote_files: bool,
     /// Where the bar and the box are, so that clicks there stay out of the
     /// remote picture.
     covered: Vec<Rect>,
@@ -387,6 +391,7 @@ impl RdpBar {
             open: Open::None,
             toast: None,
             files: true,
+            remote_files: false,
             covered: Vec::new(),
             away_since: None,
         }
@@ -573,7 +578,11 @@ impl RdpBar {
             let tip = if self.applied.drive { "File transfer: on" } else { "File transfer" };
             let r = icon_button(ui, Icon::Folder, self.open == Open::Files || self.applied.drive, tip);
             if r.clicked() {
-                self.toggle(Open::Files);
+                if self.remote_files {
+                    events.push(BarEvent::Files);
+                } else {
+                    self.toggle(Open::Files);
+                }
             }
             anchors.files = r.rect;
 

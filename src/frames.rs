@@ -237,6 +237,8 @@ pub struct Frames {
     addr: String,
     cfg: Mutex<Option<BarCfg>>,
     stats: Stats,
+    /// The file transfer window of a VNC tab.
+    files: Mutex<crate::vncfiles::Files>,
 }
 
 fn registry() -> &'static Mutex<HashMap<u32, Arc<Frames>>> {
@@ -295,6 +297,7 @@ impl Frames {
             addr,
             cfg: Mutex::new(None),
             stats: Stats::default(),
+            files: Mutex::new(Default::default()),
         });
         // One diagnostic line per second while the picture is alive.
         let weak = Arc::downgrade(&frames);
@@ -419,6 +422,8 @@ impl Frames {
                     s.ended = Some(text);
                     break;
                 }
+                // File transfer (VNC plugin): listing, progress, result.
+                30..=32 => lock(&self.files).on_message(kind, &body),
                 5 => {
                     s.need_password = true;
                     s.status = "Password needed".into();
@@ -604,7 +609,8 @@ impl Frames {
                 |c| (c.host.clone(), c.env, c.profile.clone(), c.rdp),
             );
             let mut bar = RdpBar::new(ui.scope_id().with("rdp bar"), host, env, profile);
-            bar.files = rdp;
+            bar.files = true;
+            bar.remote_files = !rdp;
             bar
         });
         let (bar_scale, keep_aspect) = (bar.scale, bar.keep_aspect);
@@ -681,9 +687,14 @@ impl Frames {
                 BarEvent::Keys(SpecialKey::AltTab) => self.send(24, &[1]),
                 BarEvent::Screenshot => shot = true,
                 BarEvent::Disconnect => self.send(17, &[]),
+                BarEvent::Files => lock(&self.files).toggle(),
                 BarEvent::Apply(p) => self.send_profile(&p),
                 BarEvent::SaveProfile(p) => saved = Some(p),
             }
+        }
+        let file_msgs = lock(&self.files).show(ui.ctx(), ui.scope_id());
+        for (kind, payload) in file_msgs {
+            self.send(kind, &payload);
         }
         if shot {
             let text = match self.screenshot() {
