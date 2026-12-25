@@ -34,6 +34,17 @@ use crate::rdpbar::{BarEvent, Env, RdpBar, RdpProfile, Scale, SpecialKey};
 
 const MAX_PAYLOAD: usize = 64 << 20;
 
+/// Set by the picture that is shown while it is in "Full Screen": the window
+/// then gives the whole tab area to it (no session list, tab strip or status
+/// bar), but keeps the menu and the tool bar of xTemir.
+static FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True when the picture shown in the last frame is in full screen. Read once
+/// per frame, before the panels are laid out (the picture sets it again).
+pub fn take_full() -> bool {
+    FULL.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn log(text: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
@@ -488,6 +499,9 @@ impl Frames {
 
     fn show_inner(&self, ui: &mut egui::Ui, active: bool) -> Option<RdpProfile> {
         let mut view = lock(&self.view);
+        if view.fullscreen {
+            FULL.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let (status, ended, need_password, size, connected) = {
             let s = lock(&self.shared);
             (s.status.clone(), s.ended.clone(), s.need_password, s.size, s.connected)
@@ -643,9 +657,12 @@ impl Frames {
         for event in events {
             match event {
                 BarEvent::FullScreen(full) => {
+                    // Not the window's full screen: the app hides its side
+                    // panels (see `take_full`) and the picture grows.
                     if full != view.fullscreen {
                         view.fullscreen = full;
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(full));
+                        FULL.store(full, std::sync::atomic::Ordering::Relaxed);
+                        ui.ctx().request_repaint();
                     }
                 }
                 BarEvent::Keys(SpecialKey::CtrlAltDel) => self.send(15, &[]),
