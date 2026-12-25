@@ -5289,7 +5289,12 @@ impl eframe::App for App {
             ui.add_space(1.0);
         });
         self.update_banner(ui);
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        // "Full Screen" of a remote desktop: only the picture grows; the menu
+        // and the tool bar above stay.
+        let rdp_full = crate::frames::take_full();
+        if !rdp_full {
+            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        }
         let right = self.settings.manager_right;
         let side_panel = |id: &str| {
             if right {
@@ -5298,7 +5303,8 @@ impl eframe::App for App {
                 egui::Panel::left(id)
             }
         };
-        if self.show_manager && self.settings.sidebar_pinned {
+        if rdp_full {
+        } else if self.show_manager && self.settings.sidebar_pinned {
             let visuals = ui.visuals().clone();
             // A little apart from the panels around it.
             let fill = visuals
@@ -5331,7 +5337,7 @@ impl eframe::App for App {
                 .frame(egui::Frame::new().fill(ui.visuals().faint_bg_color))
                 .show(ui, |ui| self.rail(ui, &mut actions));
         }
-        if !self.tabs.is_empty() {
+        if !self.tabs.is_empty() && !rdp_full {
             let side = self.settings.tab_bar;
             let fill = ui.visuals().extreme_bg_color;
             let frame = |left: i8, right: i8, top: i8, bottom: i8| {
