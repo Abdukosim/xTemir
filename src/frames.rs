@@ -55,6 +55,7 @@ pub fn profile_env(profile: &RdpProfile) -> Vec<(String, String)> {
         ("XTEMIR_RDP_FX".into(), spec.bits.to_string()),
         ("XTEMIR_RDP_CLIP".into(), u8::from(profile.clipboard).to_string()),
         ("XTEMIR_RDP_DRIVE".into(), profile.shared_folder().unwrap_or_default()),
+        ("XTEMIR_RDP_PRINTER".into(), u8::from(profile.printer).to_string()),
     ]
 }
 
@@ -200,6 +201,11 @@ struct View {
     fullscreen: bool,
     /// Visible part of the picture, 0..1 (when it is shown larger than the tab).
     uv: Option<egui::Rect>,
+    /// The size (pixels) the tab has had since `want_since`.
+    want: (u16, u16),
+    want_since: Option<Instant>,
+    /// The size last asked of the remote side.
+    asked: (u16, u16),
 }
 
 /// What the bar shows: the host and the profile saved for it.
@@ -583,6 +589,32 @@ impl Frames {
             Scale::Percent125 => 1.25 / ppp,
             Scale::Percent150 => 1.5 / ppp,
         };
+        // The remote desktop follows the size of the tab (Fit and Full Screen):
+        // asked once the size has stopped changing, so that dragging the window
+        // edge does not flood the server.
+        if matches!(bar.scale, Scale::Fit | Scale::FullScreen) && avail.width() > 150.0 && avail.height() > 100.0 {
+            let even = |v: f32| ((v * ppp).round() as i64).clamp(200, 8192) as u16 & !1;
+            let want = (even(avail.width()), even(avail.height()));
+            let now = Instant::now();
+            if view.want != want {
+                view.want = want;
+                view.want_since = Some(now);
+            }
+            if want != view.asked {
+                let settled = view.want_since.is_some_and(|t| now.duration_since(t) >= Duration::from_millis(350));
+                if settled {
+                    view.asked = want;
+                    if want != (size.0 as u16, size.1 as u16) {
+                        log(&format!("resize request {}x{}", want.0, want.1));
+                        let mut p = want.0.to_le_bytes().to_vec();
+                        p.extend_from_slice(&want.1.to_le_bytes());
+                        self.send(26, &p);
+                    }
+                } else {
+                    ui.ctx().request_repaint_after(Duration::from_millis(120));
+                }
+            }
+        }
         // A picture larger than the tab shows its middle part.
         let shown = vec2((w * scale).min(avail.width()), (h * scale).min(avail.height()));
         let rect = egui::Rect::from_center_size(avail.center(), shown);
@@ -659,6 +691,7 @@ impl Frames {
         self.send(21, &[spec.bits]);
         self.send(23, &[u8::from(p.clipboard)]);
         self.send(25, p.shared_folder().unwrap_or_default().as_bytes());
+        self.send(27, &[u8::from(p.printer)]);
         self.send(19, &[spec.speed]);
     }
 
