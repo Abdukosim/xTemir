@@ -609,7 +609,11 @@ impl Frames {
         });
         let (bar_scale, keep_aspect) = (bar.scale, bar.keep_aspect);
         let fit = (avail.width() / w).min(avail.height() / h);
-        let scale = bar_scale.percent().map_or(fit, |f| f / ppp);
+        let is_rdp = lock(&self.cfg).as_ref().is_none_or(|c| c.rdp);
+        // A VNC picture larger than the tab (a fixed zoom, or the server kept
+        // its size) is shrunk to fit instead of cropped to its middle: the
+        // cursor must be able to reach every edge, the taskbar included.
+        let scale = bar_scale.percent().map_or(fit, |f| if is_rdp { f / ppp } else { (f / ppp).min(fit) });
         // Fit to Window without "Keep Aspect Ratio" fills the tab.
         let stretch = bar_scale == Scale::Fit && !keep_aspect;
         // The remote desktop follows the size of the tab (Fit and Full Screen):
