@@ -13,7 +13,12 @@
 //! 2 alt, 4 shift), 12 mouse move (x, y u16 in remote pixels), 13 mouse button
 //! (pressed u8, button u8: 0 left, 1 right, 2 middle, 3 and 4 extra), 14 wheel
 //! (vertical u8, units i16), 15 Ctrl+Alt+Del, 16 password (text), 17 close,
-//! 18 release all keys, 19 speed (0 low, 1 medium, 2 quality), 20 tap (key name).
+//! 18 release all keys, 19 speed profile (0 low, 1 medium, 2 quality, 3 custom;
+//! sent last: the plugin connects again, once, when it or the switches before
+//! it differ from what it uses), 20 tap (key name), 21 switches that are on
+//! (1 wallpaper, 2 animations, 4 shadows, 8 smoothing, 16 32-bit colour,
+//! 32 themes), 23 clipboard in the connection (u8), 24 special keys (0 Win+L, 1 Alt+Tab), 25 folder to share
+//! (text, empty = none).
 //!
 //! What happens is written to `xtemir-frames.log` in the temp folder.
 
@@ -24,6 +29,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Event, EventFilter, PointerButton, Sense, TextureOptions, vec2};
+
+use crate::rdpbar::{BarEvent, Env, RdpBar, RdpProfile, Scale, SpecialKey};
 
 const MAX_PAYLOAD: usize = 64 << 20;
 
@@ -37,8 +44,136 @@ pub fn log(text: &str) {
     }
 }
 
+/// Environment for the plugin at start, so that it connects once with the
+/// profile of the host: `XTEMIR_RDP_SPEED` and `XTEMIR_RDP_FX` (see the
+/// messages 19 and 21), `XTEMIR_RDP_CLIP` (0 or 1) and `XTEMIR_RDP_DRIVE`
+/// (the folder to share, or nothing).
+pub fn profile_env(profile: &RdpProfile) -> Vec<(String, String)> {
+    let spec = profile.spec();
+    vec![
+        ("XTEMIR_RDP_SPEED".into(), spec.speed.to_string()),
+        ("XTEMIR_RDP_FX".into(), spec.bits.to_string()),
+        ("XTEMIR_RDP_CLIP".into(), u8::from(profile.clipboard).to_string()),
+        ("XTEMIR_RDP_DRIVE".into(), profile.shared_folder().unwrap_or_default()),
+    ]
+}
+
+/// Numbers for the diagnostic line written once a second (`xtemir-frames.log`).
+#[derive(Default)]
+struct Inner {
+    rx_msgs: u64,
+    rx_bytes: u64,
+    rx_px: u64,
+    apply_us: u64,
+    apply_max: u64,
+    lock_wait_max: u64,
+    frames: u64,
+    show_us: u64,
+    show_max: u64,
+    gap_max: u64,
+    up_us: u64,
+    up_max: u64,
+    up_px: u64,
+    up_rects: u64,
+    mouse_tx: u64,
+    tx_max: u64,
+    /// When the oldest input not yet followed by a picture was sent.
+    pending_input: Option<Instant>,
+    lat_n: u64,
+    lat_sum: u64,
+    lat_max: u64,
+    last_show: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Stats(Mutex<Inner>);
+
+impl Stats {
+    fn with(&self, f: impl FnOnce(&mut Inner)) {
+        f(&mut lock(&self.0));
+    }
+
+    /// The line for the last second, and a fresh start. None when idle.
+    fn take_line(&self) -> Option<String> {
+        let mut i = lock(&self.0);
+        let n = std::mem::take(&mut *i);
+        i.pending_input = n.pending_input;
+        i.last_show = n.last_show;
+        if n.rx_msgs == 0 && n.frames == 0 && n.mouse_tx == 0 {
+            return None;
+        }
+        let avg = |sum: u64, n: u64| if n == 0 { 0 } else { sum / n };
+        Some(format!(
+            "stats/s: rx {} msgs {} KB {} kpx (apply avg {} max {} us, lock wait max {} us) | ui {} frames (show avg {} max {} us, gap max {} ms) | upload {} rects {} kpx avg {} max {} us | input tx {} (write max {} us) | input->picture {} samples avg {} max {} ms",
+            n.rx_msgs,
+            n.rx_bytes / 1024,
+            n.rx_px / 1000,
+            avg(n.apply_us, n.rx_msgs),
+            n.apply_max,
+            n.lock_wait_max,
+            n.frames,
+            avg(n.show_us, n.frames),
+            n.show_max,
+            n.gap_max / 1000,
+            n.up_rects,
+            n.up_px / 1000,
+            avg(n.up_us, n.up_rects),
+            n.up_max,
+            n.mouse_tx,
+            n.tx_max,
+            n.lat_n,
+            avg(n.lat_sum, n.lat_n) / 1000,
+            n.lat_max / 1000,
+        ))
+    }
+}
+
+fn us(d: Duration) -> u64 {
+    d.as_micros() as u64
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The changed parts of the screen not yet copied to the texture, as a few
+/// rectangles (x0, y0, x1, y1). Far apart changes (a clock in one corner, a
+/// caret in the other) stay separate: one big box would re-upload the whole
+/// screen each time.
+#[derive(Default)]
+struct Dirty(Vec<(usize, usize, usize, usize)>);
+
+impl Dirty {
+    const MAX: usize = 12;
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    fn add(&mut self, mut r: (usize, usize, usize, usize)) {
+        let area = |r: (usize, usize, usize, usize)| (r.2 - r.0) * (r.3 - r.1);
+        loop {
+            // Merge with a rectangle when the union is not much bigger than both.
+            let found = self.0.iter().position(|&o| {
+                let u = (r.0.min(o.0), r.1.min(o.1), r.2.max(o.2), r.3.max(o.3));
+                area(u) <= (area(r) + area(o)) * 3 / 2
+            });
+            match found {
+                Some(i) => {
+                    let o = self.0.swap_remove(i);
+                    r = (r.0.min(o.0), r.1.min(o.1), r.2.max(o.2), r.3.max(o.3));
+                }
+                None => break,
+            }
+        }
+        self.0.push(r);
+        if self.0.len() > Self::MAX {
+            let u = self.0.iter().fold((usize::MAX, usize::MAX, 0, 0), |u, o| {
+                (u.0.min(o.0), u.1.min(o.1), u.2.max(o.2), u.3.max(o.3))
+            });
+            self.0 = vec![u];
+        }
+    }
 }
 
 #[derive(Default)]
@@ -47,7 +182,7 @@ struct Shared {
     /// The whole screen as RGBA.
     fb: Vec<u8>,
     /// Changed area not yet copied to the texture: x0, y0, x1, y1.
-    dirty: Option<(usize, usize, usize, usize)>,
+    dirty: Dirty,
     resized: bool,
     status: String,
     ended: Option<String>,
@@ -61,7 +196,17 @@ struct View {
     password: String,
     mods: u8,
     had_focus: bool,
-    speed: u8,
+    bar: Option<RdpBar>,
+    fullscreen: bool,
+    /// Visible part of the picture, 0..1 (when it is shown larger than the tab).
+    uv: Option<egui::Rect>,
+}
+
+/// What the bar shows: the host and the profile saved for it.
+struct BarCfg {
+    host: String,
+    env: Option<Env>,
+    profile: RdpProfile,
 }
 
 pub struct Frames {
@@ -71,6 +216,8 @@ pub struct Frames {
     ctx: egui::Context,
     token: String,
     addr: String,
+    cfg: Mutex<Option<BarCfg>>,
+    stats: Stats,
 }
 
 fn registry() -> &'static Mutex<HashMap<u32, Arc<Frames>>> {
@@ -127,10 +274,29 @@ impl Frames {
             ctx: ctx.clone(),
             token: token(),
             addr,
+            cfg: Mutex::new(None),
+            stats: Stats::default(),
+        });
+        // One diagnostic line per second while the picture is alive.
+        let weak = Arc::downgrade(&frames);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let Some(f) = weak.upgrade() else { return };
+                if let Some(line) = f.stats.take_line() {
+                    log(&line);
+                }
+            }
         });
         let me = frames.clone();
         std::thread::spawn(move || me.accept(&listener));
         Ok(frames)
+    }
+
+    /// What the tool bar shows: the host label (`name (address)`), its
+    /// environment tag and the speed profile saved for it.
+    pub fn configure(&self, host: String, env: Option<Env>, profile: RdpProfile) {
+        *lock(&self.cfg) = Some(BarCfg { host, env, profile });
     }
 
     pub fn env(&self) -> String {
@@ -185,7 +351,13 @@ impl Frames {
                     break;
                 }
             };
+            let t_lock = Instant::now();
             let mut s = lock(&self.shared);
+            let waited = us(t_lock.elapsed());
+            let t_apply = Instant::now();
+            let mut px = 0usize;
+            let is_rect = kind == 2;
+            let msg_len = body.len();
             match kind {
                 1 => {
                     let (w, h) = (u16_at(&body, 0), u16_at(&body, 2));
@@ -193,7 +365,8 @@ impl Frames {
                     s.size = (w, h);
                     s.fb = vec![0; w * h * 4];
                     s.resized = true;
-                    s.dirty = Some((0, 0, w, h));
+                    s.dirty.clear();
+                    s.dirty.add((0, 0, w, h));
                     s.connected = true;
                 }
                 2 => {
@@ -213,10 +386,8 @@ impl Frames {
                         let dst = ((y + row) * fw + x) * 4;
                         s.fb[dst..dst + w * 4].copy_from_slice(&data[row * w * 4..(row + 1) * w * 4]);
                     }
-                    s.dirty = Some(match s.dirty {
-                        Some((a, b, c, d)) => (a.min(x), b.min(y), c.max(x + w), d.max(y + h)),
-                        None => (x, y, x + w, y + h),
-                    });
+                    s.dirty.add((x, y, x + w, y + h));
+                    px = w * h;
                     rects += 1;
                     if rects == 1 {
                         log("first rectangle received");
@@ -236,12 +407,34 @@ impl Frames {
                 _ => {}
             }
             drop(s);
+            let applied = us(t_apply.elapsed());
+            self.stats.with(|i| {
+                i.rx_msgs += 1;
+                i.rx_bytes += msg_len as u64;
+                i.rx_px += px as u64;
+                i.apply_us += applied;
+                i.apply_max = i.apply_max.max(applied);
+                i.lock_wait_max = i.lock_wait_max.max(waited);
+                if is_rect && let Some(t) = i.pending_input.take() {
+                    let l = us(t.elapsed());
+                    i.lat_n += 1;
+                    i.lat_sum += l;
+                    i.lat_max = i.lat_max.max(l);
+                }
+            });
             self.ctx.request_repaint();
         }
         self.ctx.request_repaint();
     }
 
     fn send(&self, kind: u8, payload: &[u8]) {
+        let t = Instant::now();
+        if matches!(kind, 10 | 12 | 13 | 14 | 20) {
+            self.stats.with(|i| {
+                i.mouse_tx += 1;
+                i.pending_input.get_or_insert(t);
+            });
+        }
         let mut w = lock(&self.writer);
         if let Some(stream) = w.as_mut() {
             let mut msg = Vec::with_capacity(5 + payload.len());
@@ -252,6 +445,9 @@ impl Frames {
                 *w = None;
             }
         }
+        drop(w);
+        let took = us(t.elapsed());
+        self.stats.with(|i| i.tx_max = i.tx_max.max(took));
     }
 
     fn send_key(&self, kind: u8, pressed: Option<bool>, name: &str) {
@@ -265,38 +461,41 @@ impl Frames {
 
     /// Draws the toolbar and the remote screen in the free area of `ui`;
     /// `active` is false while a dialog covers the tab.
-    pub fn show(&self, ui: &mut egui::Ui, active: bool) {
+    pub fn show(&self, ui: &mut egui::Ui, active: bool) -> Option<RdpProfile> {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
+        let t_show = Instant::now();
+        self.stats.with(|i| {
+            if let Some(prev) = i.last_show {
+                i.gap_max = i.gap_max.max(us(t_show.duration_since(prev)));
+            }
+            i.last_show = Some(t_show);
+        });
+        let r = self.show_inner(ui, active);
+        let took = us(t_show.elapsed());
+        self.stats.with(|i| {
+            i.frames += 1;
+            i.show_us += took;
+            i.show_max = i.show_max.max(took);
+        });
+        r
+    }
+
+    fn show_inner(&self, ui: &mut egui::Ui, active: bool) -> Option<RdpProfile> {
         let mut view = lock(&self.view);
         let (status, ended, need_password, size, connected) = {
             let s = lock(&self.shared);
             (s.status.clone(), s.ended.clone(), s.need_password, s.size, s.connected)
         };
-        ui.horizontal(|ui| {
-            ui.colored_label(Color32::from_rgb(90, 200, 120), "TLS+NLA");
-            ui.label(if let Some(e) = &ended { e } else { &status });
-            if ended.is_none() && connected {
-                ui.separator();
-                if ui.button("Ctrl+Alt+Del").clicked() {
-                    self.send(15, &[]);
-                }
-                let label = ["Low", "Medium", "Quality"][usize::from(view.speed.min(2))];
-                ui.menu_button(format!("Speed: {label}"), |ui| {
-                    for (i, name) in ["Low", "Medium", "Quality"].iter().enumerate() {
-                        if ui.selectable_label(usize::from(view.speed) == i, *name).clicked() {
-                            view.speed = i as u8;
-                            self.send(19, &[i as u8]);
-                            ui.close();
-                        }
-                    }
-                });
-                if ui.button("Disconnect").clicked() {
-                    self.send(17, &[]);
-                }
-            }
-        });
+        // Once the picture is there the tool bar floats over it; before that
+        // (and after the end) one line tells what happens.
+        if ended.is_some() || !connected || need_password {
+            ui.horizontal(|ui| {
+                ui.colored_label(Color32::from_rgb(90, 200, 120), "TLS+NLA");
+                ui.label(if let Some(e) = &ended { e } else { &status });
+            });
+        }
         if ended.is_some() {
-            return;
+            return None;
         }
         if need_password {
             ui.horizontal(|ui| {
@@ -313,49 +512,124 @@ impl Frames {
                     lock(&self.shared).need_password = false;
                 }
             });
-            return;
+            return None;
         }
-        // Copy what changed into the texture.
-        {
+        // Copy what changed out of the shared screen (short lock), then upload.
+        let t_up = Instant::now();
+        let (full, parts) = {
             let mut s = lock(&self.shared);
             let (w, h) = s.size;
+            let mut full = None;
+            let mut parts = Vec::new();
             if w > 0 && h > 0 {
                 if s.resized || view.texture.is_none() {
-                    let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &s.fb);
-                    view.texture = Some(ui.ctx().load_texture("remote-desktop", img, TextureOptions::LINEAR));
+                    full = Some(egui::ColorImage::from_rgba_premultiplied([w, h], &s.fb));
                     s.resized = false;
-                    s.dirty = None;
-                } else if let Some((x0, y0, x1, y1)) = s.dirty.take() {
-                    let mut part = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
-                    for row in y0..y1 {
-                        part.extend_from_slice(&s.fb[(row * w + x0) * 4..(row * w + x1) * 4]);
-                    }
-                    let img = egui::ColorImage::from_rgba_unmultiplied([x1 - x0, y1 - y0], &part);
-                    if let Some(t) = &mut view.texture {
-                        t.set_partial([x0, y0], img, TextureOptions::LINEAR);
+                    s.dirty.clear();
+                } else {
+                    for (x0, y0, x1, y1) in std::mem::take(&mut s.dirty.0) {
+                        let mut part = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+                        for row in y0..y1 {
+                            part.extend_from_slice(&s.fb[(row * w + x0) * 4..(row * w + x1) * 4]);
+                        }
+                        parts.push((
+                            [x0, y0],
+                            egui::ColorImage::from_rgba_premultiplied([x1 - x0, y1 - y0], &part),
+                        ));
                     }
                 }
             }
+            (full, parts)
+        };
+        let (mut up_px, up_rects) = (0usize, parts.len() + usize::from(full.is_some()));
+        if let Some(img) = full {
+            up_px += img.pixels().len();
+            view.texture = Some(ui.ctx().load_texture("remote-desktop", img, TextureOptions::LINEAR));
+        }
+        for (pos, img) in parts {
+            up_px += img.pixels().len();
+            if let Some(t) = &mut view.texture {
+                t.set_partial(pos, img, TextureOptions::LINEAR);
+            }
+        }
+        if up_rects > 0 {
+            let took = us(t_up.elapsed());
+            self.stats.with(|i| {
+                i.up_rects += up_rects as u64;
+                i.up_px += up_px as u64;
+                i.up_us += took;
+                i.up_max = i.up_max.max(took);
+            });
         }
         let Some(tex) = view.texture.clone() else {
             ui.label("Waiting for the first picture...");
-            return;
+            return None;
         };
         let avail = ui.available_rect_before_wrap();
         let (w, h) = (size.0 as f32, size.1 as f32);
-        let scale = (avail.width() / w).min(avail.height() / h);
-        let rect = egui::Rect::from_center_size(avail.center(), vec2(w * scale, h * scale));
+        let ppp = ui.ctx().pixels_per_point();
+        let bar = view.bar.get_or_insert_with(|| {
+            let cfg = lock(&self.cfg);
+            let (host, env, profile) = cfg.as_ref().map_or_else(
+                || ("RDP".to_string(), None, RdpProfile::default()),
+                |c| (c.host.clone(), c.env, c.profile.clone()),
+            );
+            RdpBar::new(ui.scope_id().with("rdp bar"), host, env, profile)
+        });
+        let fit = (avail.width() / w).min(avail.height() / h);
+        let scale = match bar.scale {
+            Scale::Fit | Scale::FullScreen => fit,
+            Scale::Percent100 => 1.0 / ppp,
+            Scale::Percent125 => 1.25 / ppp,
+            Scale::Percent150 => 1.5 / ppp,
+        };
+        // A picture larger than the tab shows its middle part.
+        let shown = vec2((w * scale).min(avail.width()), (h * scale).min(avail.height()));
+        let rect = egui::Rect::from_center_size(avail.center(), shown);
+        let uv = egui::Rect::from_center_size(
+            egui::pos2(0.5, 0.5),
+            vec2((shown.x / (w * scale)).min(1.0), (shown.y / (h * scale)).min(1.0)),
+        );
+        view.uv = Some(uv);
         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         if resp.clicked() || resp.drag_started() {
             resp.request_focus();
         }
         ui.painter().rect_filled(avail, 0.0, Color32::BLACK);
-        ui.painter().image(
-            tex.id(),
-            rect,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
+
+        let bar = view.bar.as_mut()?;
+        let events = bar.show(ui.ctx(), avail);
+        let mut saved = None;
+        let mut shot = false;
+        for event in events {
+            match event {
+                BarEvent::Scale(s) => {
+                    let full = s == Scale::FullScreen;
+                    if full != view.fullscreen {
+                        view.fullscreen = full;
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(full));
+                    }
+                }
+                BarEvent::Keys(SpecialKey::CtrlAltDel) => self.send(15, &[]),
+                BarEvent::Keys(SpecialKey::WinL) => self.send(24, &[0]),
+                BarEvent::Keys(SpecialKey::AltTab) => self.send(24, &[1]),
+                BarEvent::Screenshot => shot = true,
+                BarEvent::Disconnect => self.send(17, &[]),
+                BarEvent::Apply(p) => self.send_profile(&p),
+                BarEvent::SaveProfile(p) => saved = Some(p),
+            }
+        }
+        if shot {
+            let text = match self.screenshot() {
+                Ok(path) => format!("{} {path}", crate::lang::tr("Screenshot saved:")),
+                Err(e) => format!("{} {e}", crate::lang::tr("Cannot save the screenshot:")),
+            };
+            if let Some(b) = &mut view.bar {
+                b.toast(text);
+            }
+        }
+        let covered = view.bar.as_ref().map(|b| b.clone_covers());
         let focused = resp.has_focus() && active;
         if focused {
             ui.memory_mut(|m| {
@@ -369,15 +643,50 @@ impl Frames {
                     },
                 );
             });
-            self.forward(ui, rect, size, &mut view);
+            self.forward(ui, rect, uv, size, &mut view, covered.as_deref().unwrap_or(&[]));
         } else if view.had_focus {
             self.send(18, &[]);
             view.mods = 0;
         }
         view.had_focus = focused;
+        saved
     }
 
-    fn forward(&self, ui: &egui::Ui, rect: egui::Rect, size: (usize, usize), view: &mut View) {
+    /// Tells the plugin the profile. The speed goes last: it makes the
+    /// plugin connect again (once) when anything differs.
+    fn send_profile(&self, p: &RdpProfile) {
+        let spec = p.spec();
+        self.send(21, &[spec.bits]);
+        self.send(23, &[u8::from(p.clipboard)]);
+        self.send(25, p.shared_folder().unwrap_or_default().as_bytes());
+        self.send(19, &[spec.speed]);
+    }
+
+    /// Saves the screen as a PNG in the pictures folder (or the temp folder).
+    fn screenshot(&self) -> Result<String, String> {
+        let (w, h, fb) = {
+            let s = lock(&self.shared);
+            (s.size.0 as u32, s.size.1 as u32, s.fb.clone())
+        };
+        let dir = directories::UserDirs::new()
+            .and_then(|d| d.picture_dir().map(|p| p.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        let name = format!("xTemir-rdp-{}.png", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+        let path = dir.join(name);
+        image::save_buffer(&path, &fb, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
+        Ok(path.display().to_string())
+    }
+
+    fn forward(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        uv: egui::Rect,
+        size: (usize, usize),
+        view: &mut View,
+        covered: &[egui::Rect],
+    ) {
+        let over = |p: egui::Pos2| covered.iter().any(|r| r.contains(p));
         let (events, mods) = ui.input(|i| (i.events.clone(), i.modifiers));
         let bits = u8::from(mods.ctrl) | u8::from(mods.alt) << 1 | u8::from(mods.shift) << 2;
         if bits != view.mods {
@@ -385,14 +694,19 @@ impl Frames {
             self.send(11, &[bits]);
         }
         let remote = |p: egui::Pos2| {
-            let x = ((p.x - rect.min.x) / rect.width() * size.0 as f32).clamp(0.0, size.0 as f32 - 1.0);
-            let y = ((p.y - rect.min.y) / rect.height() * size.1 as f32).clamp(0.0, size.1 as f32 - 1.0);
+            let u = uv.min.x + (p.x - rect.min.x) / rect.width() * uv.width();
+            let v = uv.min.y + (p.y - rect.min.y) / rect.height() * uv.height();
+            let x = (u * size.0 as f32).clamp(0.0, size.0 as f32 - 1.0);
+            let y = (v * size.1 as f32).clamp(0.0, size.1 as f32 - 1.0);
             let mut b = (x as u16).to_le_bytes().to_vec();
             b.extend_from_slice(&(y as u16).to_le_bytes());
             b
         };
-        for ev in events {
+        // Many moves in one frame: only the last one matters.
+        let last_move = events.iter().rposition(|e| matches!(e, Event::PointerMoved(_)));
+        for (n, ev) in events.into_iter().enumerate() {
             match ev {
+                Event::PointerMoved(_) if Some(n) != last_move => {}
                 Event::Key { key, physical_key, pressed, repeat, .. } => {
                     if repeat && !pressed {
                         continue;
@@ -402,8 +716,8 @@ impl Frames {
                 Event::Copy => self.send_key(20, None, egui::Key::C.name()),
                 Event::Cut => self.send_key(20, None, egui::Key::X.name()),
                 Event::Paste(_) => self.send_key(20, None, egui::Key::V.name()),
-                Event::PointerMoved(p) if rect.contains(p) => self.send(12, &remote(p)),
-                Event::PointerButton { pos, button, pressed, .. } if rect.contains(pos) || !pressed => {
+                Event::PointerMoved(p) if rect.contains(p) && !over(p) => self.send(12, &remote(p)),
+                Event::PointerButton { pos, button, pressed, .. } if (rect.contains(pos) && !over(pos)) || !pressed => {
                     let b = match button {
                         PointerButton::Primary => 0,
                         PointerButton::Secondary => 1,
@@ -414,7 +728,7 @@ impl Frames {
                     self.send(12, &remote(pos));
                     self.send(13, &[u8::from(pressed), b]);
                 }
-                Event::MouseWheel { delta, .. } => {
+                Event::MouseWheel { delta, .. } if !ui.input(|i| i.pointer.hover_pos()).is_some_and(over) => {
                     for (vertical, d) in [(1u8, delta.y), (0u8, delta.x)] {
                         if d != 0.0 {
                             let units = (d.signum() * 120.0) as i16;
@@ -433,6 +747,23 @@ impl Frames {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn far_apart_changes_stay_separate() {
+        let mut d = Dirty::default();
+        d.add((0, 0, 60, 20));
+        d.add((1000, 700, 1060, 720));
+        assert_eq!(d.0.len(), 2);
+        // Touching ones merge.
+        d.add((60, 0, 120, 20));
+        assert_eq!(d.0.len(), 2);
+        assert!(d.0.contains(&(0, 0, 120, 20)));
+        // Too many pieces collapse into one box.
+        for i in 0..20 {
+            d.add((i * 100, 300, i * 100 + 10, 310));
+        }
+        assert!(d.0.len() <= Dirty::MAX);
+    }
 
     fn put(s: &mut TcpStream, kind: u8, body: &[u8]) {
         let mut m = vec![kind];
@@ -465,7 +796,7 @@ mod tests {
         {
             let sh = lock(&frames.shared);
             assert_eq!(sh.size, (4, 2));
-            assert_eq!(sh.dirty, Some((0, 0, 4, 2)));
+            assert_eq!(sh.dirty.0, vec![(0, 0, 4, 2)]);
             assert_eq!(&sh.fb[4..8], &[255, 255, 255, 255]);
             assert_eq!(&sh.fb[0..4], &[0, 0, 0, 0]);
         }

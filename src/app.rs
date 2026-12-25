@@ -429,6 +429,8 @@ fn parse_time(text: &str) -> Option<(u32, u32)> {
 
 #[allow(clippy::large_enum_variant)]
 pub enum Action {
+    /// The RDP bar saved a speed profile for the host of this session.
+    SaveRdp(Session, crate::rdpbar::RdpProfile),
     /// Hide everything behind the master password.
     Lock,
     Pane(PaneCmd),
@@ -592,6 +594,18 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Ctrl+Minus and friends belong to the remote shell.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        // For the RDP diagnostics: which OpenGL is drawing (a software one is slow).
+        if let Some(gl) = cc.gl.as_ref() {
+            use eframe::glow::HasContext;
+            // SAFETY: plain string queries on the context eframe just made.
+            let (renderer, version) = unsafe {
+                (
+                    gl.get_parameter_string(eframe::glow::RENDERER),
+                    gl.get_parameter_string(eframe::glow::VERSION),
+                )
+            };
+            crate::frames::log(&format!("OpenGL: {renderer} ({version}), xTemir {}", env!("CARGO_PKG_VERSION")));
+        }
         let path = Store::default_path();
         let settings_path = Settings::path_for(&path);
         let mut app = Self {
@@ -1425,6 +1439,14 @@ impl App {
                         match crate::frames::Frames::start(ctx) {
                             Ok(f) => {
                                 envs.push(("XTEMIR_FRAMES".to_string(), f.env()));
+                                let label = if session.name.is_empty() || session.name == session.host {
+                                    session.host.clone()
+                                } else {
+                                    format!("{} ({})", session.name, session.host)
+                                };
+                                let tags = session.tag_list();
+                                envs.extend(crate::frames::profile_env(&session.rdp));
+                                f.configure(label, crate::rdpbar::Env::from_tags(&tags), session.rdp.clone());
                                 frames = Some(f);
                             }
                             Err(e) => crate::frames::log(&format!("cannot listen: {e}")),
@@ -2057,6 +2079,18 @@ impl App {
                         text.push('\r');
                     }
                     t.send(text.into_bytes());
+                }
+            }
+            Action::SaveRdp(session, profile) => {
+                if let Some(i) = self.saved_index(&session) {
+                    self.store.sessions[i].rdp = profile.clone();
+                    self.save();
+                }
+                // Tabs of the same host reconnect with it too.
+                for tab in &mut self.tabs {
+                    if tab.session.name == session.name && tab.session.host == session.host {
+                        tab.session.rdp = profile.clone();
+                    }
                 }
             }
             Action::CloseTab(id) => {
@@ -4550,7 +4584,10 @@ impl App {
                 });
                 if let Some(frames) = terminal.pid().and_then(crate::frames::get) {
                     // The remote screen is drawn here; the plugin has no window.
-                    ui.push_id(id, |ui| frames.show(ui, !blocked));
+                    let saved = ui.push_id(id, |ui| frames.show(ui, !blocked)).inner;
+                    if let Some(profile) = saved {
+                        actions.push(Action::SaveRdp(tab.session.clone(), profile));
+                    }
                     return;
                 }
                 if let Some(pid) = embedded {

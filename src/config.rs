@@ -90,6 +90,9 @@ pub struct Session {
     pub key_function: String,
     /// Colours of this session's tabs; empty fields come from its group.
     pub style: TabStyle,
+    /// RDP: the speed profile and switches saved for this host (the bar's
+    /// "Save to Host Settings").
+    pub rdp: crate::rdpbar::RdpProfile,
     /// Set when connecting: seconds between keep-alive probes (0 = off).
     #[serde(skip)]
     pub keepalive: u32,
@@ -265,6 +268,7 @@ impl Default for Session {
             key_home_end: String::new(),
             key_function: String::new(),
             style: TabStyle::default(),
+            rdp: crate::rdpbar::RdpProfile::default(),
             keepalive: 0,
             proxy_command: String::new(),
         }
