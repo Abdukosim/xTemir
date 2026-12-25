@@ -214,15 +214,23 @@ impl App {
         });
     }
 
-    /// Import / Export / Manage at the bottom of the panel.
+    /// Import / Export / Manage at the bottom of the panel: icons only.
     fn manager_footer(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let level = usize::from(self.settings.sessions_look.controls_size.min(2));
+        let side = [24.0, 30.0, 38.0][level];
+        let font = [14.0, 17.0, 22.0][level];
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            let flat = |ui: &mut egui::Ui, text: String| {
-                ui.add(egui::Button::new(text).frame(false))
+            let flat = |ui: &mut egui::Ui, icon: &str, tip: String| {
+                ui.add(
+                    egui::Button::new(egui::RichText::new(icon).size(font))
+                        .frame(false)
+                        .min_size(egui::vec2(side, side)),
+                )
+                .on_hover_text(tip)
             };
-            let r = flat(ui, format!("📂 {}", crate::lang::tr("Import")));
+            let r = flat(ui, "📂", crate::lang::tr("Import"));
             egui::Popup::menu(&r).show(|ui| {
                 if ui.button(crate::lang::tr("Import PuTTY Sessions")).clicked() {
                     actions.push(Action::Import);
@@ -237,10 +245,10 @@ impl App {
                     ui.close();
                 }
             });
-            if flat(ui, format!("⬇ {}", crate::lang::tr("Export"))).clicked() {
+            if flat(ui, "⬇", crate::lang::tr("Export")).clicked() {
                 actions.push(Action::Options(crate::options::Page::Backup));
             }
-            let r = flat(ui, format!("⚙ {}", crate::lang::tr("Manage")));
+            let r = flat(ui, "⚙", crate::lang::tr("Manage"));
             egui::Popup::menu(&r).show(|ui| {
                 use crate::options::Page;
                 if ui.button(crate::lang::tr("New Session…")).clicked() {
@@ -271,7 +279,7 @@ impl App {
     pub fn manager(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // The filter and the two buttons share one look: same height and
         // corners.
-        const HEIGHT: f32 = 28.0;
+        let height: f32 = [24.0, 28.0, 34.0][usize::from(self.settings.sessions_look.controls_size.min(2))];
         ui.add_space(2.0);
         ui.scope(|ui| {
             let visuals = ui.visuals_mut();
@@ -296,13 +304,13 @@ impl App {
             visuals.extreme_bg_color = visuals.extreme_bg_color.gamma_multiply(0.9);
             if self.settings.sessions_look.show_search {
                 ui.horizontal(|ui| {
-                    let side = egui::vec2(HEIGHT, HEIGHT);
+                    let side = egui::vec2(height, height);
                     let room = ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
                             .margin(egui::vec2(8.0, 6.0))
-                            .min_size(egui::vec2(0.0, HEIGHT))
+                            .min_size(egui::vec2(0.0, height))
                             .desired_width(room.max(60.0)),
                     );
                     self.filter_button(ui, side);
@@ -322,7 +330,7 @@ impl App {
             if self.settings.sessions_look.show_quick {
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                    let size = egui::vec2(width, HEIGHT);
+                    let size = egui::vec2(width, height);
                     if ui
                         .add(egui::Button::new(crate::lang::tr("+ Session")).min_size(size))
                         .clicked()

@@ -361,6 +361,8 @@ pub struct RdpBar {
     /// Where the bar and the box are, so that clicks there stay out of the
     /// remote picture.
     covered: Vec<Rect>,
+    /// Since when the pointer is away from the bar and its open box.
+    away_since: Option<Instant>,
 }
 
 impl RdpBar {
@@ -383,6 +385,7 @@ impl RdpBar {
             open: Open::None,
             toast: None,
             covered: Vec::new(),
+            away_since: None,
         }
     }
 
@@ -403,7 +406,7 @@ impl RdpBar {
     /// Draws the bar over `view` (the rectangle of the remote picture).
     pub fn show(&mut self, ctx: &egui::Context, view: Rect) -> Vec<BarEvent> {
         let mut events = Vec::new();
-        self.covered.clear();
+        let prev_covered = std::mem::take(&mut self.covered);
 
         // Esc closes the open box first; only then it may reach the picture.
         if self.open != Open::None
@@ -434,6 +437,27 @@ impl RdpBar {
             )
             .contains(p)
         });
+        // An open box closes with a click outside it. Unpinned, it also closes a
+        // moment after the pointer left the bar and the box.
+        if self.open != Open::None {
+            let over = near || pointer.is_some_and(|p| prev_covered.iter().any(|r| r.expand(4.0).contains(p)));
+            if !over && ctx.input(|i| i.pointer.any_pressed()) {
+                self.open = Open::None;
+            }
+            if over || self.pinned {
+                self.away_since = None;
+            } else {
+                let since = *self.away_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= Duration::from_millis(700) {
+                    self.open = Open::None;
+                    self.away_since = None;
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                }
+            }
+        } else {
+            self.away_since = None;
+        }
         // Unpinned, the bar goes up to the edge and leaves a handle.
         let up = !self.pinned && !near && self.open == Open::None;
         let t = ctx.animate_value_with_time(self.id.with("slide"), if up { 0.0 } else { 1.0 }, 0.16);
