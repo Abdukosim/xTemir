@@ -124,6 +124,8 @@ pub struct RdpProfile {
     pub drive: bool,
     /// The folder; empty is the Downloads folder.
     pub drive_path: String,
+    /// Redirect the local printers (Windows).
+    pub printer: bool,
 }
 
 impl Default for RdpProfile {
@@ -138,6 +140,7 @@ impl Default for RdpProfile {
             clipboard: true,
             drive: false,
             drive_path: String::new(),
+            printer: false,
         }
     }
 }
@@ -307,6 +310,7 @@ enum Open {
     Scale,
     Keys,
     Conn,
+    Files,
 }
 
 /// The state of the bar of one RDP tab.
@@ -396,6 +400,9 @@ impl RdpBar {
             .fixed_pos(pos2(shown_x, y))
             .sense(Sense::click_and_drag())
             .show(ctx, |ui| {
+                // Never draw outside the picture: unpinned, the bar slides up
+                // and must not cover the tab strip above it.
+                ui.set_clip_rect(ui.clip_rect().intersect(view));
                 let framed = egui::Frame::new()
                     .fill(BAR)
                     .stroke(Stroke::new(1.0, BORDER))
@@ -491,6 +498,14 @@ impl RdpBar {
             self.toggle(Open::Conn);
         }
 
+        // File transfer: share a folder with the remote side.
+        let tip = if self.applied.drive { "File transfer: on" } else { "File transfer" };
+        let r = icon_button(ui, Icon::Folder, self.open == Open::Files || self.applied.drive, tip);
+        if r.clicked() {
+            self.toggle(Open::Files);
+        }
+        anchors.files = r.rect;
+
         let r = icon_button(ui, Icon::Keys, self.open == Open::Keys, "Special keys");
         if r.clicked() {
             self.toggle(Open::Keys);
@@ -567,6 +582,11 @@ impl RdpBar {
                     events.push(BarEvent::Keys(k));
                 }
             }
+            Open::Files => {
+                let at = pos2(anchor.files.left() - 20.0, bar.bottom() + 6.0);
+                let rect = self.files_box(ctx, at, events);
+                self.covered.push(rect);
+            }
             Open::Conn => {
                 let at = pos2(anchor.conn.left() - 20.0, bar.bottom() + 6.0);
                 let rect = self.conn_box(ctx, at, events);
@@ -611,6 +631,7 @@ impl RdpBar {
                         .desired_width(f32::INFINITY),
                 );
             }
+            switch_row(ui, "Printers (redirect local printers)", &mut profile.printer);
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -659,6 +680,55 @@ impl RdpBar {
         rect
     }
 
+    /// The file transfer box: share a local folder with the remote side.
+    fn files_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
+        let mut apply = false;
+        let dirty = self.profile != self.applied;
+        let profile = &mut self.profile;
+        let rect = popup(ctx, self.id.with("files"), at, 330.0, |ui| {
+            ui.label(egui::RichText::new(crate::lang::tr("File transfer")).size(13.0).strong().color(TEXT));
+            ui.add_space(4.0);
+            switch_row(ui, "Share a folder with the remote side", &mut profile.drive);
+            if profile.drive {
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut profile.drive_path)
+                            .hint_text(crate::lang::tr("Folder (empty: Downloads)"))
+                            .desired_width(ui.available_width() - 74.0),
+                    );
+                    if ui.button(crate::lang::tr("Browse...")).clicked()
+                        && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                    {
+                        profile.drive_path = dir.display().to_string();
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(crate::lang::tr("It appears on the remote side as the drive \"xTemir\" (This PC)."))
+                        .size(11.0)
+                        .color(MUTED),
+                );
+            }
+            ui.add_space(8.0);
+            let btn = egui::Button::new(
+                egui::RichText::new(crate::lang::tr("Apply")).size(12.5).color(if dirty { BAR } else { MUTED }).strong(),
+            )
+            .fill(if dirty { ACCENT } else { HOVER })
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(6))
+            .min_size(vec2(ui.available_width(), 28.0));
+            if ui.add_enabled(dirty, btn).on_hover_text(crate::lang::tr("Connects again with these settings")).clicked() {
+                apply = true;
+            }
+        });
+        if apply {
+            self.applied = self.profile.clone();
+            events.push(BarEvent::Apply(self.profile.clone()));
+            self.open = Open::None;
+        }
+        rect
+    }
+
     fn show_toast(&mut self, ctx: &egui::Context, bar: Rect) {
         let Some((text, since)) = &self.toast else { return };
         let age = since.elapsed();
@@ -702,6 +772,7 @@ struct Anchors {
     conn: Rect,
     scale: Rect,
     keys: Rect,
+    files: Rect,
 }
 
 impl Default for Anchors {
@@ -711,6 +782,7 @@ impl Default for Anchors {
             conn: Rect::ZERO,
             scale: Rect::ZERO,
             keys: Rect::ZERO,
+            files: Rect::ZERO,
         }
     }
 }
@@ -860,6 +932,7 @@ enum Icon {
     Display,
     Clipboard,
     Keys,
+    Folder,
     Camera,
     Power,
 }
@@ -911,6 +984,12 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
             p.rect_stroke(Rect::from_min_max(at(5.5, 1.2), at(10.5, 4.2)), CornerRadius::same(1), s, StrokeKind::Middle);
             line(at(5.5, 8.0), at(10.5, 8.0));
             line(at(5.5, 11.0), at(9.0, 11.0));
+        }
+        Icon::Folder => {
+            p.add(Shape::line(
+                vec![at(1.5, 13.5), at(1.5, 3.5), at(6.0, 3.5), at(7.5, 5.5), at(14.5, 5.5), at(14.5, 13.5), at(1.5, 13.5)],
+                s,
+            ));
         }
         Icon::Keys => {
             p.rect_stroke(Rect::from_min_max(at(1.2, 4.0), at(14.8, 12.5)), CornerRadius::same(1), s, StrokeKind::Middle);
