@@ -356,8 +356,6 @@ pub struct RdpBar {
     custom_open: bool,
     /// "Apply" in the connection box also keeps the profile for the host.
     as_default: bool,
-    /// How long the picture took to answer the last input, in ms.
-    pub latency_ms: Option<u32>,
     open: Open,
     toast: Option<(String, Instant)>,
     /// Where the bar and the box are, so that clicks there stay out of the
@@ -382,7 +380,6 @@ impl RdpBar {
             custom_pct: 175,
             custom_open: false,
             as_default: true,
-            latency_ms: None,
             open: Open::None,
             toast: None,
             covered: Vec::new(),
@@ -605,7 +602,7 @@ impl RdpBar {
                 let mut pick = None;
                 let rect = popup(ctx, self.id.with("keys"), at, 170.0, |ui| {
                     for k in SpecialKey::ALL {
-                        if menu_row(ui, k.label(), false).clicked() {
+                        if menu_row(ui, Icon::Keys, k.label(), false).clicked() {
                             pick = Some(k);
                         }
                     }
@@ -645,17 +642,17 @@ impl RdpBar {
         let rect = popup(ctx, self.id.with("scale"), at, 270.0, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
             let dot = |on: bool| if on { Mark::Dot } else { Mark::None };
-            if menu_item(ui, "Fit to Window", "Ctrl+Alt+F", dot(scale == Scale::Fit), None, true).clicked() {
+            if menu_item(ui, Icon::Fit, "Fit to Window", "Ctrl+Alt+F", dot(scale == Scale::Fit), None, true).clicked() {
                 pick = Some(Scale::Fit);
             }
             let m = if keep { Mark::Check } else { Mark::None };
-            if menu_item(ui, "Keep Aspect Ratio", "", m, None, true)
+            if menu_item(ui, Icon::Aspect, "Keep Aspect Ratio", "", m, None, true)
                 .on_hover_text(crate::lang::tr("Used by Fit to Window; off stretches the picture to the tab"))
                 .clicked()
             {
                 toggle_keep = true;
             }
-            if menu_item(ui, "Match Client Resolution", "", dot(scale == Scale::MatchClient), None, true)
+            if menu_item(ui, Icon::Match, "Match Client Resolution", "", dot(scale == Scale::MatchClient), None, true)
                 .on_hover_text(crate::lang::tr("The remote desktop takes the size of this tab"))
                 .clicked()
             {
@@ -663,18 +660,18 @@ impl RdpBar {
             }
             menu_separator(ui);
             for (p, label) in Scale::PRESETS {
-                if menu_item(ui, label, "", dot(scale == Scale::Percent(p)), None, true).clicked() {
+                if menu_item(ui, Icon::Zoom, label, "", dot(scale == Scale::Percent(p)), None, true).clicked() {
                     pick = Some(Scale::Percent(p));
                 }
             }
             let is_custom = matches!(scale, Scale::Percent(p) if !Scale::PRESETS.iter().any(|(v, _)| *v == p));
-            if menu_item(ui, "Custom Scaling...", "", dot(is_custom), None, true).clicked() {
+            if menu_item(ui, Icon::Custom, "Custom Scaling...", "", dot(is_custom), None, true).clicked() {
                 open_custom = true;
             }
             if custom_shown {
                 ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    ui.spacing_mut().slider_width = 140.0;
+                    ui.add_space(38.0);
+                    ui.spacing_mut().slider_width = 130.0;
                     if ui.add(egui::Slider::new(&mut pct, 25..=400).suffix("%")).changed() {
                         pick = Some(Scale::Percent(pct));
                     }
@@ -682,12 +679,12 @@ impl RdpBar {
             }
             menu_separator(ui);
             let m = if full { Mark::Check } else { Mark::None };
-            if menu_item(ui, "Full Screen", "F11", m, None, true).clicked() {
+            if menu_item(ui, Icon::Fullscreen, "Full Screen", "F11", m, None, true).clicked() {
                 toggle_full = true;
             }
-            menu_item(ui, "Span All Monitors", "", Mark::None, Some("Multi-Monitor Mode"), false);
+            menu_item(ui, Icon::Monitors, "Span All Monitors", "", Mark::None, Some("Multi-Monitor Mode"), false);
             menu_separator(ui);
-            menu_item(ui, "Display Settings...", "", Mark::None, None, false);
+            menu_item(ui, Icon::Gear, "Display Settings...", "", Mark::None, None, false);
         });
         if open_custom {
             self.custom_open = true;
@@ -722,12 +719,11 @@ impl RdpBar {
         let mut configure = false;
         let host = self.short_host().to_string();
         let dirty = self.profile != self.applied;
-        let latency = self.latency_ms;
         let profile = &mut self.profile;
         let as_default = &mut self.as_default;
         let rect = popup(ctx, self.id.with("conn"), at, 430.0, |ui| {
-            ui.label(egui::RichText::new(crate::lang::tr("Connection settings")).size(14.0).strong().color(TEXT));
-            section(ui, "Speed & quality");
+            box_title(ui, Icon::Gear, "Connection settings");
+            section_icon(ui, Icon::Gauge, "Speed & quality");
             let modes = [
                 (Speed::Low, "Low \u{2014} Fastest (low bandwidth, disables effects)"),
                 (Speed::Medium, "Medium \u{2014} Balanced (standard performance, recommended)"),
@@ -770,15 +766,11 @@ impl RdpBar {
                 Speed::Quality => "High bandwidth",
                 Speed::Custom => "Custom bandwidth",
             };
-            let mut line = crate::lang::tr("Current:").to_string();
-            if let Some(ms) = latency {
-                line.push_str(&format!(" ~{ms} ms {} \u{2022}", crate::lang::tr("latency")));
-            }
-            line.push_str(&format!(" {}", crate::lang::tr(bandwidth)));
+            let line = format!("{} {}", crate::lang::tr("Current:"), crate::lang::tr(bandwidth));
             ui.add_space(2.0);
             ui.label(egui::RichText::new(line).size(11.5).color(MUTED));
 
-            section(ui, "Sharing & Redirection");
+            section_icon(ui, Icon::Share, "Sharing & Redirection");
             switch_row(ui, "Clipboard (text and images)", &mut profile.clipboard);
             if switch_link_row(ui, "File transfer (share folders)", &mut profile.drive, "Configure...") {
                 configure = true;
@@ -787,7 +779,7 @@ impl RdpBar {
             disabled_switch(ui, "Audio & Sound (remote audio playback)", false, "Soon");
             disabled_switch(ui, "Microphone & USB devices (redirection)", false, "Soon");
 
-            section(ui, "Advanced & Security");
+            section_icon(ui, Icon::Lock, "Advanced & Security");
             disabled_switch(ui, "Network level authentication (NLA)", true, "Always on");
             disabled_switch(ui, "Persistent bitmap caching", false, "Soon");
 
@@ -848,7 +840,7 @@ impl RdpBar {
         let changed = self.profile.clipboard != self.applied.clipboard;
         let profile = &mut self.profile;
         let rect = popup(ctx, self.id.with("clip"), at, 380.0, |ui| {
-            ui.label(egui::RichText::new(crate::lang::tr("Clipboard Settings")).size(14.0).strong().color(TEXT));
+            box_title(ui, Icon::Clipboard, "Clipboard Settings");
             section(ui, "Clipboard synchronization");
             switch_row(ui, "Enable Clipboard sync (bi-directional)", &mut profile.clipboard);
 
@@ -935,7 +927,7 @@ impl RdpBar {
         let shared = self.profile.shared_folder();
         let profile = &mut self.profile;
         let rect = popup(ctx, self.id.with("files"), at, 360.0, |ui| {
-            ui.label(egui::RichText::new(crate::lang::tr("File transfer")).size(14.0).strong().color(TEXT));
+            box_title(ui, Icon::Folder, "File transfer");
             ui.add_space(4.0);
             switch_row(ui, "Share a folder with the remote side", &mut profile.drive);
             if profile.drive {
@@ -1098,6 +1090,9 @@ fn popup(ctx: &egui::Context, id: Id, at: Pos2, width: f32, add: impl FnOnce(&mu
     let area = egui::Area::new(id)
         .order(Order::Foreground)
         .fixed_pos(at)
+        // Clicks on the empty parts of the box stay in the box (the area
+        // is below its own widgets, unlike a widget added after them).
+        .sense(Sense::click_and_drag())
         .show(ctx, |ui| {
             let frame = egui::Frame::new()
                 .fill(BAR)
@@ -1109,8 +1104,6 @@ fn popup(ctx: &egui::Context, id: Id, at: Pos2, width: f32, add: impl FnOnce(&mu
                 ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
                 add(ui);
             });
-            // Swallow clicks on the empty parts of the box.
-            ui.interact(r.response.rect, id.with("swallow"), Sense::click_and_drag());
             r.response.rect
         });
     area.inner
@@ -1125,13 +1118,37 @@ fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(2.0);
 }
 
-fn menu_row(ui: &mut egui::Ui, text: &str, current: bool) -> egui::Response {
+/// A section title with a small icon.
+fn section_icon(ui: &mut egui::Ui, icon: Icon, title: &str) {
+    ui.add_space(8.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(r, 0.0, BORDER);
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let (ir, _) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
+        paint_icon(ui.painter(), icon, ir, MUTED);
+        ui.label(egui::RichText::new(crate::lang::tr(title)).size(11.5).color(MUTED));
+    });
+    ui.add_space(2.0);
+}
+
+/// The title of a box, with its icon.
+fn box_title(ui: &mut egui::Ui, icon: Icon, title: &str) {
+    ui.horizontal(|ui| {
+        let (ir, _) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
+        paint_icon(ui.painter(), icon, ir, ACCENT);
+        ui.label(egui::RichText::new(crate::lang::tr(title)).size(14.0).strong().color(TEXT));
+    });
+}
+
+fn menu_row(ui: &mut egui::Ui, icon: Icon, text: &str, current: bool) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
     if r.hovered() || r.has_focus() {
         ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
     }
     let color = if current { ACCENT } else { TEXT };
-    ui.painter().text(rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), color);
+    paint_icon(ui.painter(), icon, Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(ICON)), ACCENT);
+    ui.painter().text(rect.left_center() + vec2(36.0, 0.0), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), color);
     if current {
         let c = pos2(rect.right() - 12.0, rect.center().y);
         ui.painter().circle_filled(c, 3.0, ACCENT);
@@ -1239,6 +1256,17 @@ enum Icon {
     Folder,
     Camera,
     Power,
+    Fit,
+    Aspect,
+    Match,
+    Zoom,
+    Custom,
+    Fullscreen,
+    Monitors,
+    Gear,
+    Gauge,
+    Share,
+    Lock,
 }
 
 fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool, tip: &str) -> egui::Response {
@@ -1307,6 +1335,80 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
             p.add(Shape::line(vec![at(5.0, 4.5), at(6.0, 2.5), at(10.0, 2.5), at(11.0, 4.5)], s));
             p.circle_stroke(at(8.0, 9.0), 2.5, s);
         }
+        Icon::Fit => {
+            p.rect_stroke(Rect::from_min_max(at(4.5, 4.5), at(11.5, 11.5)), CornerRadius::same(1), s, StrokeKind::Middle);
+            corners(p, r, s, 1.5, 4.0);
+        }
+        Icon::Fullscreen => corners(p, r, s, 1.5, 4.5),
+        Icon::Aspect | Icon::Zoom => {
+            p.rect_stroke(Rect::from_min_max(at(1.5, 1.5), at(14.5, 14.5)), CornerRadius::same(2), s, StrokeKind::Middle);
+            line(at(5.0, 11.0), at(11.0, 5.0));
+            line(at(5.0, 11.0), at(5.0, 8.0));
+            line(at(5.0, 11.0), at(8.0, 11.0));
+            line(at(11.0, 5.0), at(11.0, 8.0));
+            line(at(11.0, 5.0), at(8.0, 5.0));
+        }
+        Icon::Match => {
+            // A dashed frame with a diagonal arrow.
+            for (a, b) in [((1.5, 1.5), (5.0, 1.5)), ((8.0, 1.5), (11.0, 1.5)), ((14.5, 1.5), (14.5, 4.0)), ((14.5, 7.0), (14.5, 10.0)), ((14.5, 13.0), (14.5, 14.5)), ((1.5, 1.5), (1.5, 5.0)), ((1.5, 8.0), (1.5, 11.0)), ((1.5, 14.0), (1.5, 14.5)), ((1.5, 14.5), (4.5, 14.5)), ((7.5, 14.5), (10.5, 14.5))] {
+                line(at(a.0, a.1), at(b.0, b.1));
+            }
+            line(at(5.0, 11.0), at(11.0, 5.0));
+            line(at(11.0, 5.0), at(11.0, 8.0));
+            line(at(11.0, 5.0), at(8.0, 5.0));
+        }
+        Icon::Custom => {
+            p.rect_stroke(Rect::from_min_max(at(1.5, 5.5), at(10.5, 14.5)), CornerRadius::same(1), s, StrokeKind::Middle);
+            line(at(10.0, 6.0), at(14.5, 1.5));
+            line(at(14.5, 1.5), at(14.5, 5.0));
+            line(at(14.5, 1.5), at(11.0, 1.5));
+        }
+        Icon::Monitors => {
+            p.rect_stroke(Rect::from_min_max(at(1.5, 1.5), at(11.0, 8.5)), CornerRadius::same(1), s, StrokeKind::Middle);
+            p.rect_stroke(Rect::from_min_max(at(5.0, 7.0), at(14.5, 13.5)), CornerRadius::same(1), s, StrokeKind::Middle);
+        }
+        Icon::Gear => {
+            let c = at(8.0, 8.0);
+            p.circle_stroke(c, 2.4, s);
+            for i in 0..8 {
+                let a = (i as f32 * 45.0).to_radians();
+                let d = vec2(a.cos(), a.sin());
+                p.line_segment([c + d * 4.6, c + d * 6.6], s);
+            }
+            p.circle_stroke(c, 4.6, Stroke::new(1.2, color));
+        }
+        Icon::Gauge => {
+            let c = at(8.0, 10.0);
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let a = (180.0 + 180.0 * i as f32 / 16.0).to_radians();
+                    c + vec2(a.cos(), a.sin()) * 6.5
+                })
+                .collect();
+            p.add(Shape::line(pts, s));
+            line(c, at(11.0, 5.5));
+            line(at(1.5, 10.0), at(14.5, 10.0));
+        }
+        Icon::Share => {
+            let (a, b, d) = (at(4.0, 8.0), at(12.0, 3.5), at(12.0, 12.5));
+            line(a, b);
+            line(a, d);
+            for c in [a, b, d] {
+                p.circle_filled(c, 2.2, BAR);
+                p.circle_stroke(c, 2.2, s);
+            }
+        }
+        Icon::Lock => {
+            p.rect_stroke(Rect::from_min_max(at(2.5, 7.0), at(13.5, 14.5)), CornerRadius::same(2), s, StrokeKind::Middle);
+            let c = at(8.0, 7.0);
+            let pts: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let a = (180.0 + 180.0 * i as f32 / 12.0).to_radians();
+                    c + vec2(a.cos() * 3.2, a.sin() * 3.6)
+                })
+                .collect();
+            p.add(Shape::line(pts, s));
+        }
         Icon::Power => {
             line(at(8.0, 1.5), at(8.0, 7.5));
             // An open ring below the stem.
@@ -1319,6 +1421,15 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
                 .collect();
             p.add(Shape::line(pts, s));
         }
+    }
+}
+
+/// Four corner brackets of a 16 px box, `len` long, `inset` from the edge.
+fn corners(p: &egui::Painter, r: Rect, s: Stroke, inset: f32, len: f32) {
+    let (l, t, rr, b) = (r.left() + inset, r.top() + inset, r.right() - inset, r.bottom() - inset);
+    for (cx, cy, dx, dy) in [(l, t, 1.0, 1.0), (rr, t, -1.0, 1.0), (l, b, 1.0, -1.0), (rr, b, -1.0, -1.0)] {
+        p.line_segment([pos2(cx, cy), pos2(cx + dx * len, cy)], s);
+        p.line_segment([pos2(cx, cy), pos2(cx, cy + dy * len)], s);
     }
 }
 
@@ -1376,7 +1487,7 @@ enum Mark {
 
 /// A row of the display menu: text, an optional shortcut on the right, a dot
 /// or a tick for the current choice. `enabled` false shows "Soon".
-fn menu_item(ui: &mut egui::Ui, text: &str, right: &str, mark: Mark, sub: Option<&str>, enabled: bool) -> egui::Response {
+fn menu_item(ui: &mut egui::Ui, icon: Icon, text: &str, right: &str, mark: Mark, sub: Option<&str>, enabled: bool) -> egui::Response {
     let h = if sub.is_some() { 38.0 } else { 28.0 };
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), h), if enabled { Sense::click() } else { Sense::hover() });
     if enabled && (r.hovered() || r.has_focus() || mark == Mark::Dot) {
@@ -1384,9 +1495,10 @@ fn menu_item(ui: &mut egui::Ui, text: &str, right: &str, mark: Mark, sub: Option
     }
     let dim = if enabled { 1.0 } else { 0.45 };
     let ty = if sub.is_some() { rect.top() + 12.0 } else { rect.center().y };
-    ui.painter().text(pos2(rect.left() + 10.0, ty), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT.gamma_multiply(dim));
+    paint_icon(ui.painter(), icon, Rect::from_center_size(pos2(rect.left() + 20.0, ty), Vec2::splat(ICON)), ACCENT.gamma_multiply(dim));
+    ui.painter().text(pos2(rect.left() + 38.0, ty), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT.gamma_multiply(dim));
     if let Some(sub) = sub {
-        ui.painter().text(pos2(rect.left() + 10.0, rect.top() + 26.0), Align2::LEFT_CENTER, crate::lang::tr(sub), FontId::proportional(10.5), MUTED.gamma_multiply(dim));
+        ui.painter().text(pos2(rect.left() + 38.0, rect.top() + 26.0), Align2::LEFT_CENTER, crate::lang::tr(sub), FontId::proportional(10.5), MUTED.gamma_multiply(dim));
     }
     let edge = rect.right() - 10.0;
     match mark {
@@ -1579,5 +1691,57 @@ mod tests {
         assert_eq!(Env::from_tags(&tags), Some(Env::Prod));
         assert_eq!(Env::from_tags(&["dev".into()]), Some(Env::Dev));
         assert_eq!(Env::from_tags(&["x".into()]), None);
+    }
+}
+
+#[cfg(test)]
+mod click_tests {
+    use super::*;
+
+    fn frame(ctx: &egui::Context, bar: &mut RdpBar, events: Vec<egui::Event>) -> Vec<BarEvent> {
+        let mut out = Vec::new();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0))),
+            events,
+            ..Default::default()
+        };
+        let mut full = ctx.run_pass(input, |ctx| {
+            out = bar.show(ctx, Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)));
+        });
+        full.textures_delta.clear();
+        out
+    }
+
+    fn click(ctx: &egui::Context, bar: &mut RdpBar, p: Pos2) {
+        frame(ctx, bar, vec![egui::Event::PointerMoved(p)]);
+        frame(ctx, bar, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+        frame(ctx, bar, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+    }
+
+    #[test]
+    fn explore_connection_box_clicks() {
+        let ctx = egui::Context::default();
+        let mut bar = RdpBar::new(Id::new("t"), "srv (1.2.3.4)", None, RdpProfile { speed: Speed::Medium, ..RdpProfile::default() });
+        for _ in 0..30 {
+            frame(&ctx, &mut bar, vec![]);
+        }
+        bar.open = Open::Conn;
+        for _ in 0..5 {
+            frame(&ctx, &mut bar, vec![]);
+        }
+        let boxr = bar.covered.last().copied().unwrap();
+        println!("box {boxr:?}");
+        let mut hits = Vec::new();
+        let mut y = boxr.top() + 10.0;
+        while y < boxr.bottom() {
+            let before = bar.profile.clone();
+            click(&ctx, &mut bar, pos2(boxr.left() + 60.0, y));
+            if bar.profile != before {
+                hits.push((y as i32, bar.profile.speed, bar.profile.clipboard, bar.profile.printer));
+            }
+            y += 6.0;
+        }
+        println!("{hits:?}");
+        assert!(hits.iter().any(|h| h.1 == Speed::Low), "the Low radio must react to a click");
     }
 }

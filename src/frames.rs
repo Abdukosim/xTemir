@@ -87,19 +87,11 @@ struct Inner {
 }
 
 #[derive(Default)]
-struct Stats(Mutex<Inner>, std::sync::atomic::AtomicU32);
+struct Stats(Mutex<Inner>);
 
 impl Stats {
     fn with(&self, f: impl FnOnce(&mut Inner)) {
         f(&mut lock(&self.0));
-    }
-
-    /// How long the picture took to answer the last input (ms, at least 1).
-    fn latency_ms(&self) -> Option<u32> {
-        match self.1.load(std::sync::atomic::Ordering::Relaxed) {
-            0 => None,
-            v => Some(v),
-        }
     }
 
     /// The line for the last second, and a fresh start. None when idle.
@@ -112,9 +104,6 @@ impl Stats {
             return None;
         }
         let avg = |sum: u64, n: u64| if n == 0 { 0 } else { sum / n };
-        if n.lat_n > 0 {
-            self.1.store(((avg(n.lat_sum, n.lat_n) / 1000) as u32).max(1), std::sync::atomic::Ordering::Relaxed);
-        }
         Some(format!(
             "stats/s: rx {} msgs {} KB {} kpx (apply avg {} max {} us, lock wait max {} us) | ui {} frames (show avg {} max {} us, gap max {} ms) | upload {} rects {} kpx avg {} max {} us | input tx {} (write max {} us) | input->picture {} samples avg {} max {} ms",
             n.rx_msgs,
@@ -593,7 +582,6 @@ impl Frames {
             );
             RdpBar::new(ui.scope_id().with("rdp bar"), host, env, profile)
         });
-        bar.latency_ms = self.stats.latency_ms();
         let (bar_scale, keep_aspect) = (bar.scale, bar.keep_aspect);
         let fit = (avail.width() / w).min(avail.height() / h);
         let scale = bar_scale.percent().map_or(fit, |f| f / ppp);
