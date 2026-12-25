@@ -15,7 +15,7 @@
 //! (vertical u8, units i16), 15 Ctrl+Alt+Del, 16 password (text), 17 close,
 //! 18 release all keys, 19 speed profile (0 low, 1 medium, 2 quality, 3 custom;
 //! sent last: the plugin connects again, once, when it or the switches before
-//! it differ from what it uses), 20 tap (key name), 21 switches that are on
+//! it differ from what it uses), 20 tap (key name), 28 typed text (UTF-8, for any keyboard layout), 21 switches that are on
 //! (1 wallpaper, 2 animations, 4 shadows, 8 smoothing, 16 32-bit colour,
 //! 32 themes), 23 clipboard in the connection (u8), 24 special keys (0 Win+L, 1 Alt+Tab), 25 folder to share
 //! (text, empty = none).
@@ -768,6 +768,19 @@ impl Frames {
             b.extend_from_slice(&(y as u16).to_le_bytes());
             b
         };
+        // Characters typed this frame (any layout, IME). A plugin that understands
+        // message 28 gets these instead of the physical keys that made them.
+        let wants_text = lock(&self.cfg).as_ref().is_some_and(|c| !c.rdp);
+        let typed: String = events
+            .iter()
+            .filter(|_| wants_text)
+            .filter_map(|e| match e {
+                Event::Text(t) => Some(t.as_str()),
+                Event::Ime(egui::ImeEvent::Commit(t)) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut text_sent = false;
         // Many moves in one frame: only the last one matters.
         let last_move = events.iter().rposition(|e| matches!(e, Event::PointerMoved(_)));
         for (n, ev) in events.into_iter().enumerate() {
@@ -775,6 +788,15 @@ impl Frames {
                 Event::PointerMoved(_) if Some(n) != last_move => {}
                 Event::Key { key, physical_key, pressed, repeat, .. } => {
                     if repeat && !pressed {
+                        continue;
+                    }
+                    let name = physical_key.unwrap_or(key).name();
+                    if !typed.is_empty() && !mods.command && (name.chars().count() == 1 || name == "Space") {
+                        // A character key: the text says what was typed.
+                        if pressed && !text_sent {
+                            text_sent = true;
+                            self.send(28, typed.as_bytes());
+                        }
                         continue;
                     }
                     self.send_key(10, Some(pressed), physical_key.unwrap_or(key).name());
@@ -806,6 +828,10 @@ impl Frames {
                 }
                 _ => {}
             }
+        }
+        if !typed.is_empty() && !text_sent {
+            // Text without a key of its own (IME, AltGr on some systems).
+            self.send(28, typed.as_bytes());
         }
     }
 }
