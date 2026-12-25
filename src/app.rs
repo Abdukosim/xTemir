@@ -34,6 +34,8 @@ pub enum Content {
     Files(Box<SftpView>),
     /// A shell that was split into several panes.
     Split(Box<Panes>),
+    /// The start page: Quick Connect, recent hosts, shortcuts.
+    Dashboard,
 }
 
 impl Content {
@@ -42,7 +44,7 @@ impl Content {
         match self {
             Content::Shell { terminal, .. } => terminal.as_ref().ok(),
             Content::Split(p) => p.focused().and_then(|p| p.terminal.as_ref().ok()),
-            Content::Files(_) => None,
+            Content::Files(_) | Content::Dashboard => None,
         }
     }
 }
@@ -79,6 +81,7 @@ pub struct Tab {
 fn tab_title(session: &Session, content: &Content) -> String {
     match content {
         Content::Shell { .. } | Content::Split(_) => session.name.clone(),
+        Content::Dashboard => "Dashboard".into(),
         Content::Files(_) if session.is_ftp() => format!("FTP: {}", session.name),
         Content::Files(_) => format!("SFTP: {}", session.name),
     }
@@ -249,6 +252,7 @@ impl Tab {
                 .focused()
                 .map_or(Phase::Aborted, |p| terminal_phase(&p.terminal, ssh)),
             Content::Files(files) => files.phase(),
+            Content::Dashboard => Phase::Connected,
         }
     }
 
@@ -258,6 +262,7 @@ impl Tab {
             Content::Shell { terminal, .. } => terminal.as_ref().is_ok_and(Terminal::is_running),
             Content::Split(p) => p.any_running(),
             Content::Files(files) => files.is_transferring(),
+            Content::Dashboard => false,
         }
     }
 
@@ -277,6 +282,7 @@ impl Tab {
             Content::Shell { .. } => !self.is_running(),
             Content::Split(_) => !self.is_running(),
             Content::Files(files) => !files.is_alive(),
+            Content::Dashboard => false,
         }
     }
 
@@ -314,6 +320,7 @@ impl Tab {
                     (Color32::GRAY, "SFTP connecting…".into())
                 }
             }
+            Content::Dashboard => (Color32::GRAY, "Dashboard".into()),
         }
     }
 }
@@ -457,6 +464,7 @@ pub enum Action {
     GroupGateway(String),
     DeleteFolder(String),
     QuickConnect,
+    Dashboard,
     Import,
     LocalTerminal,
     ImportSshConfig,
@@ -564,6 +572,16 @@ pub struct App {
     /// Sessions panel: only sessions with this tag.
     pub tag_filter: Option<String>,
     show_manager: bool,
+    pub dash: crate::dashboard::DashState,
+    /// The Dashboard tab was opened for this run.
+    dashboard_done: bool,
+    /// Sessions panel: only sessions of this protocol label (`SSH`, `RDP`, ...).
+    pub proto_filter: Option<String>,
+    /// Sessions panel: only favorites.
+    pub fav_only: bool,
+    /// "Collapse all" / "Expand all" of the Sessions panel: the choice and how many frames it lasts.
+    pub collapse_cmd: Option<(bool, u8)>,
+    pub groups_folded: bool,
     /// The "Enter host" box of the toolbar.
     quick_host: String,
     pub dialog: Option<Dialog>,
@@ -641,6 +659,12 @@ impl App {
             filter: String::new(),
             tag_filter: None,
             show_manager: true,
+            dash: Default::default(),
+            dashboard_done: false,
+            proto_filter: None,
+            fav_only: false,
+            collapse_cmd: None,
+            groups_folded: false,
             quick_host: String::new(),
             dialog: None,
             update_rx: None,
@@ -1311,6 +1335,12 @@ impl App {
             return;
         }
         let (id, session) = (tab.id, tab.session.clone());
+        // A remote desktop (plugin) takes the whole tab: it is never split.
+        if matches!(cmd, PaneCmd::Split(_))
+            && !(session.is_ssh() || session.is_local() || session.is_serial())
+        {
+            return;
+        }
         match cmd {
             PaneCmd::Split(side_by_side) => {
                 // The new pane starts the same session again, like a new tmux shell.
@@ -1784,6 +1814,32 @@ impl App {
         self.add_tab(session, content);
     }
 
+    /// Opens the Dashboard tab, or goes to it when it is open already.
+    pub fn open_dashboard(&mut self) {
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| matches!(t.content, Content::Dashboard))
+        {
+            self.active = i;
+            return;
+        }
+        let session = Session {
+            name: "Dashboard".into(),
+            protocol: "dashboard".into(),
+            ..Default::default()
+        };
+        self.add_tab(session, Content::Dashboard);
+        // The Dashboard is the first tab, so it sits at the left.
+        let last = self.tabs.len() - 1;
+        if last > 0 {
+            let id = self.tabs[last].id;
+            let first = self.tabs[0].id;
+            self.move_tab(id, Some(first));
+        }
+        self.focus_terminal = false;
+    }
+
     pub fn close_tab(&mut self, id: u64) {
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
             let s = &self.tabs[i].session;
@@ -2020,6 +2076,7 @@ impl App {
             Action::Lock => self.lock_screen(),
             Action::LocalTerminal => self.connect(local_session(), ctx),
             Action::Pane(cmd) => self.pane_command(cmd, ctx),
+            Action::Dashboard => self.open_dashboard(),
             Action::QuickConnect => {
                 self.dialog = Some(Dialog::QuickConnect {
                     target: String::new(),
@@ -2328,7 +2385,7 @@ impl App {
                 }
                 let content = match tab.content {
                     Content::Shell { .. } | Content::Split(_) => Some(self.shell(&session, ctx)),
-                    Content::Files(_) => None,
+                    Content::Files(_) | Content::Dashboard => None,
                 };
                 if let Some(content) = content
                     && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
@@ -2483,6 +2540,11 @@ impl App {
                 }
             });
             crate::menu::bar(ui, &crate::lang::tr("View"), |ui| {
+                if ui.button(crate::lang::tr("Dashboard")).clicked() {
+                    actions.push(Action::Dashboard);
+                    ui.close();
+                }
+                crate::menu::separator(ui);
                 if crate::iconset::button(
                     ui,
                     "Connection Log",
@@ -2947,7 +3009,7 @@ impl App {
             self.host_box(ui, actions);
             // The state of the connection of this tab, top right.
             if let Some(tab) = self.tabs.get(self.active)
-                && !matches!(tab.content, Content::Files(_))
+                && !matches!(tab.content, Content::Files(_) | Content::Dashboard)
                 && !tab.session.is_local()
             {
                 let phase = tab.phase();
@@ -4145,6 +4207,10 @@ impl App {
                 );
                 return;
             }
+            if matches!(tab.content, Content::Dashboard) {
+                ui.label(crate::lang::tr("Ready"));
+                return;
+            }
             let s = &tab.session;
             let at = if s.user.is_empty() { "" } else { "@" };
             if s.is_local() {
@@ -4443,13 +4509,13 @@ impl App {
                 .rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
         }
         let Some(tab) = self.tabs.get_mut(self.active) else {
-            ui.centered_and_justified(|ui| {
-                ui.weak(crate::lang::tr(
-                    "Double-click a session, or use Quick Connect.",
-                ));
-            });
+            self.dashboard(ui, actions);
             return;
         };
+        if matches!(tab.content, Content::Dashboard) {
+            self.dashboard(ui, actions);
+            return;
+        }
         let id = tab.id;
         let mut menu = None;
         // A band above the terminal of a coloured session: which one it is.
@@ -4723,6 +4789,7 @@ impl App {
                     None => {}
                 }
             }
+            Content::Dashboard => {}
         }
         // The colour of the session frames its terminal.
         if shell && let Some(color) = crate::tabcolor::tab_color(&style) {
@@ -5231,6 +5298,13 @@ impl eframe::App for App {
             size: self.settings.icon_size.clone(),
         };
         ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, menu_icons));
+        // The Dashboard opens once the program is unlocked.
+        if !self.dashboard_done {
+            self.dashboard_done = true;
+            if self.settings.dashboard_on_start && self.tabs.is_empty() {
+                self.open_dashboard();
+            }
+        }
         self.watch_idle(&ctx);
         if self.screen_lock.is_some() {
             self.lock_screen_ui(ui);

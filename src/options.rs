@@ -2830,6 +2830,13 @@ impl App {
                     crate::lang::tr("Pin Session Manager"),
                 );
                 ui.end_row();
+                ui.label("");
+                crate::menu::check(
+                    ui,
+                    &mut self.settings.dashboard_on_start,
+                    crate::lang::tr("Open the Dashboard tab when xTemir starts"),
+                );
+                ui.end_row();
             });
         ui.add_space(10.0);
         crate::menu::title(ui, crate::lang::tr("Tabs"));

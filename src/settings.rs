@@ -425,6 +425,15 @@ pub struct SessionsLook {
     pub group_tint: f32,
     /// Icon of a new group, saved as `kind:<name> #rrggbb`; empty = by name.
     pub new_group_icon: String,
+    /// A small RDP / SSH label in front of a name instead of the system icon.
+    pub proto_badge: bool,
+    /// The RECENT SESSIONS list at the bottom of the panel.
+    pub show_recent: bool,
+    pub recent_max: u32,
+    /// The Import / Export / Manage bar at the bottom of the panel.
+    pub show_footer: bool,
+    /// The star of a favorite host on its row.
+    pub show_star: bool,
 }
 
 impl Default for SessionsLook {
@@ -476,6 +485,11 @@ impl Default for SessionsLook {
             group_radius: 7.0,
             group_tint: 0.18,
             new_group_icon: String::new(),
+            proto_badge: true,
+            show_recent: true,
+            recent_max: 5,
+            show_footer: true,
+            show_star: true,
         }
     }
 }
@@ -564,6 +578,8 @@ pub struct Settings {
     pub keepass_key_file: String,
     /// Session Manager stays open (pinned) or slides in from the edge.
     pub sidebar_pinned: bool,
+    /// A Dashboard tab opens when xTemir starts.
+    pub dashboard_on_start: bool,
     /// Where the tabs are: along the top or bottom, or in a list at a side.
     pub tab_bar: Side,
     /// The Session Manager is at the right side of the window.
@@ -725,6 +741,7 @@ impl Default for Settings {
             keepass_database: String::new(),
             keepass_key_file: String::new(),
             sidebar_pinned: true,
+            dashboard_on_start: true,
             tab_bar: Side::Top,
             manager_right: false,
             legacy_ssh: false,

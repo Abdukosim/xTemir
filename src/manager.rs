@@ -100,7 +100,174 @@ fn draw_tags_right(
     if total == 0.0 { right } else { left }
 }
 
+/// A small label such as `RDP` or `SSH` in a thin frame, at `x`; returns the
+/// next free x.
+fn draw_badge(painter: &egui::Painter, x: f32, rect: egui::Rect, label: &str, color: Color32) -> f32 {
+    let g = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(9.5), color);
+    let r = egui::Rect::from_min_size(
+        egui::pos2(x, rect.center().y - g.size().y / 2.0 - 1.5),
+        g.size() + egui::vec2(8.0, 3.0),
+    );
+    painter.rect_stroke(r, 4.0, Stroke::new(1.0, color.gamma_multiply(0.7)), StrokeKind::Inside);
+    painter.galley(r.min + egui::vec2(4.0, 1.5), g, color);
+    r.right() + 5.0
+}
+
+/// A section title with an arrow and a thin line: `▼ FAVORITES`. Returns
+/// whether the section is open; a click on the title folds it.
+fn section(ui: &mut egui::Ui, key: &str, title: &str) -> bool {
+    let id = ui.make_persistent_id(("section open", key));
+    let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let head = ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("{} {}", if open { "▼" } else { "▶" }, title))
+                    .strong()
+                    .color(ui.visuals().text_color().gamma_multiply(0.85)),
+            )
+            .selectable(false)
+            .sense(Sense::click()),
+        );
+        if head.clicked() {
+            ui.data_mut(|d| d.insert_temp(id, !open));
+        }
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), Sense::hover());
+        ui.painter().line_segment(
+            [rect.left_center(), rect.right_center()],
+            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        );
+    });
+    ui.add_space(2.0);
+    open
+}
+
 impl App {
+    /// `SSH`, `RDP`, `SFTP`, ... for the label in front of a host.
+    pub fn proto_label(&self, s: &crate::config::Session) -> String {
+        if s.is_ssh() {
+            return if s.sftp_only { "SFTP" } else { "SSH" }.into();
+        }
+        match s.protocol.as_str() {
+            "ftp" => "FTP".into(),
+            "ftps" => "FTPS".into(),
+            "serial" => "COM".into(),
+            "local" => "LOCAL".into(),
+            other => self
+                .plugins
+                .iter()
+                .find(|p| p.manifest.protocol == other)
+                .map(|p| p.manifest.label.clone())
+                .filter(|l| !l.is_empty())
+                .unwrap_or_else(|| other.to_uppercase()),
+        }
+    }
+
+    /// The `⚙` button beside the search box: which hosts the list shows.
+    fn filter_button(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
+        let mut labels: Vec<String> = self
+            .store
+            .sessions
+            .iter()
+            .map(|s| self.proto_label(s))
+            .collect();
+        labels.sort();
+        labels.dedup();
+        let active = self.proto_filter.is_some() || self.fav_only;
+        let button = egui::Button::new(
+            egui::RichText::new("☰").color(if active {
+                crate::menu::ACCENT
+            } else {
+                ui.visuals().text_color()
+            }),
+        )
+        .min_size(size);
+        let r = ui
+            .add(button)
+            .on_hover_text(crate::lang::tr("Filter the list"));
+        egui::Popup::menu(&r).show(|ui| {
+            ui.set_min_width(150.0);
+            crate::menu::title(ui, crate::lang::tr("Protocol"));
+            if ui
+                .selectable_label(self.proto_filter.is_none(), crate::lang::tr("All"))
+                .clicked()
+            {
+                self.proto_filter = None;
+            }
+            for l in &labels {
+                if ui
+                    .selectable_label(self.proto_filter.as_deref() == Some(l.as_str()), l)
+                    .clicked()
+                {
+                    self.proto_filter = Some(l.clone());
+                }
+            }
+            ui.separator();
+            ui.checkbox(&mut self.fav_only, crate::lang::tr("Favorites only"));
+            if ui.button(crate::lang::tr("Clear filters")).clicked() {
+                self.proto_filter = None;
+                self.fav_only = false;
+                self.tag_filter = None;
+                self.filter.clear();
+                ui.close();
+            }
+        });
+    }
+
+    /// Import / Export / Manage at the bottom of the panel.
+    fn manager_footer(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let flat = |ui: &mut egui::Ui, text: String| {
+                ui.add(egui::Button::new(text).frame(false))
+            };
+            let r = flat(ui, format!("📂 {}", crate::lang::tr("Import")));
+            egui::Popup::menu(&r).show(|ui| {
+                if ui.button(crate::lang::tr("Import PuTTY Sessions")).clicked() {
+                    actions.push(Action::Import);
+                    ui.close();
+                }
+                if ui.button(crate::lang::tr("Import from ~/.ssh/config")).clicked() {
+                    actions.push(Action::ImportSshConfig);
+                    ui.close();
+                }
+                if ui.button(crate::lang::tr("Import settings file…")).clicked() {
+                    actions.push(Action::Options(crate::options::Page::Backup));
+                    ui.close();
+                }
+            });
+            if flat(ui, format!("⬇ {}", crate::lang::tr("Export"))).clicked() {
+                actions.push(Action::Options(crate::options::Page::Backup));
+            }
+            let r = flat(ui, format!("⚙ {}", crate::lang::tr("Manage")));
+            egui::Popup::menu(&r).show(|ui| {
+                use crate::options::Page;
+                if ui.button(crate::lang::tr("New Session…")).clicked() {
+                    actions.push(Action::New(String::new()));
+                    ui.close();
+                }
+                if ui.button(crate::lang::tr("New Group…")).clicked() {
+                    actions.push(Action::NewFolder(String::new(), Vec::new()));
+                    ui.close();
+                }
+                ui.separator();
+                for (page, name) in [
+                    (Page::SessionsPanel, "Sessions panel settings…"),
+                    (Page::Tags, "Tags…"),
+                    (Page::Credentials, "Credentials…"),
+                    (Page::Backup, "Export / Import Settings…"),
+                ] {
+                    if ui.button(crate::lang::tr(name)).clicked() {
+                        actions.push(Action::Options(page));
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.add_space(2.0);
+    }
+
     pub fn manager(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // The filter and the two buttons share one look: same height and
         // corners.
@@ -128,13 +295,28 @@ impl App {
                 visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.25);
             visuals.extreme_bg_color = visuals.extreme_bg_color.gamma_multiply(0.9);
             if self.settings.sessions_look.show_search {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
-                        .margin(egui::vec2(8.0, 6.0))
-                        .min_size(egui::vec2(0.0, HEIGHT))
-                        .desired_width(f32::INFINITY),
-                );
+                ui.horizontal(|ui| {
+                    let side = egui::vec2(HEIGHT, HEIGHT);
+                    let room = ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.filter)
+                            .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
+                            .margin(egui::vec2(8.0, 6.0))
+                            .min_size(egui::vec2(0.0, HEIGHT))
+                            .desired_width(room.max(60.0)),
+                    );
+                    self.filter_button(ui, side);
+                    let any_open = !self.groups_folded;
+                    let tip = if any_open { "Collapse all groups" } else { "Expand all groups" };
+                    if ui
+                        .add(egui::Button::new(if any_open { "⏶" } else { "⏷" }).min_size(side))
+                        .on_hover_text(crate::lang::tr(tip))
+                        .clicked()
+                    {
+                        self.groups_folded = any_open;
+                        self.collapse_cmd = Some((!any_open, 4));
+                    }
+                });
                 ui.add_space(2.0);
             }
             if self.settings.sessions_look.show_quick {
@@ -159,62 +341,6 @@ impl App {
                 });
             }
         });
-        // Tag filter chips: click to show only the sessions with that tag.
-        let mut all_tags: Vec<String> = self
-            .store
-            .sessions
-            .iter()
-            .flat_map(|s| s.tag_list())
-            .collect();
-        all_tags.sort();
-        all_tags.dedup();
-        if !all_tags.is_empty() && self.settings.sessions_look.tag_row {
-            ui.add_space(8.0);
-            let tags_id = ui.make_persistent_id("tags row open");
-            let tags_open = ui.data(|d| d.get_temp::<bool>(tags_id)).unwrap_or(true);
-            ui.horizontal(|ui| {
-                let head = ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(format!(
-                            "{} {}",
-                            if tags_open { "▼" } else { "▶" },
-                            crate::lang::tr("TAGS")
-                        ))
-                        .strong(),
-                    )
-                    .sense(Sense::click()),
-                );
-                if head.clicked() {
-                    ui.data_mut(|d| d.insert_temp(tags_id, !tags_open));
-                }
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), Sense::hover());
-                ui.painter().line_segment(
-                    [rect.left_center(), rect.right_center()],
-                    Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-                );
-            });
-            if tags_open {
-                ui.horizontal_wrapped(|ui| {
-                    for tag in &all_tags {
-                        let c = crate::config::tag_color(tag);
-                        let on = self.tag_filter.as_deref() == Some(tag.as_str());
-                        let text = egui::RichText::new(tag).strong().color(if on {
-                            Color32::from_rgb(0x14, 0x16, 0x1c)
-                        } else {
-                            c.gamma_multiply(1.15)
-                        });
-                        let b = egui::Button::new(text)
-                            .fill(if on { c } else { c.gamma_multiply(0.25) })
-                            .stroke(Stroke::new(1.5, c))
-                            .corner_radius(7.0);
-                        if ui.add(b).clicked() {
-                            self.tag_filter = if on { None } else { Some(tag.clone()) };
-                        }
-                    }
-                });
-            }
-        }
         // Below the buttons, so that selecting never shifts the tree.
         if self.selected.len() > 1 {
             ui.weak(format!("{} selected", self.selected.len()));
@@ -231,6 +357,11 @@ impl App {
                 self.tag_filter
                     .as_ref()
                     .is_none_or(|t| s.tag_list().contains(t))
+                    && (!self.fav_only || s.favorite)
+                    && self
+                        .proto_filter
+                        .as_ref()
+                        .is_none_or(|p| *p == self.proto_label(s))
                     && (filter.is_empty()
                         || [&s.name, &s.host, &s.folder, &s.tags]
                             .iter()
@@ -262,6 +393,12 @@ impl App {
         }
         let folders = self.store.all_folders();
 
+        if self.settings.sessions_look.show_footer {
+            egui::Panel::bottom("sessions footer")
+                .frame(egui::Frame::new())
+                .show_separator_line(true)
+                .show(ui, |ui| self.manager_footer(ui, actions));
+        }
         // A bar of its own beside the list, not floating over the rows.
         ui.spacing_mut().scroll.floating = false;
         ui.spacing_mut().scroll.bar_inner_margin = 2.0;
@@ -272,7 +409,10 @@ impl App {
                 ui.visuals_mut().indent_has_left_vline = self.settings.sessions_look.guide_lines;
                 ui.add_space(4.0);
                 let mut order = Vec::new();
-                let filtering = !filter.is_empty() || self.tag_filter.is_some();
+                let filtering = !filter.is_empty()
+                    || self.tag_filter.is_some()
+                    || self.fav_only
+                    || self.proto_filter.is_some();
                 let mut favorites: Vec<usize> = visible
                     .iter()
                     .copied()
@@ -282,26 +422,23 @@ impl App {
                     })
                     .collect();
                 favorites.sort_by_key(|&i| (self.store.sessions[i].name.to_lowercase(), i));
-                if !favorites.is_empty() {
-                    ui.label(
-                        egui::RichText::new(format!("★ {}", crate::lang::tr("FAVORITES")))
-                            .small()
-                            .color(ui.visuals().weak_text_color()),
-                    );
+                if !favorites.is_empty()
+                    && section(ui, "favorites", &format!("{} (★)", crate::lang::tr("FAVORITES")))
+                {
                     for i in favorites {
                         ui.push_id(("favorite", i), |ui| {
                             self.session_row(ui, i, &folders, actions)
                         });
                     }
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(crate::lang::tr("ALL SESSIONS"))
-                            .small()
-                            .color(ui.visuals().weak_text_color()),
-                    );
                 }
-                self.tree(ui, "", &folders, &visible, filtering, &mut order, actions);
+                if section(ui, "groups", &crate::lang::tr("GROUPS")) {
+                    self.tree(ui, "", &folders, &visible, filtering, &mut order, actions);
+                }
                 self.order = order;
+                if let Some((open, left)) = self.collapse_cmd {
+                    self.collapse_cmd = (left > 1).then_some((open, left - 1));
+                    ui.ctx().request_repaint();
+                }
                 if self.store.sessions.is_empty() && folders.is_empty() {
                     ui.weak(crate::lang::tr("No sessions yet."));
                     if ui
@@ -311,6 +448,8 @@ impl App {
                         actions.push(Action::Import);
                     }
                 }
+                self.tags_section(ui);
+                self.recent_section(ui, actions);
                 // The empty space below: drop here to leave all groups.
                 let size = ui.available_size().max(egui::vec2(0.0, 30.0));
                 let rest = ui.allocate_response(size, Sense::click());
@@ -322,6 +461,91 @@ impl App {
                     actions.push(Action::Move(moved, String::new()));
                 }
             });
+    }
+
+    /// TAGS: click a chip to show only the hosts with that tag.
+    fn tags_section(&mut self, ui: &mut egui::Ui) {
+        let mut all_tags: Vec<String> = self
+            .store
+            .sessions
+            .iter()
+            .flat_map(|s| s.tag_list())
+            .collect();
+        all_tags.sort();
+        all_tags.dedup();
+        if all_tags.is_empty() || !self.settings.sessions_look.tag_row {
+            return;
+        }
+        if section(ui, "tags", &crate::lang::tr("TAGS")) {
+            ui.horizontal_wrapped(|ui| {
+                for tag in &all_tags {
+                    let c = crate::config::tag_color(tag);
+                    let on = self.tag_filter.as_deref() == Some(tag.as_str());
+                    let text = egui::RichText::new(tag).strong().color(if on {
+                        Color32::from_rgb(0x14, 0x16, 0x1c)
+                    } else {
+                        c.gamma_multiply(1.15)
+                    });
+                    let b = egui::Button::new(text)
+                        .fill(if on { c } else { c.gamma_multiply(0.25) })
+                        .stroke(Stroke::new(1.5, c))
+                        .corner_radius(7.0);
+                    if ui.add(b).clicked() {
+                        self.tag_filter = if on { None } else { Some(tag.clone()) };
+                    }
+                }
+            });
+        }
+    }
+
+    /// RECENT SESSIONS: the hosts connected to last, with the time.
+    fn recent_section(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if !self.settings.sessions_look.show_recent {
+            return;
+        }
+        let recent = self.recent_sessions(self.settings.sessions_look.recent_max as usize);
+        if recent.is_empty() {
+            return;
+        }
+        if !section(ui, "recent", &crate::lang::tr("RECENT SESSIONS")) {
+            return;
+        }
+        for (i, t) in recent {
+            let s = self.store.sessions[i].clone();
+            let (rect, r) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), 24.0),
+                Sense::click(),
+            );
+            let weak = ui.visuals().weak_text_color();
+            if r.hovered() {
+                ui.painter()
+                    .rect_filled(rect, 5.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            }
+            ui.painter()
+                .text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, "⏱", egui::FontId::proportional(14.0), weak);
+            let x = draw_badge(ui.painter(), rect.left() + 28.0, rect, &self.proto_label(&s), weak);
+            let when = ui.painter().layout_no_wrap(
+                crate::dashboard::ago(t),
+                egui::FontId::proportional(12.0),
+                weak,
+            );
+            let wx = rect.right() - 8.0 - when.size().x;
+            let name = ui.painter().layout_no_wrap(
+                s.name.clone(),
+                egui::FontId::proportional(self.settings.list_font_size),
+                ui.visuals().text_color(),
+            );
+            ui.painter().galley(
+                egui::pos2(x, rect.center().y - name.size().y / 2.0),
+                name,
+                ui.visuals().text_color(),
+            );
+            ui.painter()
+                .galley(egui::pos2(wx, rect.center().y - when.size().y / 2.0), when, weak);
+            if r.on_hover_text(format!("{} — {}", s.name, crate::lang::tr("click to connect"))).clicked() {
+                actions.push(Action::Connect(vec![s]));
+            }
+        }
     }
 
     /// Remembers whether a group is open (when that is on).
@@ -432,6 +656,11 @@ impl App {
             let remembered_open = !(self.settings.sessions_look.remember_open
                 && self.settings.closed_groups.contains(folder));
             let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, remembered_open);
+            if let Some((open, _)) = self.collapse_cmd {
+                state.set_open(open);
+                state.store(ui.ctx());
+                self.note_group(folder, open);
+            }
             let was_open = state.is_open();
             if filtering {
                 state.set_open(true);
@@ -714,11 +943,15 @@ impl App {
                 _ => 12.0,
             } + self.settings.sessions_look.row_pad * 2.0;
         let look_now = self.settings.sessions_look.clone();
-        let icon_room = if look_now.show_os_icon {
+        let icon_room = if look_now.proto_badge {
+            42.0
+        } else if look_now.show_os_icon {
             size + 6.0
         } else {
             0.0
         };
+        // The ⋮ button at the right edge.
+        let dots_w = 18.0;
         let tag_room = if self.settings.tag_cfg.badge_in_tree {
             session.tag_list().len() as f32 * 48.0
         } else {
@@ -822,6 +1055,10 @@ impl App {
                 );
                 painter.rect_filled(bar, 1.5, color);
             }
+            let rect = egui::Rect::from_min_max(
+                rect.min,
+                egui::pos2(rect.max.x - dots_w, rect.max.y),
+            );
             let text = if selected {
                 visuals.selection.stroke.color
             } else {
@@ -858,7 +1095,10 @@ impl App {
             } else {
                 dot.x + 10.0
             };
-            if self.settings.sessions_look.show_os_icon {
+            if self.settings.sessions_look.proto_badge {
+                let label = self.proto_label(&session);
+                x = draw_badge(painter, x, rect, &label, weak);
+            } else if self.settings.sessions_look.show_os_icon {
                 let isz = (size + 2.0 + self.settings.sessions_look.icon_delta).max(8.0);
                 let r = egui::Rect::from_min_size(
                     egui::pos2(x, rect.center().y - isz / 2.0),
@@ -909,6 +1149,16 @@ impl App {
             let name_right = name_pos.x + name.size().x;
             painter.galley(name_pos, name, text);
             let mut chip_x = name_right + 6.0;
+            if self.settings.sessions_look.show_star && session.favorite {
+                painter.text(
+                    egui::pos2(chip_x, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "★",
+                    egui::FontId::proportional(size),
+                    Color32::from_rgb(0xf2, 0xb7, 0x2c),
+                );
+                chip_x += size + 4.0;
+            }
             if tags_on && tags_right && !hover && right_edge < edge {
                 draw_tags_right(painter, &session, edge, rect, size, x + 60.0, true);
             }
@@ -961,7 +1211,7 @@ impl App {
             .into_iter()
             .enumerate()
             {
-                let x = rect.right() - 6.0 - side * (3 - n) as f32 - 3.0 * (2 - n) as f32;
+                let x = rect.right() - dots_w - 6.0 - side * (3 - n) as f32 - 3.0 * (2 - n) as f32;
                 let b = egui::Rect::from_min_size(
                     egui::pos2(x, rect.center().y - 9.0),
                     egui::vec2(side - 4.0, 18.0),
@@ -1046,6 +1296,33 @@ impl App {
                 }
             }
         }
+        // ⋮ opens the same menu as a right click.
+        let dots = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - dots_w / 2.0 - 1.0, rect.center().y),
+            egui::vec2(dots_w, 22.0),
+        );
+        let dots_resp = ui
+            .interact(dots, ui.scope_id().with(("row menu", i)), Sense::click())
+            .on_hover_text(crate::lang::tr("More"));
+        if ui.is_rect_visible(rect) {
+            let c = if dots_resp.hovered() || hover {
+                ui.visuals().strong_text_color()
+            } else {
+                ui.visuals().weak_text_color().gamma_multiply(0.8)
+            };
+            for dy in [-4.5, 0.0, 4.5] {
+                ui.painter()
+                    .circle_filled(dots.center() + egui::vec2(0.0, dy), 1.6, c);
+            }
+        }
+        if dots_resp.clicked() {
+            button_hit = true;
+            if !self.selected.contains(&i) {
+                self.selected = [i].into();
+                self.anchor = Some(i);
+            }
+        }
+        egui::Popup::menu(&dots_resp).show(|ui| self.session_menu(ui, i, folders, actions));
         if response.clicked() && !button_hit {
             let modifiers = ui.input(|input| input.modifiers);
             self.click_session(i, modifiers);
