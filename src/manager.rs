@@ -230,45 +230,52 @@ impl App {
                 )
                 .on_hover_text(tip)
             };
+            // Three menus; every entry carries its own icon.
+            let item = |ui: &mut egui::Ui, icon: &str, name: &str| -> bool {
+                let clicked = ui
+                    .button(format!("{icon}  {}", crate::lang::tr(name)))
+                    .clicked();
+                if clicked {
+                    ui.close();
+                }
+                clicked
+            };
             let r = flat(ui, "📂", crate::lang::tr("Import"));
             egui::Popup::menu(&r).show(|ui| {
-                if ui.button(crate::lang::tr("Import PuTTY Sessions")).clicked() {
+                if item(ui, "🖥", "Import PuTTY Sessions") {
                     actions.push(Action::Import);
-                    ui.close();
                 }
-                if ui.button(crate::lang::tr("Import from ~/.ssh/config")).clicked() {
+                if item(ui, "🔑", "Import from ~/.ssh/config") {
                     actions.push(Action::ImportSshConfig);
-                    ui.close();
                 }
-                if ui.button(crate::lang::tr("Import settings file…")).clicked() {
+                if item(ui, "📄", "Import settings file…") {
                     actions.push(Action::Options(crate::options::Page::Backup));
-                    ui.close();
                 }
             });
-            if flat(ui, "⬇", crate::lang::tr("Export")).clicked() {
-                actions.push(Action::Options(crate::options::Page::Backup));
-            }
+            let r = flat(ui, "⬇", crate::lang::tr("Export"));
+            egui::Popup::menu(&r).show(|ui| {
+                if item(ui, "💾", "Export settings file…") {
+                    actions.push(Action::Options(crate::options::Page::Backup));
+                }
+            });
             let r = flat(ui, "⚙", crate::lang::tr("Manage"));
             egui::Popup::menu(&r).show(|ui| {
                 use crate::options::Page;
-                if ui.button(crate::lang::tr("New Session…")).clicked() {
+                if item(ui, "➕", "New Session…") {
                     actions.push(Action::New(String::new()));
-                    ui.close();
                 }
-                if ui.button(crate::lang::tr("New Group…")).clicked() {
+                if item(ui, "📁", "New Group…") {
                     actions.push(Action::NewFolder(String::new(), Vec::new()));
-                    ui.close();
                 }
                 ui.separator();
-                for (page, name) in [
-                    (Page::SessionsPanel, "Sessions panel settings…"),
-                    (Page::Tags, "Tags…"),
-                    (Page::Credentials, "Credentials…"),
-                    (Page::Backup, "Export / Import Settings…"),
+                for (page, icon, name) in [
+                    (Page::SessionsPanel, "🗂", "Sessions panel settings…"),
+                    (Page::Tags, "🏷", "Tags…"),
+                    (Page::Credentials, "🔐", "Credentials…"),
+                    (Page::Backup, "💾", "Export / Import Settings…"),
                 ] {
-                    if ui.button(crate::lang::tr(name)).clicked() {
+                    if item(ui, icon, name) {
                         actions.push(Action::Options(page));
-                        ui.close();
                     }
                 }
             });
