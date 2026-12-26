@@ -624,7 +624,10 @@ impl App {
                     gl.get_parameter_string(eframe::glow::VERSION),
                 )
             };
-            crate::frames::log(&format!("OpenGL: {renderer} ({version}), xTemir {}", env!("CARGO_PKG_VERSION")));
+            crate::frames::log(&format!(
+                "OpenGL: {renderer} ({version}), xTemir {}",
+                env!("CARGO_PKG_VERSION")
+            ));
         }
         let path = Store::default_path();
         let settings_path = Settings::path_for(&path);
@@ -948,8 +951,7 @@ impl App {
                     tab.retry_at = None;
                 }
                 Some(255) => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES && tab.held =>
-                    {
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
@@ -1183,11 +1185,10 @@ impl App {
     /// password" ticked, and links the session to the new KeePass entry.
     fn save_typed_passwords(&mut self) {
         for saved in crate::offer::take_saved() {
-            let Some(i) = self
-                .store
-                .sessions
-                .iter()
-                .position(|s| s.name == saved.name && s.host == saved.host && s.user == saved.user)
+            let Some(i) =
+                self.store.sessions.iter().position(|s| {
+                    s.name == saved.name && s.host == saved.host && s.user == saved.user
+                })
             else {
                 continue;
             };
@@ -1513,14 +1514,20 @@ impl App {
                         match crate::frames::Frames::start(ctx) {
                             Ok(f) => {
                                 envs.push(("XTEMIR_FRAMES".to_string(), f.env()));
-                                let label = if session.name.is_empty() || session.name == session.host {
-                                    session.host.clone()
-                                } else {
-                                    format!("{} ({})", session.name, session.host)
-                                };
+                                let label =
+                                    if session.name.is_empty() || session.name == session.host {
+                                        session.host.clone()
+                                    } else {
+                                        format!("{} ({})", session.name, session.host)
+                                    };
                                 let tags = session.tag_list();
                                 envs.extend(crate::frames::profile_env(&session.rdp));
-                                f.configure(label, crate::rdpbar::Env::from_tags(&tags), session.rdp.clone(), plugin.manifest.protocol == "rdp");
+                                f.configure(
+                                    label,
+                                    crate::rdpbar::Env::from_tags(&tags),
+                                    session.rdp.clone(),
+                                    plugin.manifest.protocol == "rdp",
+                                );
                                 frames = Some(f);
                             }
                             Err(e) => crate::frames::log(&format!("cannot listen: {e}")),
@@ -1539,7 +1546,8 @@ impl App {
                         }
                     }
                     crate::plugin::command_for(plugin, session).and_then(|(program, args)| {
-                        let t = Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
+                        let t =
+                            Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
                         if let (Some(f), Some(pid)) = (frames, t.pid()) {
                             crate::frames::register(pid, f);
                         }

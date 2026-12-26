@@ -267,7 +267,7 @@ fn category_tree(ui: &mut egui::Ui, page: &mut Page, search: &mut String) {
     ui.add(
         egui::TextEdit::singleline(search)
             .hint_text(crate::lang::tr("Search settings..."))
-            .desired_width(f32::INFINITY)
+            .desired_width(ui.available_width())
             .margin(egui::Margin::symmetric(10, 7)),
     );
     ui.add_space(4.0);
@@ -1282,12 +1282,18 @@ impl App {
         }
 
         let side_w = 220.0;
-        let main_w = total_w - side_w - 1.0;
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+        let main_w = (total_w - side_w - 1.0).max(300.0);
+        {
+            // Fixed rects: the left panel is exactly side_w wide and the right
+            // column starts at its right edge, so they can never overlap.
+            let (body, _) =
+                ui.allocate_exact_size(egui::vec2(total_w, body_h), egui::Sense::hover());
+            let side = egui::Rect::from_min_size(body.min, egui::vec2(side_w, body_h));
+            let main_rect = egui::Rect::from_min_max(
+                egui::pos2(side.right() + 1.0, body.top()),
+                body.right_bottom(),
+            );
             // Left: search and the eight groups.
-            let (side, _) =
-                ui.allocate_exact_size(egui::vec2(side_w, body_h), egui::Sense::hover());
             ui.painter().rect_filled(side, 0.0, panel);
             ui.painter().line_segment(
                 [side.right_top(), side.right_bottom()],
@@ -1297,7 +1303,10 @@ impl App {
                 egui::UiBuilder::new()
                     .max_rect(side.shrink2(egui::vec2(10.0, 12.0)))
                     .layout(egui::Layout::top_down(egui::Align::Min)),
-                |ui| category_tree(ui, &mut state.page, &mut state.search),
+                |ui| {
+                    ui.set_clip_rect(side.intersect(ui.clip_rect()));
+                    category_tree(ui, &mut state.page, &mut state.search)
+                },
             );
             // Reset lives at the bottom of the side list, far from OK, and asks first.
             let reset_area = egui::Rect::from_min_max(
@@ -1348,92 +1357,104 @@ impl App {
                     }
                 },
             );
-            ui.add_space(1.0);
             // Right: tabs of the group, then the page.
-            ui.vertical(|ui| {
-                ui.set_width(main_w);
-                ui.set_height(body_h);
-                page_tabs(ui, &mut state.page, gateway_label.as_deref());
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(24, 0))
-                    .show(ui, |ui| {
-                        ui.set_width(main_w - 48.0);
-                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                        self.edit_bar(ui, state);
-                    });
-                egui::ScrollArea::vertical()
-                    .id_salt(("options page", state.page as u8))
-                    .max_height(body_h - 44.0)
-                    .min_scrolled_height(body_h - 44.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        egui::Frame::new()
-                            .inner_margin(egui::Margin {
-                                left: 24,
-                                right: 24,
-                                top: 20,
-                                bottom: 28,
-                            })
-                            .show(ui, |ui| {
-                                ui.set_width((main_w - 48.0 - 8.0).min(880.0));
-                                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                                let outer = &mut *ui;
-                                let mut card = flat_card_title(state.page)
-                                    .map(|title| card_begin(outer, title));
-                                let ui: &mut egui::Ui = match card.as_mut() {
-                                    Some(c) => &mut c.content_ui,
-                                    None => &mut *outer,
-                                };
-                                match state.page {
-                                    Page::Paths => self.page_paths(ui),
-                                    Page::MasterPassword => self.page_master(ui, &mut state.master),
-                                    Page::Lock => self.page_lock(ui),
-                                    Page::Credentials => {
-                                        self.page_credentials(ui, &mut state.keepass)
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(main_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(main_rect.intersect(ui.clip_rect()));
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    ui.set_width(main_w);
+                    ui.set_height(body_h);
+                    page_tabs(ui, &mut state.page, gateway_label.as_deref());
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(24, 0))
+                        .show(ui, |ui| {
+                            ui.set_width(main_w - 48.0);
+                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                            self.edit_bar(ui, state);
+                        });
+                    egui::ScrollArea::vertical()
+                        .id_salt(("options page", state.page as u8))
+                        .max_height(body_h - 44.0)
+                        .min_scrolled_height(body_h - 44.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin {
+                                    left: 24,
+                                    right: 24,
+                                    top: 20,
+                                    bottom: 28,
+                                })
+                                .show(ui, |ui| {
+                                    ui.set_width((main_w - 48.0 - 8.0).min(880.0));
+                                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                                    let outer = &mut *ui;
+                                    let mut card = flat_card_title(state.page)
+                                        .map(|title| card_begin(outer, title));
+                                    let ui: &mut egui::Ui = match card.as_mut() {
+                                        Some(c) => &mut c.content_ui,
+                                        None => &mut *outer,
+                                    };
+                                    match state.page {
+                                        Page::Paths => self.page_paths(ui),
+                                        Page::MasterPassword => {
+                                            self.page_master(ui, &mut state.master)
+                                        }
+                                        Page::Lock => self.page_lock(ui),
+                                        Page::Credentials => {
+                                            self.page_credentials(ui, &mut state.keepass)
+                                        }
+                                        Page::Backup => self.page_backup(
+                                            ui,
+                                            &mut state.export,
+                                            &mut state.import,
+                                        ),
+                                        Page::Icons => self.page_icons(ui),
+                                        Page::Snippets => self.page_snippets(ui),
+                                        Page::Appearance => self.page_appearance(ui, false),
+                                        Page::FontColors => self.page_appearance(ui, true),
+                                        Page::General => self.page_general(ui),
+                                        Page::Audit => self.page_audit(ui),
+                                        Page::Layout => self.page_layout(ui),
+                                        Page::Logging => self.page_logging(ui),
+                                        Page::SshOptions => self.page_ssh(ui),
+                                        Page::SshKex => self.page_kex(ui),
+                                        Page::SshHostKeys => self.page_host_keys(ui),
+                                        Page::SshCiphers => self.page_ciphers(ui),
+                                        Page::Tags => self.page_tags(ui),
+                                        Page::SessionsPanel => self.page_sessions_panel(ui),
+                                        Page::Sftp => self.page_files(ui),
+                                        Page::Tools => page_tools(ui, &mut state.keygen),
+                                        Page::Proxies => self.page_proxies(
+                                            ui,
+                                            &mut state.proxy,
+                                            &mut state.proxy_selected,
+                                        ),
+                                        Page::Gateways => self.page_gateways(
+                                            ui,
+                                            &mut state.gateway,
+                                            &mut state.gateway_selected,
+                                        ),
+                                        Page::Updates => self.page_updates(ui),
+                                        Page::Plugins => self.page_plugins(ui),
+                                        Page::About => {
+                                            page_about(ui, &self.path.display().to_string())
+                                        }
+                                        Page::Command => self.page_command(ui),
+                                        Page::Scrolling => self.page_scrolling(ui),
+                                        Page::Keys => page_keys(ui, &mut self.settings),
                                     }
-                                    Page::Backup => {
-                                        self.page_backup(ui, &mut state.export, &mut state.import)
+                                    if let Some(card) = card {
+                                        card_end(card, outer);
                                     }
-                                    Page::Icons => self.page_icons(ui),
-                                    Page::Snippets => self.page_snippets(ui),
-                                    Page::Appearance => self.page_appearance(ui, false),
-                                    Page::FontColors => self.page_appearance(ui, true),
-                                    Page::General => self.page_general(ui),
-                                    Page::Audit => self.page_audit(ui),
-                                    Page::Layout => self.page_layout(ui),
-                                    Page::Logging => self.page_logging(ui),
-                                    Page::SshOptions => self.page_ssh(ui),
-                                    Page::SshKex => self.page_kex(ui),
-                                    Page::SshHostKeys => self.page_host_keys(ui),
-                                    Page::SshCiphers => self.page_ciphers(ui),
-                                    Page::Tags => self.page_tags(ui),
-                                    Page::SessionsPanel => self.page_sessions_panel(ui),
-                                    Page::Sftp => self.page_files(ui),
-                                    Page::Tools => page_tools(ui, &mut state.keygen),
-                                    Page::Proxies => self.page_proxies(
-                                        ui,
-                                        &mut state.proxy,
-                                        &mut state.proxy_selected,
-                                    ),
-                                    Page::Gateways => self.page_gateways(
-                                        ui,
-                                        &mut state.gateway,
-                                        &mut state.gateway_selected,
-                                    ),
-                                    Page::Updates => self.page_updates(ui),
-                                    Page::Plugins => self.page_plugins(ui),
-                                    Page::About => page_about(ui, &self.path.display().to_string()),
-                                    Page::Command => self.page_command(ui),
-                                    Page::Scrolling => self.page_scrolling(ui),
-                                    Page::Keys => page_keys(ui, &mut self.settings),
-                                }
-                                if let Some(card) = card {
-                                    card_end(card, outer);
-                                }
-                            });
-                    });
-            });
-        });
+                                });
+                        });
+                },
+            );
+        }
 
         // Bottom bar: status, Cancel, Save & Apply, OK.
         let (foot, _) = ui.allocate_exact_size(egui::vec2(total_w, 54.0), egui::Sense::hover());

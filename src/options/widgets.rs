@@ -12,7 +12,11 @@ const ON_ACCENT: Color32 = Color32::from_rgb(0x0f, 0x17, 0x2a);
 /// Text boxes: clearly apart from the card they sit on.
 pub fn field_bg(ui: &Ui) -> Color32 {
     let v = ui.visuals();
-    let towards = if v.dark_mode { Color32::BLACK } else { Color32::WHITE };
+    let towards = if v.dark_mode {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
     v.faint_bg_color.lerp_to_gamma(towards, 0.45)
 }
 

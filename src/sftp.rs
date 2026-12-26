@@ -1059,8 +1059,7 @@ impl<R: Read, W: Write> Client<R, W> {
         if ascii_for(local) {
             static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = COUNT.fetch_add(1, Ordering::Relaxed);
-            let temp =
-                std::env::temp_dir().join(format!("xtemir-text-{}-{n}", std::process::id()));
+            let temp = std::env::temp_dir().join(format!("xtemir-text-{}-{n}", std::process::id()));
             convert_newlines(local, &temp, false)
                 .with_context(|| format!("cannot read {}", local.display()))?;
             let result = self.upload_from(local, &temp, remote, progress, via_part);
