@@ -1145,7 +1145,12 @@ impl App {
             .filter(|p| !p.user.is_empty())
             .map(|p| p.keepass_entry.clone())
             .unwrap_or_default();
-        if session.keepass_entry.is_empty() && proxy_entry.is_empty() {
+        // A typed password may be saved when the database is open and writable.
+        let can_save = session.is_ssh()
+            && session.keepass_entry.is_empty()
+            && self.keepass.as_ref().is_some_and(|k| k.writable())
+            && self.saved_index(session).is_some();
+        if session.keepass_entry.is_empty() && proxy_entry.is_empty() && !can_save {
             return None;
         }
         let keepass = self.keepass.as_mut()?;
@@ -1170,7 +1175,41 @@ impl App {
         };
         let password = get(&session.keepass_entry, &format!("\"{}\"", session.name));
         let proxy_password = get(&proxy_entry, "the proxy");
-        Offer::new(session, password, proxy_password, otp).ok()
+        Offer::new(session, password, proxy_password, otp, can_save).ok()
+    }
+
+    /// Saves passwords that were typed in the prompt window with "Save
+    /// password" ticked, and links the session to the new KeePass entry.
+    fn save_typed_passwords(&mut self) {
+        for saved in crate::offer::take_saved() {
+            let Some(i) = self
+                .store
+                .sessions
+                .iter()
+                .position(|s| s.name == saved.name && s.host == saved.host && s.user == saved.user)
+            else {
+                continue;
+            };
+            let mut session = self.store.sessions[i].clone();
+            if !session.keepass_entry.is_empty() {
+                continue;
+            }
+            match self.save_password(&mut session, &saved.password) {
+                Ok(()) => {
+                    let entry = session.keepass_entry.clone();
+                    self.store.sessions[i].keepass_entry.clone_from(&entry);
+                    for tab in &mut self.tabs {
+                        if tab.session.name == saved.name && tab.session.host == saved.host {
+                            tab.session.keepass_entry.clone_from(&entry);
+                        }
+                    }
+                    self.save();
+                }
+                Err(e) => {
+                    self.dialog = Some(Dialog::Message(format!("Cannot save the password: {e:#}")));
+                }
+            }
+        }
     }
 
     fn needs_unlock<'a>(&self, mut sessions: impl Iterator<Item = &'a Session>) -> bool {
@@ -5328,6 +5367,7 @@ impl eframe::App for App {
         self.open_keepass_with_master();
         self.poll_update();
         self.poll_key_job();
+        self.save_typed_passwords();
         self.auto_reconnect(&ctx);
         self.anti_idle(&ctx);
         // A program left open for days looks again now and then.

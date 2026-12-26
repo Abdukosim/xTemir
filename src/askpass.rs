@@ -13,6 +13,9 @@ struct Prompt {
     text: String,
     input: Zeroizing<String>,
     secret: bool,
+    /// Whether the window offers to save the password.
+    can_save: bool,
+    save: bool,
     /// A host key question: buttons instead of typing "yes".
     confirm: bool,
     answer: Answer,
@@ -71,10 +74,16 @@ impl eframe::App for Prompt {
             if ui.memory(|m| m.focused().is_none()) && !enter {
                 field.request_focus();
             }
+            if self.can_save {
+                ui.checkbox(&mut self.save, crate::lang::tr("Save password"));
+            }
             ui.horizontal(|ui| {
                 let ok = ui.button(crate::lang::tr("OK")).clicked() || enter;
                 let cancel = ui.button(crate::lang::tr("Cancel")).clicked();
                 if ok {
+                    if self.can_save && self.save && !self.input.is_empty() {
+                        crate::offer::save(&self.text, &self.input);
+                    }
                     *self.answer.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(self.input.clone());
                 }
@@ -105,10 +114,11 @@ pub fn run(text: String) -> i32 {
     // Host key questions expect a visible "yes" or a fingerprint.
     let confirm = text.contains("(yes/no");
     let secret = !confirm;
+    let can_save = !confirm && crate::offer::can_save(&text);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("xTemir: SSH")
-            .with_inner_size([520.0, if confirm { 200.0 } else { 190.0 }])
+            .with_inner_size([520.0, if confirm { 200.0 } else if can_save { 215.0 } else { 190.0 }])
             .with_always_on_top(),
         ..Default::default()
     };
@@ -120,6 +130,8 @@ pub fn run(text: String) -> i32 {
                 text,
                 input: Zeroizing::default(),
                 secret,
+                can_save,
+                save: true,
                 confirm,
                 answer,
             }))
