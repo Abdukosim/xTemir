@@ -22,7 +22,7 @@ mod keys;
 mod keystore;
 mod kindicon;
 mod lang;
-mod manager;
+mod sessions;
 mod menu;
 mod offer;
 mod options;
