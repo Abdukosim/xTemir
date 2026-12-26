@@ -144,6 +144,27 @@ pub fn run(text: String) -> i32 {
             let written = writeln!(out, "{}", answer.as_str()).and_then(|_| out.flush());
             i32::from(written.is_err())
         }
-        _ => 1,
+        _ => {
+            // Cancelled: stop `ssh` itself, or it asks again (3 tries).
+            stop_parent();
+            1
+        }
+    }
+}
+
+/// Ends the `ssh` that started this helper.
+fn stop_parent() {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+    let Ok(mut system) = System::new() else {
+        return;
+    };
+    let me = Pid::from_u32(std::process::id());
+    system.refresh_processes(ProcessesToUpdate::Some(&[me]), true);
+    let Some(parent) = system.process(me).and_then(|p| p.parent()) else {
+        return;
+    };
+    system.refresh_processes(ProcessesToUpdate::Some(&[parent]), true);
+    if let Some(p) = system.process(parent) {
+        p.kill();
     }
 }
