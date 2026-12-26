@@ -929,7 +929,8 @@ impl App {
             let ended = t.ended_by_server();
             match t.exit_code() {
                 None if ended => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES => {
+                    // A login that never held (cancelled or wrong password) is not retried.
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
