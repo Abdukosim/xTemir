@@ -73,6 +73,8 @@ pub struct Tab {
     pub retries: u32,
     /// When the next automatic reconnect is due.
     pub retry_at: Option<std::time::Instant>,
+    /// The connection held at least once, so a cut-off is worth retrying.
+    pub held: bool,
     /// Typing was allowed in a host that asks for it first (Options > Window > Tags).
     pub typing_ok: bool,
 }
@@ -936,14 +938,16 @@ impl App {
                     None => {}
                 },
                 None => {
+                    if t.age() >= AUTO_MIN_AGE {
+                        tab.held = true;
+                    }
                     if t.age() > std::time::Duration::from_secs(60) {
                         tab.retries = 0;
                     }
                     tab.retry_at = None;
                 }
                 Some(255) => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES
-                        && (t.age() >= AUTO_MIN_AGE || tab.retries > 0) =>
+                    None if tab.retries < AUTO_TRIES && tab.held =>
                     {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
@@ -1641,6 +1645,7 @@ impl App {
             custom: None,
             retries: 0,
             retry_at: None,
+            held: false,
             typing_ok: false,
         });
         self.active = self.tabs.len() - 1;
