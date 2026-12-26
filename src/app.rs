@@ -506,6 +506,8 @@ pub enum Action {
     GraphMinutes(u32),
     /// The cipher choice of the active tab's session (key of `ssh::CIPHERS`).
     SetCipher(String),
+    /// A TERM type chosen in the status bar for the session of the active tab.
+    SetTerm(String),
     /// Allow the legacy algorithms the server offers, for this host, and reconnect.
     AllowLegacy(u64),
     /// The favorite folders of a server (`user@host:port`).
@@ -2320,6 +2322,22 @@ impl App {
                     .find(|s| s.name == name && s.folder == folder)
                 {
                     s.cipher = key;
+                    self.save();
+                }
+            }
+            Action::SetTerm(term) => {
+                let Some(tab) = self.tabs.get_mut(self.active) else {
+                    return;
+                };
+                tab.session.term_type = term.clone();
+                let (name, folder) = (tab.session.name.clone(), tab.session.folder.clone());
+                if let Some(s) = self
+                    .store
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.name == name && s.folder == folder)
+                {
+                    s.term_type = term;
                     self.save();
                 }
             }
@@ -4208,7 +4226,7 @@ impl App {
         }
     }
 
-    fn status_bar(&self, ui: &mut egui::Ui) {
+    fn status_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             let Some(tab) = self.tabs.get(self.active) else {
                 ui.label(crate::lang::tr("Ready"));
@@ -4291,7 +4309,19 @@ impl App {
             if transfer.is_some() || terminal.is_some() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(size) = terminal {
-                        ui.label(self.term_type_of(Some(&tab.session)));
+                        let current = self.term_type_of(Some(&tab.session));
+                        ui.menu_button(current.clone(), |ui| {
+                            for t in crate::config::TERM_TYPES {
+                                if ui.selectable_label(current == *t, *t).clicked() {
+                                    actions.push(Action::SetTerm(t.to_string()));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(crate::lang::tr(
+                            "Terminal type (TERM); applies on the next connect or Reconnect",
+                        ));
                         ui.separator();
                         ui.label(format!("{} Rows, {} Cols", size.rows, size.cols));
                     }
@@ -5381,7 +5411,7 @@ impl eframe::App for App {
         // and the tool bar above stay.
         let rdp_full = crate::frames::take_full();
         if !rdp_full {
-            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &mut actions));
         }
         let right = self.settings.manager_right;
         let side_panel = |id: &str| {
