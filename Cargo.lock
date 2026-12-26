@@ -4395,6 +4395,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "tabterm"
+version = "0.6.73"
+dependencies = [
+ "aes 0.8.4",
+ "alacritty_terminal",
+ "anyhow",
+ "argon2",
+ "base64 0.23.1",
+ "cbc 0.1.2",
+ "chacha20poly1305",
+ "chrono",
+ "directories",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "fontdb",
+ "getrandom 0.4.4",
+ "hmac 0.13.0",
+ "image",
+ "keepass",
+ "libc",
+ "pelite",
+ "portable-pty",
+ "rand_core 0.6.4",
+ "raw-window-handle",
+ "rfd",
+ "rustls",
+ "serde",
+ "serde_json",
+ "serialport",
+ "sha1",
+ "sha2 0.11.3",
+ "skrifa",
+ "ssh-key",
+ "suppaftp",
+ "sysinfo",
+ "toml 0.8.23",
+ "trash",
+ "tray-icon",
+ "uuid",
+ "webpki-roots",
+ "windows-sys 0.101.0",
+ "winreg 0.55.0",
+ "winresource",
+ "zeroize",
+ "zip",
+]
+
+[[package]]
 name = "termcolor"
 version = "1.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

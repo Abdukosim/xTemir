@@ -131,17 +131,89 @@ fn size_slider(ui: &mut egui::Ui, salt: &str, value: &mut f32) -> egui::Response
     response
 }
 
+/// A small line drawing for each of the eight groups.
+fn nav_glyph(p: &egui::Painter, r: egui::Rect, group: usize, c: egui::Color32) {
+    use egui::{Stroke, pos2};
+    let st = Stroke::new(1.5, c);
+    let (l, t, rt, b) = (r.left(), r.top(), r.right(), r.bottom());
+    let (cx, cy) = (r.center().x, r.center().y);
+    match group {
+        // General: sliders
+        0 => {
+            for (i, k) in [0.25_f32, 0.5, 0.75].iter().enumerate() {
+                let y = t + r.height() * k;
+                p.line_segment([pos2(l, y), pos2(rt, y)], st);
+                let x = l + r.width() * [0.65_f32, 0.3, 0.55][i];
+                p.circle_filled(pos2(x, y), 2.2, c);
+            }
+        }
+        // Window: a window frame
+        1 => {
+            p.rect_stroke(r, 2.0, st, egui::StrokeKind::Inside);
+            p.line_segment([pos2(l, t + 4.0), pos2(rt, t + 4.0)], st);
+        }
+        // Sessions panel: list
+        2 => {
+            for k in [0.15_f32, 0.5, 0.85] {
+                let y = t + r.height() * k;
+                p.circle_filled(pos2(l + 1.5, y), 1.4, c);
+                p.line_segment([pos2(l + 5.0, y), pos2(rt, y)], st);
+            }
+        }
+        // Terminal: > _
+        3 => {
+            p.line_segment([pos2(l, t + 2.0), pos2(cx - 1.0, cy)], st);
+            p.line_segment([pos2(cx - 1.0, cy), pos2(l, b - 2.0)], st);
+            p.line_segment([pos2(cx + 1.0, b - 2.0), pos2(rt, b - 2.0)], st);
+        }
+        // Connection: two linked nodes
+        4 => {
+            p.circle_stroke(pos2(l + 2.5, b - 2.5), 2.5, st);
+            p.circle_stroke(pos2(rt - 2.5, t + 2.5), 2.5, st);
+            p.line_segment([pos2(l + 4.5, b - 4.5), pos2(rt - 4.5, t + 4.5)], st);
+        }
+        // Security: a padlock
+        5 => {
+            let body = egui::Rect::from_min_max(pos2(l + 1.0, cy), pos2(rt - 1.0, b));
+            p.rect_stroke(body, 2.0, st, egui::StrokeKind::Inside);
+            p.line_segment([pos2(cx - 3.0, cy), pos2(cx - 3.0, t + 3.0)], st);
+            p.line_segment([pos2(cx + 3.0, cy), pos2(cx + 3.0, t + 3.0)], st);
+            p.line_segment([pos2(cx - 3.0, t + 3.0), pos2(cx + 3.0, t + 3.0)], st);
+        }
+        // Plugins: a block
+        6 => {
+            p.rect_stroke(r.shrink(1.0), 2.0, st, egui::StrokeKind::Inside);
+            p.line_segment([pos2(cx, t + 1.0), pos2(cx, b - 1.0)], st);
+            p.line_segment([pos2(l + 1.0, cy), pos2(rt - 1.0, cy)], st);
+        }
+        // About: i in a circle
+        _ => {
+            p.circle_stroke(r.center(), r.width() / 2.0, st);
+            p.line_segment([pos2(cx, cy), pos2(cx, b - 3.5)], st);
+            p.circle_filled(pos2(cx, t + 3.5), 1.1, c);
+        }
+    }
+}
+
 /// One row of the group list: a filled row with an accent bar on the left when chosen.
-fn nav_item(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
+fn nav_item(ui: &mut egui::Ui, selected: bool, text: &str, group: usize) -> egui::Response {
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
     let v = ui.visuals();
     let accent = v.selection.bg_fill;
     if selected {
-        ui.painter()
-            .rect_filled(rect, 6.0, accent.gamma_multiply(0.22));
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: 6,
+                se: 6,
+            },
+            accent.gamma_multiply(0.18),
+        );
         let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
-        ui.painter().rect_filled(bar, 2.0, accent);
+        ui.painter().rect_filled(bar, 0.0, accent);
     } else if resp.hovered() {
         ui.painter()
             .rect_filled(rect, 6.0, v.widgets.hovered.weak_bg_fill);
@@ -151,8 +223,22 @@ fn nav_item(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
     } else {
         v.text_color()
     };
+    let icon_color = if selected {
+        accent
+    } else {
+        v.weak_text_color()
+    };
+    nav_glyph(
+        ui.painter(),
+        egui::Rect::from_center_size(
+            rect.left_center() + egui::vec2(20.0, 0.0),
+            egui::Vec2::splat(14.0),
+        ),
+        group,
+        icon_color,
+    );
     ui.painter().text(
-        rect.left_center() + egui::vec2(16.0, 0.0),
+        rect.left_center() + egui::vec2(38.0, 0.0),
         egui::Align2::LEFT_CENTER,
         text,
         egui::FontId::proportional(14.5),
@@ -171,36 +257,39 @@ fn group_of(page: Page) -> usize {
         .unwrap_or(0)
 }
 
-/// True when the group, or one of its pages, matches the search text.
-fn group_matches(group: &Group, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return true;
-    }
-    let has = |t: &str| {
-        t.to_lowercase().contains(&query) || crate::lang::tr(t).to_lowercase().contains(&query)
-    };
-    has(group.0) || group.1.iter().any(|(_, name)| has(name))
-}
-
-/// The search box and the eight groups on the left: never scrolls, never moves.
+/// The eight groups on the left: never scrolls, never moves.
 fn category_tree(ui: &mut egui::Ui, page: &mut Page, search: &mut String) {
+    let current = group_of(*page);
     ui.add(
         egui::TextEdit::singleline(search)
-            .hint_text(crate::lang::tr("Search settings..."))
-            .desired_width(f32::INFINITY),
+            .hint_text(crate::lang::tr("Search settings"))
+            .desired_width(f32::INFINITY)
+            .margin(egui::Margin::symmetric(8, 6)),
     );
     ui.add_space(6.0);
-    let current = group_of(*page);
+    let q = search.trim().to_lowercase();
     let mut shown = 0;
-    for (i, group) in TREE.iter().enumerate() {
-        if !group_matches(group, search) {
-            continue;
+    for (i, (group, pages)) in TREE.iter().enumerate() {
+        if !q.is_empty() {
+            let hit = crate::lang::tr(group).to_lowercase().contains(&q)
+                || pages
+                    .iter()
+                    .any(|(_, n)| crate::lang::tr(n).to_lowercase().contains(&q));
+            if !hit {
+                continue;
+            }
+        }
+        shown += 1;
+        if nav_item(ui, i == current, &crate::lang::tr(group), i).clicked() && i != current {
+            *page = pages[0].0;
         }
         shown += 1;
         if nav_item(ui, i == current, &crate::lang::tr(group.0)).clicked() && i != current {
             *page = group.1[0].0;
         }
+    }
+    if shown == 0 {
+        ui.weak(crate::lang::tr("No matching sections."));
     }
     if shown == 0 {
         ui.weak(crate::lang::tr("No matching sections."));
@@ -214,69 +303,42 @@ fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
     if pages.len() < 2 && extra.is_none() {
         return;
     }
+    let mut items: Vec<(Page, String)> = pages
+        .iter()
+        .map(|&(p, n)| (p, crate::lang::tr(n).to_string()))
+        .collect();
+    if let Some(name) = extra {
+        items.push((Page::Gateways, name.to_string()));
+    }
     ui.horizontal_wrapped(|ui| {
-        for &(p, name) in pages {
-            if sub_tab(ui, *page == p, &crate::lang::tr(name)) {
+        for (p, name) in items {
+            let sel = *page == p;
+            let color = if sel {
+                ui.visuals().strong_text_color()
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            let mut text = RichText::new(name).color(color);
+            if sel {
+                text = text.strong();
+            }
+            let r = ui.add(egui::Button::new(text).frame(false));
+            if sel {
+                let y = r.rect.bottom() + 1.0;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(r.rect.left() + 4.0, y),
+                        egui::pos2(r.rect.right() - 4.0, y),
+                    ],
+                    egui::Stroke::new(2.0, crate::menu::ACCENT),
+                );
+            }
+            if r.clicked() {
                 *page = p;
             }
         }
-        if let Some(name) = extra
-            && sub_tab(ui, *page == Page::Gateways, name)
-        {
-            *page = Page::Gateways;
-        }
     });
-    let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
-    let y = ui.cursor().top();
-    ui.painter().hline(
-        ui.max_rect().x_range(),
-        y,
-        egui::Stroke::new(1.0, line),
-    );
-    ui.add_space(8.0);
-}
-
-/// One tab above the page: the chosen one is bold with an accent line under it.
-fn sub_tab(ui: &mut egui::Ui, selected: bool, text: &str) -> bool {
-    let font = egui::FontId::proportional(14.0);
-    let color = if selected {
-        ui.visuals().strong_text_color()
-    } else {
-        ui.visuals().weak_text_color()
-    };
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-    let size = egui::vec2(galley.size().x + 20.0, 28.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let color = if resp.hovered() && !selected {
-        ui.visuals().text_color()
-    } else {
-        color
-    };
-    ui.painter().galley(
-        rect.center() - galley.size() / 2.0,
-        galley.clone(),
-        color,
-    );
-    if selected {
-        let line = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 6.0, rect.bottom() - 2.0),
-            egui::pos2(rect.right() - 6.0, rect.bottom()),
-        );
-        ui.painter().rect_filled(line, 1.0, crate::menu::ACCENT);
-    }
-    resp.clicked()
-}
-
-/// Title of a card: an accent bar and bold text.
-fn card_title(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.add_space(2.0);
-    ui.horizontal(|ui| {
-        let (bar, _) = ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
-        ui.painter()
-            .rect_filled(bar, egui::CornerRadius::same(2), crate::menu::ACCENT);
-        ui.label(RichText::new(text.into()).strong().size(14.0));
-    });
-    ui.add_space(4.0);
+    ui.separator();
 }
 
 /// A bordered card around a page (or part of one).
@@ -353,6 +415,8 @@ struct ProxyEdit {
 
 pub struct OptionsState {
     page: Page,
+    /// Text typed in the search box above the groups.
+    search: String,
     keepass: KeePassForm,
     master: MasterForm,
     keygen: KeygenForm,
@@ -618,6 +682,7 @@ impl OptionsState {
         }
         Self {
             page,
+            search: String::new(),
             keepass: KeePassForm {
                 database,
                 key_file: app.settings.keepass_key_file.clone(),
@@ -929,10 +994,21 @@ fn entry_picker(
 
 /// A titled card of an options page.
 fn options_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    card(ui, |ui| {
-        card_title(ui, crate::lang::tr(title));
-        add(ui);
-    });
+    let v = ui.visuals().clone();
+    egui::Frame::new()
+        .fill(v.faint_bg_color)
+        .stroke(egui::Stroke::new(
+            1.0,
+            v.widgets.noninteractive.bg_stroke.color,
+        ))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            crate::menu::title(ui, crate::lang::tr(title));
+            add(ui);
+        });
+    ui.add_space(6.0);
 }
 
 fn page_title(ui: &mut egui::Ui, text: &str) {
@@ -1030,11 +1106,9 @@ impl App {
                 .corner_radius(8)
                 .inner_margin(8)
                 .show(ui, |ui| {
-                    ui.set_width(200.0);
+                    ui.set_width(210.0);
                     ui.set_min_height(height - 16.0);
-                    ui.vertical(|ui| {
-                        category_tree(ui, &mut state.page, &mut state.search)
-                    });
+                    ui.vertical(|ui| category_tree(ui, &mut state.page, &mut state.search));
                 });
             ui.add_space(6.0);
             ui.vertical(|ui| {
@@ -1048,16 +1122,10 @@ impl App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(684.0);
-                        let own_cards = matches!(
-                            state.page,
-                            Page::Sftp
-                                | Page::General
-                                | Page::SshKex
-                                | Page::SshHostKeys
-                                | Page::Tags
-                                | Page::SessionsPanel
-                        );
-                        let mut draw = |ui: &mut egui::Ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(2, 6))
+                            .show(ui, |ui| {
+                                ui.set_width(654.0);
                                 match state.page {
                                     Page::Paths => self.page_paths(ui),
                                     Page::MasterPassword => self.page_master(ui, &mut state.master),
@@ -1110,73 +1178,38 @@ impl App {
                     });
             });
         });
-        ui.separator();
-        let (mut ok, mut cancel, mut apply, mut reset) = (false, false, false, false);
-        ui.horizontal(|ui| {
-            let busy = state.gateway.is_some() || state.proxy.is_some();
-            if state.confirm_reset {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(crate::lang::tr("Click again to reset everything"))
-                                .color(egui::Color32::WHITE),
-                        )
-                        .fill(egui::Color32::from_rgb(0xbf, 0x61, 0x6a)),
-                    )
-                    .clicked()
-                {
-                    reset = true;
-                }
-            } else if ui.button(crate::lang::tr("Reset to Defaults")).clicked() {
-                state.confirm_reset = true;
-            }
-            let dot = if state.status.is_empty() {
-                crate::lang::tr("All changes saved automatically")
-            } else {
-                state.status.clone()
-            };
-            let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-            ui.painter().circle_filled(
-                r.center(),
-                4.0,
-                egui::Color32::from_rgb(0xa3, 0xbe, 0x8c),
-            );
-            ui.weak(dot);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ok = ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(crate::lang::tr("  OK  ")).color(egui::Color32::WHITE),
-                        )
-                        .fill(crate::menu::ACCENT),
-                    )
-                    .clicked();
-                apply = ui.button(crate::lang::tr("Save & Apply")).clicked();
-                cancel = ui.button(crate::lang::tr("Cancel")).clicked();
-                if busy {
-                    ui.weak(crate::lang::tr("An edit is open: OK saves it."));
-                }
+        ui.add_space(4.0);
+        egui::Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .stroke(egui::Stroke::new(
+                1.0,
+                ui.visuals().widgets.noninteractive.bg_stroke.color,
+            ))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(crate::lang::tr("  OK  "))
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(crate::menu::ACCENT),
+                            )
+                            .clicked()
+                            && self.save_open_edit(state)
+                        {
+                            keep = false;
+                        }
+                        if state.gateway.is_some() || state.proxy.is_some() {
+                            ui.weak(crate::lang::tr("An edit is open: OK saves it."));
+                        }
+                    });
+                });
             });
-        });
-        if ok && self.save_open_edit(state) {
-            keep = false;
-        }
-        if apply && self.save_open_edit(state) {
-            self.save_settings();
-            state.status = crate::lang::tr("Saved and applied");
-            state.snapshot = self.settings.clone();
-        }
-        if reset {
-            self.reset_settings();
-            state.confirm_reset = false;
-            state.status = crate::lang::tr("Settings are back to the defaults");
-        }
-        if cancel {
-            self.settings = state.snapshot.clone();
-            let dir = crate::lang::dir_of(&self.path);
-            crate::lang::select(&self.settings.language, &dir);
-            keep = false;
-        }
         if ui.input(|i| i.key_pressed(Key::Escape))
             && state.proxy.is_none()
             && state.gateway.is_none()

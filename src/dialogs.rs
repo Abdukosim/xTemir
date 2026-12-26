@@ -2079,7 +2079,11 @@ let (ssh, serial, local) =
             .keepass
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("Unlock the KeePass database first."))?;
-        let scheme = if session.is_ssh() { "ssh" } else { &session.protocol };
+        let scheme = if session.is_ssh() {
+            "ssh"
+        } else {
+            &session.protocol
+        };
         let url = format!("{scheme}://{}:{}", session.host, session.port);
         session.keepass_entry = keepass.store(
             &session.keepass_entry,
