@@ -2070,7 +2070,7 @@ let (ssh, serial, local) =
     }
 
     /// Saves a newly typed password and links the session to it.
-    fn save_password(&mut self, session: &mut Session, password: &str) -> anyhow::Result<()> {
+    pub(crate) fn save_password(&mut self, session: &mut Session, password: &str) -> anyhow::Result<()> {
         if password.is_empty() {
             return Ok(());
         }
