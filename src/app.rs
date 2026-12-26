@@ -366,6 +366,9 @@ pub fn unescape(text: &str) -> Vec<u8> {
 
 /// How often a lost connection is tried again, and how long to wait between.
 const AUTO_TRIES: u32 = 5;
+/// Narrowest and widest the Session Manager can be dragged, in points.
+const MANAGER_MIN: f32 = 170.0;
+const MANAGER_MAX: f32 = 480.0;
 const AUTO_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// A connection that held this long was really lost, not refused.
 const AUTO_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(20);
@@ -624,7 +627,10 @@ impl App {
                     gl.get_parameter_string(eframe::glow::VERSION),
                 )
             };
-            crate::frames::log(&format!("OpenGL: {renderer} ({version}), xTemir {}", env!("CARGO_PKG_VERSION")));
+            crate::frames::log(&format!(
+                "OpenGL: {renderer} ({version}), xTemir {}",
+                env!("CARGO_PKG_VERSION")
+            ));
         }
         let path = Store::default_path();
         let settings_path = Settings::path_for(&path);
@@ -929,7 +935,8 @@ impl App {
             let ended = t.ended_by_server();
             match t.exit_code() {
                 None if ended => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES => {
+                    // A login that never held (cancelled or wrong password) is not retried.
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
@@ -947,8 +954,7 @@ impl App {
                     tab.retry_at = None;
                 }
                 Some(255) => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES && tab.held =>
-                    {
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
@@ -1145,7 +1151,12 @@ impl App {
             .filter(|p| !p.user.is_empty())
             .map(|p| p.keepass_entry.clone())
             .unwrap_or_default();
-        if session.keepass_entry.is_empty() && proxy_entry.is_empty() {
+        // A typed password may be saved when the database is open and writable.
+        let can_save = session.is_ssh()
+            && session.keepass_entry.is_empty()
+            && self.keepass.as_ref().is_some_and(|k| k.writable())
+            && self.saved_index(session).is_some();
+        if session.keepass_entry.is_empty() && proxy_entry.is_empty() && !can_save {
             return None;
         }
         let keepass = self.keepass.as_mut()?;
@@ -1170,7 +1181,40 @@ impl App {
         };
         let password = get(&session.keepass_entry, &format!("\"{}\"", session.name));
         let proxy_password = get(&proxy_entry, "the proxy");
-        Offer::new(session, password, proxy_password, otp).ok()
+        Offer::new(session, password, proxy_password, otp, can_save).ok()
+    }
+
+    /// Saves passwords that were typed in the prompt window with "Save
+    /// password" ticked, and links the session to the new KeePass entry.
+    fn save_typed_passwords(&mut self) {
+        for saved in crate::offer::take_saved() {
+            let Some(i) =
+                self.store.sessions.iter().position(|s| {
+                    s.name == saved.name && s.host == saved.host && s.user == saved.user
+                })
+            else {
+                continue;
+            };
+            let mut session = self.store.sessions[i].clone();
+            if !session.keepass_entry.is_empty() {
+                continue;
+            }
+            match self.save_password(&mut session, &saved.password) {
+                Ok(()) => {
+                    let entry = session.keepass_entry.clone();
+                    self.store.sessions[i].keepass_entry.clone_from(&entry);
+                    for tab in &mut self.tabs {
+                        if tab.session.name == saved.name && tab.session.host == saved.host {
+                            tab.session.keepass_entry.clone_from(&entry);
+                        }
+                    }
+                    self.save();
+                }
+                Err(e) => {
+                    self.dialog = Some(Dialog::Message(format!("Cannot save the password: {e:#}")));
+                }
+            }
+        }
     }
 
     fn needs_unlock<'a>(&self, mut sessions: impl Iterator<Item = &'a Session>) -> bool {
@@ -1473,14 +1517,20 @@ impl App {
                         match crate::frames::Frames::start(ctx) {
                             Ok(f) => {
                                 envs.push(("XTEMIR_FRAMES".to_string(), f.env()));
-                                let label = if session.name.is_empty() || session.name == session.host {
-                                    session.host.clone()
-                                } else {
-                                    format!("{} ({})", session.name, session.host)
-                                };
+                                let label =
+                                    if session.name.is_empty() || session.name == session.host {
+                                        session.host.clone()
+                                    } else {
+                                        format!("{} ({})", session.name, session.host)
+                                    };
                                 let tags = session.tag_list();
                                 envs.extend(crate::frames::profile_env(&session.rdp));
-                                f.configure(label, crate::rdpbar::Env::from_tags(&tags), session.rdp.clone(), plugin.manifest.protocol == "rdp");
+                                f.configure(
+                                    label,
+                                    crate::rdpbar::Env::from_tags(&tags),
+                                    session.rdp.clone(),
+                                    plugin.manifest.protocol == "rdp",
+                                );
                                 frames = Some(f);
                             }
                             Err(e) => crate::frames::log(&format!("cannot listen: {e}")),
@@ -1499,7 +1549,8 @@ impl App {
                         }
                     }
                     crate::plugin::command_for(plugin, session).and_then(|(program, args)| {
-                        let t = Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
+                        let t =
+                            Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
                         if let (Some(f), Some(pid)) = (frames, t.pid()) {
                             crate::frames::register(pid, f);
                         }
@@ -4372,11 +4423,31 @@ impl App {
 
     /// The thin strip at the inner edge of the Session Manager: a click folds
     /// it to the narrow rail.
-    fn manager_handle(&mut self, ui: &mut egui::Ui) {
+    fn manager_handle(&mut self, ui: &mut egui::Ui, max_width: f32) {
         let rect = ui.max_rect();
         let response = ui
-            .interact(rect, ui.scope_id().with("handle"), Sense::click())
-            .on_hover_text(crate::lang::tr("Hide the Session Manager"));
+            .interact(rect, ui.scope_id().with("handle"), Sense::click_and_drag())
+            .on_hover_text(crate::lang::tr("Drag to resize, click to hide the Session Manager"));
+        if response.dragged() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                // The panel's outer edge is at the window side; the pointer
+                // gives the new width directly.
+                let edge = ui.ctx().content_rect();
+                let new = if self.settings.manager_right {
+                    edge.right() - pos.x
+                } else {
+                    pos.x - edge.left()
+                };
+                self.settings.sessions_look.width = new.clamp(MANAGER_MIN, max_width);
+            }
+            ui.ctx().request_repaint();
+        }
+        if response.drag_stopped() {
+            self.save_settings();
+        }
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
         let visuals = ui.visuals();
         let hovered = response.hovered();
         if hovered {
@@ -5328,6 +5399,7 @@ impl eframe::App for App {
         self.open_keepass_with_master();
         self.poll_update();
         self.poll_key_job();
+        self.save_typed_passwords();
         self.auto_reconnect(&ctx);
         self.anti_idle(&ctx);
         // A program left open for days looks again now and then.
@@ -5398,17 +5470,25 @@ impl eframe::App for App {
             let fill = visuals
                 .panel_fill
                 .lerp_to_gamma(visuals.faint_bg_color, 0.6);
-            let look = &self.settings.sessions_look;
-            side_panel(&format!("sessions{}", look.width_rev))
-                .resizable(true)
-                .default_size(look.width.clamp(200.0, 450.0))
-                .size_range(170.0..=480.0)
+            // The width is ours, not egui's: the panel is exactly this wide and
+            // the handle at its inner edge drags it, so the content can never
+            // push it wider and it shrinks again when dragged back.
+            let max_width = (ui.available_width() * 0.6).clamp(MANAGER_MIN, MANAGER_MAX);
+            let width = self
+                .settings
+                .sessions_look
+                .width
+                .clamp(MANAGER_MIN, max_width);
+            side_panel("sessions")
+                .resizable(false)
+                .exact_size(width)
                 .frame(
                     egui::Frame::new()
                         .fill(fill)
                         .inner_margin(egui::Margin::symmetric(10, 8)),
                 )
                 .show(ui, |ui| {
+                    ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                     self.manager_title(ui);
                     self.manager(ui, &mut actions);
                 });
@@ -5417,7 +5497,7 @@ impl eframe::App for App {
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(fill))
-                .show(ui, |ui| self.manager_handle(ui));
+                .show(ui, |ui| self.manager_handle(ui, max_width));
         } else if self.show_manager {
             side_panel("rail")
                 .exact_size(30.0)
