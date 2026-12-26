@@ -10,6 +10,16 @@ use crate::icons::{self, Look};
 /// Marks a drag of the selected sessions.
 struct Dragged;
 
+/// Panel colour pushed towards the text colour: works in dark and light themes.
+fn lift(v: &egui::Visuals, amount: f32) -> Color32 {
+    v.panel_fill.lerp_to_gamma(v.text_color(), amount)
+}
+
+/// Fill of a selected row: the accent, softened so the text stays readable.
+fn selected_fill(v: &egui::Visuals) -> Color32 {
+    v.panel_fill.lerp_to_gamma(v.selection.bg_fill, 0.45)
+}
+
 fn drop_target(ui: &egui::Ui, response: &egui::Response) -> bool {
     if response.dnd_hover_payload::<Dragged>().is_some() {
         let stroke = Stroke::new(1.5, ui.visuals().selection.stroke.color);
@@ -102,13 +112,24 @@ fn draw_tags_right(
 
 /// A small label such as `RDP` or `SSH` in a thin frame, at `x`; returns the
 /// next free x.
-fn draw_badge(painter: &egui::Painter, x: f32, rect: egui::Rect, label: &str, color: Color32) -> f32 {
+fn draw_badge(
+    painter: &egui::Painter,
+    x: f32,
+    rect: egui::Rect,
+    label: &str,
+    color: Color32,
+) -> f32 {
     let g = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(9.5), color);
     let r = egui::Rect::from_min_size(
         egui::pos2(x, rect.center().y - g.size().y / 2.0 - 1.5),
         g.size() + egui::vec2(8.0, 3.0),
     );
-    painter.rect_stroke(r, 4.0, Stroke::new(1.0, color.gamma_multiply(0.7)), StrokeKind::Inside);
+    painter.rect_stroke(
+        r,
+        4.0,
+        Stroke::new(1.0, color.gamma_multiply(0.7)),
+        StrokeKind::Inside,
+    );
     painter.galley(r.min + egui::vec2(4.0, 1.5), g, color);
     r.right() + 5.0
 }
@@ -132,7 +153,8 @@ fn section(ui: &mut egui::Ui, key: &str, title: &str) -> bool {
         if head.clicked() {
             ui.data_mut(|d| d.insert_temp(id, !open));
         }
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), Sense::hover());
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), Sense::hover());
         ui.painter().line_segment(
             [rect.left_center(), rect.right_center()],
             Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
@@ -174,13 +196,11 @@ impl App {
         labels.sort();
         labels.dedup();
         let active = self.proto_filter.is_some() || self.fav_only;
-        let button = egui::Button::new(
-            egui::RichText::new("☰").color(if active {
-                crate::menu::ACCENT
-            } else {
-                ui.visuals().text_color()
-            }),
-        )
+        let button = egui::Button::new(egui::RichText::new("☰").color(if active {
+            crate::menu::ACCENT
+        } else {
+            ui.visuals().text_color()
+        }))
         .min_size(size);
         let r = ui
             .add(button)
@@ -286,7 +306,8 @@ impl App {
     pub fn manager(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // The filter and the two buttons share one look: same height and
         // corners.
-        let height: f32 = [24.0, 28.0, 34.0][usize::from(self.settings.sessions_look.controls_size.min(2))];
+        let height: f32 =
+            [24.0, 28.0, 34.0][usize::from(self.settings.sessions_look.controls_size.min(2))];
         ui.add_space(2.0);
         ui.scope(|ui| {
             let visuals = ui.visuals_mut();
@@ -312,7 +333,8 @@ impl App {
             if self.settings.sessions_look.show_search {
                 ui.horizontal(|ui| {
                     let side = egui::vec2(height, height);
-                    let room = ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
+                    let room =
+                        ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
@@ -322,7 +344,11 @@ impl App {
                     );
                     self.filter_button(ui, side);
                     let any_open = !self.groups_folded;
-                    let tip = if any_open { "Collapse all groups" } else { "Expand all groups" };
+                    let tip = if any_open {
+                        "Collapse all groups"
+                    } else {
+                        "Expand all groups"
+                    };
                     if ui
                         .add(egui::Button::new(if any_open { "⏶" } else { "⏷" }).min_size(side))
                         .on_hover_text(crate::lang::tr(tip))
@@ -421,6 +447,10 @@ impl App {
             .id_salt(("sessions list", self.settings.sessions_look.width_rev))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+              // Room left and right, so group headers and the scrollbar are not cut.
+              egui::Frame::new()
+                .inner_margin(egui::Margin { left: 6, right: 8, top: 0, bottom: 0 })
+                .show(ui, |ui| {
                 ui.visuals_mut().indent_has_left_vline = self.settings.sessions_look.guide_lines;
                 ui.add_space(4.0);
                 let mut order = Vec::new();
@@ -438,7 +468,11 @@ impl App {
                     .collect();
                 favorites.sort_by_key(|&i| (self.store.sessions[i].name.to_lowercase(), i));
                 if !favorites.is_empty()
-                    && section(ui, "favorites", &format!("{} (★)", crate::lang::tr("FAVORITES")))
+                    && section(
+                        ui,
+                        "favorites",
+                        &format!("{} (★)", crate::lang::tr("FAVORITES")),
+                    )
                 {
                     for i in favorites {
                         ui.push_id(("favorite", i), |ui| {
@@ -475,6 +509,7 @@ impl App {
                     let moved = self.selected.iter().copied().collect();
                     actions.push(Action::Move(moved, String::new()));
                 }
+              });
             });
     }
 
@@ -527,18 +562,27 @@ impl App {
         }
         for (i, t) in recent {
             let s = self.store.sessions[i].clone();
-            let (rect, r) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), 24.0),
-                Sense::click(),
-            );
+            let (rect, r) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::click());
             let weak = ui.visuals().weak_text_color();
             if r.hovered() {
                 ui.painter()
                     .rect_filled(rect, 5.0, ui.visuals().widgets.hovered.weak_bg_fill);
             }
-            ui.painter()
-                .text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, "⏱", egui::FontId::proportional(14.0), weak);
-            let x = draw_badge(ui.painter(), rect.left() + 28.0, rect, &self.proto_label(&s), weak);
+            ui.painter().text(
+                rect.left_center() + egui::vec2(10.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                "⏱",
+                egui::FontId::proportional(14.0),
+                weak,
+            );
+            let x = draw_badge(
+                ui.painter(),
+                rect.left() + 28.0,
+                rect,
+                &self.proto_label(&s),
+                weak,
+            );
             let when = ui.painter().layout_no_wrap(
                 crate::dashboard::ago(t),
                 egui::FontId::proportional(12.0),
@@ -555,9 +599,18 @@ impl App {
                 name,
                 ui.visuals().text_color(),
             );
-            ui.painter()
-                .galley(egui::pos2(wx, rect.center().y - when.size().y / 2.0), when, weak);
-            if r.on_hover_text(format!("{} — {}", s.name, crate::lang::tr("click to connect"))).clicked() {
+            ui.painter().galley(
+                egui::pos2(wx, rect.center().y - when.size().y / 2.0),
+                when,
+                weak,
+            );
+            if r.on_hover_text(format!(
+                "{} — {}",
+                s.name,
+                crate::lang::tr("click to connect")
+            ))
+            .clicked()
+            {
                 actions.push(Action::Connect(vec![s]));
             }
         }
@@ -753,7 +806,7 @@ impl App {
                 let visuals = ui.visuals();
                 let fill = match color {
                     Some(c) => c.gamma_multiply(self.settings.sessions_look.group_tint),
-                    None => visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.0),
+                    None => lift(visuals, 0.08),
                 };
                 ui.painter().set(
                     back,
@@ -769,7 +822,7 @@ impl App {
                             .noninteractive
                             .bg_stroke
                             .color
-                            .gamma_multiply(1.5),
+                            .lerp_to_gamma(visuals.text_color(), 0.25),
                     ),
                     egui::StrokeKind::Inside,
                 );
@@ -956,7 +1009,7 @@ impl App {
                 0 => 7.0,
                 2 => 20.0,
                 _ => 12.0,
-            } + self.settings.sessions_look.row_pad * 2.0;
+            } + (self.settings.sessions_look.row_pad + 2.0) * 2.0;
         let look_now = self.settings.sessions_look.clone();
         let icon_room = if look_now.proto_badge {
             42.0
@@ -992,9 +1045,9 @@ impl App {
                 Sense::click()
             },
         );
-        ui.add_space(look_now.row_gap);
+        ui.add_space(look_now.row_gap + 2.0);
         let hit = rect;
-        let rect = rect.shrink2(egui::vec2(look_now.row_margin, 0.0));
+        let rect = rect.shrink2(egui::vec2(look_now.row_margin + 3.0, 0.0));
         let _ = hit;
         let status = if open { "connected" } else { "disconnected" };
         let who = if session.user.is_empty() {
@@ -1020,12 +1073,20 @@ impl App {
             let painter = ui.painter();
             let rad = self.settings.sessions_look.row_radius;
             if selected {
-                painter.rect_filled(rect, rad, visuals.selection.bg_fill);
+                painter.rect_filled(rect, rad, selected_fill(visuals));
+                painter.rect_stroke(
+                    rect.shrink(0.5),
+                    rad,
+                    Stroke::new(1.0, visuals.selection.bg_fill),
+                    StrokeKind::Inside,
+                );
             } else if response.hovered() {
-                painter.rect_filled(rect, rad, visuals.widgets.hovered.weak_bg_fill);
+                painter.rect_filled(rect, rad, lift(visuals, 0.10));
             } else if self.settings.sessions_look.row_bg_on {
                 let [r, g, b, a] = self.settings.sessions_look.row_bg;
                 painter.rect_filled(rect, rad, Color32::from_rgba_unmultiplied(r, g, b, a));
+            } else {
+                painter.rect_filled(rect, rad, lift(visuals, 0.035));
             }
             if self.settings.sessions_look.prod_highlight && session.has_prod_tag() {
                 let red = if self.settings.sessions_look.prod_color_on {
@@ -1070,20 +1131,12 @@ impl App {
                 );
                 painter.rect_filled(bar, 1.5, color);
             }
-            let rect = egui::Rect::from_min_max(
-                rect.min,
-                egui::pos2(rect.max.x - dots_w, rect.max.y),
-            );
-            let text = if selected {
-                visuals.selection.stroke.color
-            } else {
-                visuals.text_color()
-            };
-            let weak = if selected {
-                text.gamma_multiply(0.75)
-            } else {
-                visuals.weak_text_color()
-            };
+            let rect =
+                egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x - dots_w, rect.max.y));
+            let text = visuals.text_color();
+            let weak = visuals
+                .weak_text_color()
+                .lerp_to_gamma(visuals.text_color(), 0.35);
             let dot = if self.settings.sessions_look.dot_right {
                 rect.right_center() - egui::vec2(12.0, 0.0)
             } else {

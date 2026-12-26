@@ -318,19 +318,34 @@ impl App {
         let mut quit = false;
         let folders = self.store.all_folders();
         // The default modal frame uses the narrow menu margin; dialogs need air.
-        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(14));
+        let margin = if matches!(dialog, Dialog::Options(_)) {
+            0
+        } else {
+            14
+        };
+        let frame =
+            egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(margin));
         // A stable id keeps the window's size memory, and the area is kept on screen
         // (a dialog taller than the window used to slide up above the top edge).
         let modal = egui::Modal::new(egui::Id::unique("dialog"))
             .frame(frame)
-            .area(
+            .area(if let Dialog::Options(state) = &dialog {
+                // Options can be dragged by its title bar.
+                egui::Area::new(egui::Id::unique("options dialog"))
+                    .kind(egui::UiKind::Modal)
+                    .order(egui::Order::Foreground)
+                    .pivot(egui::Align2::CENTER_CENTER)
+                    .fixed_pos(ctx.content_rect().center() + state.offset)
+                    .constrain(true)
+                    .constrain_to(ctx.content_rect())
+            } else {
                 egui::Modal::default_area(egui::Id::unique("dialog"))
                     .constrain(true)
-                    .constrain_to(ctx.content_rect()),
-            )
+                    .constrain_to(ctx.content_rect())
+            })
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Options(_)) {
-                    930.0
+                    (ctx.content_rect().width() - 40.0).clamp(760.0, 1040.0)
                 } else if matches!(dialog, Dialog::Edit { .. }) {
                     (ctx.content_rect().width() - 60.0).clamp(520.0, 900.0)
                 } else if matches!(dialog, Dialog::Color { .. }) {
@@ -2070,7 +2085,11 @@ let (ssh, serial, local) =
     }
 
     /// Saves a newly typed password and links the session to it.
-    fn save_password(&mut self, session: &mut Session, password: &str) -> anyhow::Result<()> {
+    pub(crate) fn save_password(
+        &mut self,
+        session: &mut Session,
+        password: &str,
+    ) -> anyhow::Result<()> {
         if password.is_empty() {
             return Ok(());
         }
@@ -2079,7 +2098,11 @@ let (ssh, serial, local) =
             .keepass
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("Unlock the KeePass database first."))?;
-        let scheme = if session.is_ssh() { "ssh" } else { &session.protocol };
+        let scheme = if session.is_ssh() {
+            "ssh"
+        } else {
+            &session.protocol
+        };
         let url = format!("{scheme}://{}:{}", session.host, session.port);
         session.keepass_entry = keepass.store(
             &session.keepass_entry,
