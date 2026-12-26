@@ -9,12 +9,17 @@ use crate::menu::ACCENT;
 const ON_ACCENT: Color32 = Color32::from_rgb(0x0f, 0x17, 0x2a);
 
 /// The darker field colour (inputs, switch tracks, the segmented rail).
+/// Text boxes: clearly apart from the card they sit on.
 pub fn field_bg(ui: &Ui) -> Color32 {
-    ui.visuals().extreme_bg_color
+    let v = ui.visuals();
+    let towards = if v.dark_mode { Color32::BLACK } else { Color32::WHITE };
+    v.faint_bg_color.lerp_to_gamma(towards, 0.45)
 }
 
+/// A border you can see on every theme (a share of the text colour).
 pub fn field_stroke(ui: &Ui) -> Color32 {
-    ui.visuals().widgets.inactive.bg_stroke.color
+    let v = ui.visuals();
+    v.faint_bg_color.lerp_to_gamma(v.text_color(), 0.42)
 }
 
 /// A pill switch (36 x 20) followed by its text; the whole row is the target.
@@ -58,7 +63,7 @@ pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Respons
     let knob = if *value {
         ON_ACCENT
     } else {
-        Color32::from_rgb(0xcb, 0xd5, 0xe1)
+        ui.visuals().weak_text_color()
     };
     let x = track.left() + 9.0 + 16.0 * t;
     p.circle_filled(
@@ -172,8 +177,13 @@ pub fn primary(ui: &mut Ui, text: &str) -> Response {
 /// Looks of the controls inside the window: dark fields, thin accent sliders.
 pub fn style_window(ui: &mut Ui) {
     let (bg, line) = (field_bg(ui), field_stroke(ui));
+    // Rails, scroll bar handles and check boxes: a mid tone, not the card's own.
+    let rail = ui
+        .visuals()
+        .faint_bg_color
+        .lerp_to_gamma(ui.visuals().text_color(), 0.28);
     let s = ui.style_mut();
-    s.spacing.slider_rail_height = 5.0;
+    s.spacing.slider_rail_height = 6.0;
     s.spacing.slider_width = 220.0;
     s.spacing.button_padding = vec2(12.0, 5.0);
     s.spacing.interact_size.y = 26.0;
@@ -184,9 +194,21 @@ pub fn style_window(ui: &mut Ui) {
     s.visuals.widgets.active.corner_radius = CornerRadius::same(6);
     s.visuals.widgets.open.corner_radius = CornerRadius::same(6);
     s.visuals.selection.bg_fill = ACCENT;
-    s.visuals.widgets.inactive.bg_fill = bg;
+    s.visuals.extreme_bg_color = bg;
+    s.visuals.widgets.inactive.bg_fill = rail;
+    s.visuals.widgets.hovered.bg_fill = rail.lerp_to_gamma(ACCENT, 0.5);
     s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
     s.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+    s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, line);
+    s.visuals.widgets.inactive.fg_stroke = Stroke::new(1.5, s.visuals.text_color());
+    s.spacing.scroll.foreground_color = true;
+    s.spacing.scroll.bar_width = 12.0;
+    s.spacing.scroll.dormant_background_opacity = 1.0;
+    s.spacing.scroll.active_background_opacity = 1.0;
+    s.spacing.scroll.interact_background_opacity = 1.0;
+    s.spacing.scroll.dormant_handle_opacity = 1.0;
+    s.spacing.scroll.active_handle_opacity = 1.0;
+    s.spacing.scroll.interact_handle_opacity = 1.0;
 }
 
 /// Muted 12 px text under a control.
