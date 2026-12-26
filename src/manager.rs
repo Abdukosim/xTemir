@@ -10,6 +10,16 @@ use crate::icons::{self, Look};
 /// Marks a drag of the selected sessions.
 struct Dragged;
 
+/// Panel colour pushed towards the text colour: works in dark and light themes.
+fn lift(v: &egui::Visuals, amount: f32) -> Color32 {
+    v.panel_fill.lerp_to_gamma(v.text_color(), amount)
+}
+
+/// Fill of a selected row: the accent, softened so the text stays readable.
+fn selected_fill(v: &egui::Visuals) -> Color32 {
+    v.panel_fill.lerp_to_gamma(v.selection.bg_fill, 0.45)
+}
+
 fn drop_target(ui: &egui::Ui, response: &egui::Response) -> bool {
     if response.dnd_hover_payload::<Dragged>().is_some() {
         let stroke = Stroke::new(1.5, ui.visuals().selection.stroke.color);
@@ -421,6 +431,10 @@ impl App {
             .id_salt(("sessions list", self.settings.sessions_look.width_rev))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+              // Room left and right, so group headers and the scrollbar are not cut.
+              egui::Frame::new()
+                .inner_margin(egui::Margin { left: 6, right: 8, top: 0, bottom: 0 })
+                .show(ui, |ui| {
                 ui.visuals_mut().indent_has_left_vline = self.settings.sessions_look.guide_lines;
                 ui.add_space(4.0);
                 let mut order = Vec::new();
@@ -475,6 +489,7 @@ impl App {
                     let moved = self.selected.iter().copied().collect();
                     actions.push(Action::Move(moved, String::new()));
                 }
+              });
             });
     }
 
@@ -753,7 +768,7 @@ impl App {
                 let visuals = ui.visuals();
                 let fill = match color {
                     Some(c) => c.gamma_multiply(self.settings.sessions_look.group_tint),
-                    None => visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.0),
+                    None => lift(visuals, 0.08),
                 };
                 ui.painter().set(
                     back,
@@ -769,7 +784,7 @@ impl App {
                             .noninteractive
                             .bg_stroke
                             .color
-                            .gamma_multiply(1.5),
+                            .lerp_to_gamma(visuals.text_color(), 0.25),
                     ),
                     egui::StrokeKind::Inside,
                 );
@@ -956,7 +971,7 @@ impl App {
                 0 => 7.0,
                 2 => 20.0,
                 _ => 12.0,
-            } + self.settings.sessions_look.row_pad * 2.0;
+            } + (self.settings.sessions_look.row_pad + 2.0) * 2.0;
         let look_now = self.settings.sessions_look.clone();
         let icon_room = if look_now.proto_badge {
             42.0
@@ -992,9 +1007,9 @@ impl App {
                 Sense::click()
             },
         );
-        ui.add_space(look_now.row_gap);
+        ui.add_space(look_now.row_gap + 2.0);
         let hit = rect;
-        let rect = rect.shrink2(egui::vec2(look_now.row_margin, 0.0));
+        let rect = rect.shrink2(egui::vec2(look_now.row_margin + 3.0, 0.0));
         let _ = hit;
         let status = if open { "connected" } else { "disconnected" };
         let who = if session.user.is_empty() {
@@ -1020,12 +1035,20 @@ impl App {
             let painter = ui.painter();
             let rad = self.settings.sessions_look.row_radius;
             if selected {
-                painter.rect_filled(rect, rad, visuals.selection.bg_fill);
+                painter.rect_filled(rect, rad, selected_fill(visuals));
+                painter.rect_stroke(
+                    rect.shrink(0.5),
+                    rad,
+                    Stroke::new(1.0, visuals.selection.bg_fill),
+                    StrokeKind::Inside,
+                );
             } else if response.hovered() {
-                painter.rect_filled(rect, rad, visuals.widgets.hovered.weak_bg_fill);
+                painter.rect_filled(rect, rad, lift(visuals, 0.10));
             } else if self.settings.sessions_look.row_bg_on {
                 let [r, g, b, a] = self.settings.sessions_look.row_bg;
                 painter.rect_filled(rect, rad, Color32::from_rgba_unmultiplied(r, g, b, a));
+            } else {
+                painter.rect_filled(rect, rad, lift(visuals, 0.035));
             }
             if self.settings.sessions_look.prod_highlight && session.has_prod_tag() {
                 let red = if self.settings.sessions_look.prod_color_on {
@@ -1074,16 +1097,10 @@ impl App {
                 rect.min,
                 egui::pos2(rect.max.x - dots_w, rect.max.y),
             );
-            let text = if selected {
-                visuals.selection.stroke.color
-            } else {
-                visuals.text_color()
-            };
-            let weak = if selected {
-                text.gamma_multiply(0.75)
-            } else {
-                visuals.weak_text_color()
-            };
+            let text = visuals.text_color();
+            let weak = visuals
+                .weak_text_color()
+                .lerp_to_gamma(visuals.text_color(), 0.35);
             let dot = if self.settings.sessions_look.dot_right {
                 rect.right_center() - egui::vec2(12.0, 0.0)
             } else {
