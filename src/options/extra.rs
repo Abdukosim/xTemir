@@ -2,6 +2,7 @@
 
 use eframe::egui;
 
+use super::widgets::{helper, row, seg, seg_group, slider, switch};
 use super::{options_card, page_title};
 use crate::app::App;
 use crate::settings::{AlgoPref, TagDef, TagRule};
@@ -18,11 +19,12 @@ fn algo_editor(
     let mut changed = ui
         .checkbox(&mut pref.custom, crate::lang::tr(use_text))
         .changed();
-    ui.weak(crate::lang::tr(note));
+    helper(ui, crate::lang::tr(note));
     if known.is_empty() {
-        ui.weak(crate::lang::tr(
-            "The list could not be read from the local ssh.",
-        ));
+        helper(
+            ui,
+            crate::lang::tr("The list could not be read from the local ssh."),
+        );
         return changed;
     }
     if !pref.custom {
@@ -38,7 +40,7 @@ fn algo_editor(
             for (n, name) in order.iter().enumerate() {
                 ui.horizontal(|ui| {
                     let mut on = !pref.off.contains(name);
-                    if ui.checkbox(&mut on, name).changed() {
+                    if switch(ui, &mut on, name).changed() {
                         pref.off.retain(|k| k != name);
                         if !on {
                             pref.off.push(name.clone());
@@ -112,7 +114,8 @@ impl App {
             );
         });
         options_card(ui, "Renegotiating keys", |ui| {
-            ui.checkbox(
+            switch(
+                ui,
                 &mut self.settings.rekey_custom,
                 crate::lang::tr("Change the keys of long connections (all sessions)"),
             );
@@ -175,7 +178,7 @@ impl App {
                         "Tab Tag",
                         "",
                     ] {
-                        ui.weak(crate::lang::tr(h));
+                        helper(ui, crate::lang::tr(h));
                     }
                     ui.end_row();
                     for (n, d) in cfg.defs.iter_mut().enumerate() {
@@ -220,11 +223,11 @@ impl App {
                         });
                         ui.horizontal(|ui| {
                             let mut v = d.opacity as u32;
-                            ui.add(egui::Slider::new(&mut v, 10..=100).show_value(false));
+                            slider(ui, egui::Slider::new(&mut v, 10..=100).show_value(false));
                             ui.label(format!("{v}%"));
                             d.opacity = v as u8;
                         });
-                        ui.checkbox(&mut d.on_tab, "");
+                        switch(ui, &mut d.on_tab, "");
                         if ui
                             .small_button("×")
                             .on_hover_text(crate::lang::tr("Delete"))
@@ -249,22 +252,25 @@ impl App {
             }
         });
         options_card(ui, "Alert tags", |ui| {
-            ui.weak(crate::lang::tr(
-                "A tag with a banner or border marks its hosts as production: the warning bar \
+            helper(
+                ui,
+                crate::lang::tr(
+                    "A tag with a banner or border marks its hosts as production: the warning bar \
                  and frame are shown in the terminal.",
-            ));
+                ),
+            );
             egui::Grid::new("tag alerts")
                 .num_columns(4)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
                     for h in ["Tag", "Warning banner", "Alert border", "Banner text"] {
-                        ui.weak(crate::lang::tr(h));
+                        helper(ui, crate::lang::tr(h));
                     }
                     ui.end_row();
                     for d in cfg.defs.iter_mut() {
                         ui.label(&d.name);
-                        ui.checkbox(&mut d.banner, "");
-                        ui.checkbox(&mut d.border, "");
+                        switch(ui, &mut d.banner, "");
+                        switch(ui, &mut d.border, "");
                         ui.add(
                             egui::TextEdit::singleline(&mut d.banner_text)
                                 .hint_text(crate::lang::tr("general text"))
@@ -275,9 +281,12 @@ impl App {
                 });
         });
         options_card(ui, "Automatic tags", |ui| {
-            ui.weak(crate::lang::tr(
-                "A host whose name or address matches the pattern gets the tag by itself (* and ? work).",
-            ));
+            helper(
+                ui,
+                crate::lang::tr(
+                    "A host whose name or address matches the pattern gets the tag by itself (* and ? work).",
+                ),
+            );
             let mut delete = None;
             egui::Grid::new("tag rules")
                 .num_columns(3)
@@ -312,48 +321,53 @@ impl App {
             }
         });
         options_card(ui, "Production hosts", |ui| {
-            ui.checkbox(
+            switch(
+                ui,
                 &mut cfg.border_on_alert,
                 crate::lang::tr("Change the terminal border color for hosts with an alert tag"),
             );
-            ui.checkbox(
+            switch(
+                ui,
                 &mut cfg.confirm_typing,
                 crate::lang::tr("Ask for confirmation before typing (one click on Unlock)"),
             );
-            ui.checkbox(
+            switch(
+                ui,
                 &mut cfg.alert_paste,
                 crate::lang::tr("Ask before every paste"),
             );
         });
         options_card(ui, "Warning banner", |ui| {
-            ui.checkbox(
+            switch(
+                ui,
                 &mut cfg.banner_on,
                 crate::lang::tr("Show the warning bar above the terminal"),
             );
             ui.add_enabled_ui(cfg.banner_on, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(crate::lang::tr("General text"));
+                row(ui, &crate::lang::tr("General text"), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut cfg.banner_text).desired_width(280.0));
                 });
-                ui.checkbox(
+                switch(
+                    ui,
                     &mut cfg.banner_show_host,
                     crate::lang::tr("Show user@host and the tab name on the bar"),
                 );
             });
         });
         options_card(ui, "Tags on tabs and in the list", |ui| {
-            ui.checkbox(
+            switch(
+                ui,
                 &mut cfg.badge_in_tree,
                 crate::lang::tr("Show tag badge in Session tree list"),
             );
-            ui.checkbox(
+            switch(
+                ui,
                 &mut cfg.tab_show,
                 crate::lang::tr("Show tag on tab (Tab Tag)"),
             );
             ui.add_enabled_ui(cfg.tab_show, |ui| {
                 ui.indent("tab tag look", |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(crate::lang::tr("Tab Tag Font Size:"));
+                    row(ui, &crate::lang::tr("Tab Tag Font Size:"), |ui| {
                         ui.add(
                             egui::DragValue::new(&mut cfg.tab_font_size)
                                 .range(6..=20)
@@ -362,12 +376,12 @@ impl App {
                         ui.add_space(12.0);
                         ui.label(crate::lang::tr("Opacity:"));
                         let mut v = cfg.tab_opacity as u32;
-                        ui.add(egui::Slider::new(&mut v, 10..=100).show_value(false));
+                        slider(ui, egui::Slider::new(&mut v, 10..=100).show_value(false));
                         ui.label(format!("{v}%"));
                         cfg.tab_opacity = v as u8;
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut cfg.tab_border, crate::lang::tr("Border"));
+                        switch(ui, &mut cfg.tab_border, crate::lang::tr("Border"));
                         ui.label(crate::lang::tr("Border Color:"));
                         optional_color(ui, &mut cfg.tab_border_color, "tag color");
                         ui.add_space(12.0);
@@ -388,143 +402,178 @@ impl App {
         let tr = crate::lang::tr;
         options_card(ui, "Layout", |ui| {
             let look = &mut self.settings.sessions_look;
-            ui.horizontal(|ui| {
-                ui.label(tr("Panel position"));
-                ui.radio_value(&mut self.settings.manager_right, false, tr("Left"));
-                ui.radio_value(&mut self.settings.manager_right, true, tr("Right"));
+            row(ui, &tr("Panel position"), |ui| {
+                seg_group(ui, |ui| {
+                    seg(ui, &mut self.settings.manager_right, false, tr("Left"));
+                    seg(ui, &mut self.settings.manager_right, true, tr("Right"));
+                });
             });
-            ui.horizontal(|ui| {
-                ui.label(tr("When the program starts"));
-                ui.radio_value(&mut look.start_folded, false, tr("Expanded"));
-                ui.radio_value(&mut look.start_folded, true, tr("Collapsed"));
+            row(ui, &tr("When the program starts"), |ui| {
+                seg_group(ui, |ui| {
+                    seg(ui, &mut look.start_folded, false, tr("Expanded"));
+                    seg(ui, &mut look.start_folded, true, tr("Collapsed"));
+                });
             });
-            ui.horizontal(|ui| {
-                ui.label(tr("Panel width"));
-                let r = ui.add(egui::Slider::new(&mut look.width, 200.0..=450.0).suffix(" px"));
+            row(ui, &tr("Panel width"), |ui| {
+                let r = ui.add(
+                    egui::DragValue::new(&mut look.width)
+                        .range(200.0..=450.0)
+                        .suffix(" px"),
+                );
+                let r = r.union(slider(
+                    ui,
+                    egui::Slider::new(&mut look.width, 200.0..=450.0).show_value(false),
+                ));
                 if r.drag_stopped() || (r.changed() && !r.dragged()) {
                     look.width_rev += 1;
                 }
             });
-            ui.horizontal(|ui| {
-                ui.label(tr("Row density"));
-                for (n, name) in ["Compact", "Normal", "Comfortable"].into_iter().enumerate() {
-                    ui.radio_value(&mut look.density, n as u8, tr(name));
-                }
+            row(ui, &tr("Size of buttons and bottom icons"), |ui| {
+                seg_group(ui, |ui| {
+                    for (n, name) in ["Small", "Medium", "Large"].into_iter().enumerate() {
+                        seg(ui, &mut look.controls_size, n as u8, tr(name));
+                    }
+                });
             });
-            ui.checkbox(
+            row(ui, &tr("Row density"), |ui| {
+                seg_group(ui, |ui| {
+                    for (n, name) in ["Compact", "Normal", "Comfortable"].into_iter().enumerate() {
+                        seg(ui, &mut look.density, n as u8, tr(name));
+                    }
+                });
+            });
+            switch(
+                ui,
                 &mut look.show_total,
                 tr("Number of hosts next to the title"),
             );
-            ui.horizontal(|ui| {
-                ui.label(tr("Size of buttons and bottom icons"));
-                for (n, name) in ["Small", "Medium", "Large"].into_iter().enumerate() {
-                    ui.radio_value(&mut look.controls_size, n as u8, tr(name));
-                }
-            });
-            ui.checkbox(&mut look.show_search, tr("Search bar"));
-            ui.checkbox(&mut look.show_quick, tr("+ Session and + Group buttons"));
+            switch(ui, &mut look.show_search, tr("Search bar"));
+            switch(
+                ui,
+                &mut look.show_quick,
+                tr("+ Session and + Group buttons"),
+            );
         });
         options_card(ui, "Rows", |ui| {
             let look = &mut self.settings.sessions_look;
-            ui.checkbox(
+            switch(
+                ui,
                 &mut self.settings.host_status,
                 tr("Connection dot of each host"),
             );
-            ui.add_enabled(
-                self.settings.host_status,
-                egui::Checkbox::new(&mut look.dot_right, tr("Dot at the right edge")),
-            );
-            ui.checkbox(
+            ui.add_enabled_ui(self.settings.host_status, |ui| {
+                switch(ui, &mut look.dot_right, tr("Dot at the right edge"));
+            });
+            switch(
+                ui,
                 &mut look.show_os_icon,
                 tr("Protocol / system icon in front of the name"),
             );
-            ui.checkbox(&mut look.show_address, tr("Host at the right of a row"));
-            ui.horizontal(|ui| {
-                ui.label(tr("Host shown as"));
-                for (n, name) in ["host", "user@host", "user@host:port"]
-                    .into_iter()
-                    .enumerate()
-                {
-                    ui.radio_value(&mut look.ip_format, n as u8, name);
-                }
+            switch(ui, &mut look.show_address, tr("Host at the right of a row"));
+            row(ui, &tr("Host shown as"), |ui| {
+                seg_group(ui, |ui| {
+                    for (n, name) in ["host", "user@host", "user@host:port"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        seg(ui, &mut look.ip_format, n as u8, name);
+                    }
+                });
             });
-            ui.add_enabled(
-                look.show_address,
-                egui::Checkbox::new(
+            ui.add_enabled_ui(look.show_address, |ui| {
+                switch(
+                    ui,
                     &mut look.show_cipher,
                     tr("Cipher of a connected host next to it"),
-                ),
-            );
-            ui.horizontal(|ui| {
-                ui.label(tr("Long names"));
-                ui.radio_value(&mut look.wrap_names, false, tr("Cut with …"));
-                ui.radio_value(&mut look.wrap_names, true, tr("Wrap to more lines"));
+                );
             });
-            ui.horizontal(|ui| {
-                ui.label(tr("Font size"));
-                ui.add(egui::Slider::new(
-                    &mut self.settings.list_font_size,
-                    9.0..=22.0,
-                ));
+            row(ui, &tr("Long names"), |ui| {
+                seg_group(ui, |ui| {
+                    seg(ui, &mut look.wrap_names, false, tr("Cut with …"));
+                    seg(ui, &mut look.wrap_names, true, tr("Wrap to more lines"));
+                });
             });
-            ui.horizontal(|ui| {
-                ui.label(tr("Host font size"));
-                ui.add(egui::Slider::new(&mut look.host_font, 9.0..=14.0));
+            row(ui, &tr("Font size"), |ui| {
+                slider(
+                    ui,
+                    egui::Slider::new(&mut self.settings.list_font_size, 9.0..=22.0),
+                );
             });
-            ui.checkbox(
+            row(ui, &tr("Host font size"), |ui| {
+                slider(ui, egui::Slider::new(&mut look.host_font, 9.0..=14.0));
+            });
+            switch(
+                ui,
                 &mut look.hover_buttons,
                 tr("Connect / SFTP / Properties buttons on hover"),
             );
-            ui.checkbox(
+            switch(
+                ui,
                 &mut look.color_stripe,
                 tr("Colour stripe of a host's own colour"),
             );
         });
         options_card(ui, "Tags", |ui| {
             let look = &mut self.settings.sessions_look;
-            ui.checkbox(&mut look.tag_row, tr("Row of tag filters above the list"));
-            ui.checkbox(
+            switch(
+                ui,
+                &mut look.tag_row,
+                tr("Row of tag filters above the list"),
+            );
+            switch(
+                ui,
                 &mut self.settings.tag_cfg.badge_in_tree,
                 tr("Show tags in rows"),
             );
-            ui.add_enabled(
-                self.settings.tag_cfg.badge_in_tree,
-                egui::Checkbox::new(&mut look.tag_after, tr("Tags after the name")),
-            );
-            ui.checkbox(
+            ui.add_enabled_ui(self.settings.tag_cfg.badge_in_tree, |ui| {
+                switch(ui, &mut look.tag_after, tr("Tags after the name"));
+            });
+            switch(
+                ui,
                 &mut look.prod_highlight,
                 tr("Red glow and frame on PROD hosts"),
             );
-            ui.weak(tr("Colour of each tag: Options > Window > Tags."));
+            helper(ui, tr("Colour of each tag: Options > Window > Tags."));
         });
         options_card(ui, "Row look", |ui| {
             let look = &mut self.settings.sessions_look;
-            ui.checkbox(
+            switch(
+                ui,
                 &mut look.tags_right,
                 tr("Tags at the right edge, in one column"),
             );
-            ui.horizontal(|ui| {
-                ui.label(tr("Padding"));
-                ui.add(egui::Slider::new(&mut look.row_pad, 0.0..=12.0).suffix(" px"));
+            row(ui, &tr("Padding"), |ui| {
+                slider(
+                    ui,
+                    egui::Slider::new(&mut look.row_pad, 0.0..=12.0).suffix(" px"),
+                );
+            });
+            row(ui, &tr("Margin"), |ui| {
+                slider(
+                    ui,
+                    egui::Slider::new(&mut look.row_margin, 0.0..=16.0).suffix(" px"),
+                );
+            });
+            row(ui, &tr("Space between rows"), |ui| {
+                slider(
+                    ui,
+                    egui::Slider::new(&mut look.row_gap, 0.0..=10.0).suffix(" px"),
+                );
+            });
+            row(ui, &tr("Corner radius"), |ui| {
+                slider(
+                    ui,
+                    egui::Slider::new(&mut look.row_radius, 0.0..=16.0).suffix(" px"),
+                );
+            });
+            row(ui, &tr("Icon size"), |ui| {
+                slider(
+                    ui,
+                    egui::Slider::new(&mut look.icon_delta, -4.0..=10.0).suffix(" px"),
+                );
             });
             ui.horizontal(|ui| {
-                ui.label(tr("Margin"));
-                ui.add(egui::Slider::new(&mut look.row_margin, 0.0..=16.0).suffix(" px"));
-            });
-            ui.horizontal(|ui| {
-                ui.label(tr("Space between rows"));
-                ui.add(egui::Slider::new(&mut look.row_gap, 0.0..=10.0).suffix(" px"));
-            });
-            ui.horizontal(|ui| {
-                ui.label(tr("Corner radius"));
-                ui.add(egui::Slider::new(&mut look.row_radius, 0.0..=16.0).suffix(" px"));
-            });
-            ui.horizontal(|ui| {
-                ui.label(tr("Icon size"));
-                ui.add(egui::Slider::new(&mut look.icon_delta, -4.0..=10.0).suffix(" px"));
-            });
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut look.row_bg_on, tr("Row background"));
+                switch(ui, &mut look.row_bg_on, tr("Row background"));
                 let [r, g, b, a] = look.row_bg;
                 let mut c = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
                 if ui.color_edit_button_srgba(&mut c).changed() {
@@ -532,7 +581,7 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                ui.checkbox(&mut look.prod_color_on, tr("Own colour for PROD rows"));
+                switch(ui, &mut look.prod_color_on, tr("Own colour for PROD rows"));
                 let mut c = egui::Color32::from_rgb(
                     look.prod_color[0],
                     look.prod_color[1],
@@ -546,16 +595,16 @@ impl App {
         });
         options_card(ui, "Group headers", |ui| {
             let look = &mut self.settings.sessions_look;
-            ui.horizontal(|ui| {
-                ui.label(tr("Corner radius"));
-                ui.add(egui::Slider::new(&mut look.group_radius, 0.0..=16.0).suffix(" px"));
+            row(ui, &tr("Corner radius"), |ui| {
+                slider(
+                    ui,
+                    egui::Slider::new(&mut look.group_radius, 0.0..=16.0).suffix(" px"),
+                );
             });
-            ui.horizontal(|ui| {
-                ui.label(tr("Colour strength"));
-                ui.add(egui::Slider::new(&mut look.group_tint, 0.0..=0.6));
+            row(ui, &tr("Colour strength"), |ui| {
+                slider(ui, egui::Slider::new(&mut look.group_tint, 0.0..=0.6));
             });
-            ui.horizontal(|ui| {
-                ui.label(tr("Icon of a new group"));
+            row(ui, &tr("Icon of a new group"), |ui| {
                 let cur = look
                     .new_group_icon
                     .strip_prefix("kind:")
@@ -580,65 +629,54 @@ impl App {
                         }
                     });
             });
-            ui.weak(tr("Right-click a group: Group look settings…"));
+            helper(ui, tr("Right-click a group: Group look settings…"));
         });
         options_card(ui, "Groups", |ui| {
             let look = &mut self.settings.sessions_look;
-            ui.checkbox(
+            switch(
+                ui,
                 &mut look.guide_lines,
                 tr("Vertical guide lines inside groups"),
             );
-            ui.checkbox(
+            switch(
+                ui,
                 &mut look.show_counts,
                 tr("Number of hosts in a group header"),
             );
-            ui.checkbox(&mut look.group_icons, tr("Group icons"));
-            ui.checkbox(
+            switch(ui, &mut look.group_icons, tr("Group icons"));
+            switch(
+                ui,
                 &mut look.auto_collapse,
                 tr("Opening a group closes the others"),
             );
-            ui.checkbox(
+            switch(
+                ui,
                 &mut look.remember_open,
                 tr("Remember which groups are open"),
             );
-            ui.checkbox(
+            switch(
+                ui,
                 &mut look.show_favorites,
                 tr("Favorites list above the groups"),
             );
-            ui.checkbox(&mut look.show_star, tr("Star on favorite hosts"));
-            ui.checkbox(
-                &mut look.proto_badge,
-                tr("RDP / SSH label in front of a name"),
-            );
-            ui.checkbox(&mut look.show_recent, tr("Recent sessions list"));
-            ui.add_enabled_ui(look.show_recent, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(tr("Most hosts shown in Recent"));
-                    ui.add(egui::Slider::new(&mut look.recent_max, 1..=15));
-                });
-            });
-            ui.checkbox(
-                &mut look.show_footer,
-                tr("Import / Export / Manage bar at the bottom"),
-            );
-            ui.checkbox(&mut look.show_history, tr("History group"));
+            switch(ui, &mut look.show_history, tr("History group"));
             ui.add_enabled_ui(look.show_history, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(tr("Most hosts shown in History"));
-                    ui.add(egui::Slider::new(&mut look.history_max, 3..=100));
+                row(ui, &tr("Most hosts shown in History"), |ui| {
+                    slider(ui, egui::Slider::new(&mut look.history_max, 3..=100));
                 });
             });
         });
         options_card(ui, "Order and clicks", |ui| {
             let look = &mut self.settings.sessions_look;
-            ui.horizontal(|ui| {
-                ui.label(tr("Sort groups"));
-                for (n, name) in ["As created", "A-Z", "Number of hosts"]
-                    .into_iter()
-                    .enumerate()
-                {
-                    ui.radio_value(&mut look.group_sort, n as u8, tr(name));
-                }
+            row(ui, &tr("Sort groups"), |ui| {
+                seg_group(ui, |ui| {
+                    for (n, name) in ["As created", "A-Z", "Number of hosts"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        seg(ui, &mut look.group_sort, n as u8, tr(name));
+                    }
+                });
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Sort hosts"));
@@ -653,13 +691,14 @@ impl App {
                 .into_iter()
                 .enumerate()
                 {
-                    ui.radio_value(&mut look.sort, n as u8, tr(name));
+                    seg(ui, &mut look.sort, n as u8, tr(name));
                 }
             });
-            ui.horizontal(|ui| {
-                ui.label(tr("Single click"));
-                ui.radio_value(&mut look.single_click, 0, tr("Only select"));
-                ui.radio_value(&mut look.single_click, 1, tr("Open in the active tab"));
+            row(ui, &tr("Single click"), |ui| {
+                seg_group(ui, |ui| {
+                    seg(ui, &mut look.single_click, 0, tr("Only select"));
+                    seg(ui, &mut look.single_click, 1, tr("Open in the active tab"));
+                });
             });
             ui.add_enabled_ui(look.single_click == 0, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -673,15 +712,17 @@ impl App {
                     .into_iter()
                     .enumerate()
                     {
-                        ui.radio_value(&mut look.dblclick, n as u8, tr(name));
+                        seg(ui, &mut look.dblclick, n as u8, tr(name));
                     }
                 });
             });
-            ui.checkbox(
+            switch(
+                ui,
                 &mut look.confirm_prod,
                 tr("Ask before connecting to a PROD host"),
             );
-            ui.checkbox(
+            switch(
+                ui,
                 &mut look.drag_drop,
                 tr("Move hosts between groups by dragging"),
             );
@@ -690,7 +731,7 @@ impl App {
         let mut export = false;
         let mut import = false;
         options_card(ui, "Data", |ui| {
-            ui.weak(tr("Changes are saved at once."));
+            helper(ui, tr("Changes are saved at once."));
             ui.horizontal(|ui| {
                 reset = ui.button(tr("Reset this page to defaults")).clicked();
                 export = ui.button(tr("Export sessions (JSON)…")).clicked();
