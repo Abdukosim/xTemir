@@ -288,13 +288,6 @@ fn category_tree(ui: &mut egui::Ui, page: &mut Page, search: &mut String) {
         if nav_item(ui, i == current, &crate::lang::tr(group), i).clicked() && i != current {
             *page = pages[0].0;
         }
-        shown += 1;
-        if nav_item(ui, i == current, &crate::lang::tr(group.0)).clicked() && i != current {
-            *page = group.1[0].0;
-        }
-    }
-    if shown == 0 {
-        ui.weak(crate::lang::tr("No matching sections."));
     }
     if shown == 0 {
         helper(ui, crate::lang::tr("No matching sections."));
@@ -371,24 +364,6 @@ fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
         }
         x = rect.right() + 6.0;
     }
-}
-
-/// A bordered card around a page (or part of one).
-fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let v = ui.visuals().clone();
-    egui::Frame::new()
-        .fill(v.faint_bg_color)
-        .stroke(egui::Stroke::new(
-            1.0,
-            v.widgets.noninteractive.bg_stroke.color,
-        ))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(16, 12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
-    ui.add_space(6.0);
 }
 
 #[derive(Default)]
@@ -1443,12 +1418,7 @@ impl App {
                 );
                 if reset.clicked() {
                     if state.confirm_reset {
-                        let kept = &self.settings;
-                        let mut fresh = crate::settings::Settings::default();
-                        fresh.keepass_database = kept.keepass_database.clone();
-                        fresh.keepass_key_file = kept.keepass_key_file.clone();
-                        fresh.language = kept.language.clone();
-                        self.settings = fresh;
+                        self.reset_settings();
                         state.confirm_reset = false;
                     } else {
                         state.confirm_reset = true;
@@ -1557,7 +1527,7 @@ impl App {
             helper(
                 ui,
                 crate::lang::tr(
-                    "Set the TABTERM_CONFIG environment variable to keep the sessions \
+                    "Set the XTEMIR_CONFIG environment variable to keep the sessions \
                      file somewhere else.",
                 ),
             );
@@ -1789,7 +1759,7 @@ impl App {
             let tag = ui.add(
                 egui::TextEdit::singleline(&mut self.settings.keepass_tag)
                     .desired_width(120.0)
-                    .hint_text("tabterm"),
+                    .hint_text("xTemir"),
             );
             if tag.lost_focus() {
                 self.settings.keepass_tag = self.settings.keepass_tag.trim().to_string();
@@ -1800,7 +1770,7 @@ impl App {
             ui,
             crate::lang::tr(
                 "Entries with this tag are suggested when you type in \"Enter host\". \
-             New passwords saved by tabterm get it automatically.",
+             New passwords saved by xTemir get it automatically.",
             ),
         );
         self.entry_table(ui, form);
@@ -2799,7 +2769,7 @@ impl App {
         helper(
             ui,
             crate::lang::tr(
-                "Tango icons are in the public domain. Glossy icons are drawn for tabterm.",
+                "Tango icons are in the public domain. Glossy icons are drawn for xTemir.",
             ),
         );
         if style_changed {
@@ -3449,6 +3419,11 @@ impl App {
             &mut self.settings.sidebar_pinned,
             crate::lang::tr("Pin Session Manager"),
         );
+        switch(
+            ui,
+            &mut self.settings.dashboard_on_start,
+            crate::lang::tr("Open the Dashboard tab when xTemir starts"),
+        );
         card_end(card, outer);
         let mut card = card_begin(outer, "Tabs");
         let ui = &mut card.content_ui;
@@ -3525,7 +3500,7 @@ impl App {
         helper(
             ui,
             crate::lang::tr(
-                "Connections keep running while the window is hidden. Click the tray icon to show it again; Quit in its menu really closes tabterm.",
+                "Connections keep running while the window is hidden. Click the tray icon to show it again; Quit in its menu really closes xTemir.",
             ),
         );
     }
@@ -3656,7 +3631,7 @@ impl App {
                 ui,
                 crate::lang::tr(
                     "Program that opens a file when you double-click it (or press F4) in the SFTP \
-                 window, for example Notepad++. tabterm downloads the file to a private \
+                 window, for example Notepad++. xTemir downloads the file to a private \
                  temporary folder, starts the program, and uploads the file again every \
                  time you save it. Leave empty to use the built-in editor.",
                 ),
@@ -4399,7 +4374,7 @@ impl App {
                 ui,
                 crate::lang::tr(
                     "To use a saved password for the proxy, unlock the KeePass database \
-                 (Credentials). Otherwise tabterm cannot supply it.",
+                 (Credentials). Otherwise xTemir cannot supply it.",
                 ),
             );
             return;
@@ -4854,7 +4829,7 @@ impl App {
             if switch(
                 ui,
                 &mut self.settings.check_updates,
-                crate::lang::tr("Look for a new version when tabterm starts"),
+                crate::lang::tr("Look for a new version when xTemir starts"),
             )
             .changed()
             {
@@ -4866,7 +4841,7 @@ impl App {
                     ui,
                     format!(
                         "{}: {}",
-                        crate::lang::tr("Installed version"),
+                        crate::lang::tr("Current version"),
                         env!("CARGO_PKG_VERSION")
                     ),
                 );

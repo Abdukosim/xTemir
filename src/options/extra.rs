@@ -417,16 +417,23 @@ impl App {
             row(ui, &tr("Panel width"), |ui| {
                 let r = ui.add(
                     egui::DragValue::new(&mut look.width)
-                        .range(170.0..=600.0)
+                        .range(200.0..=450.0)
                         .suffix(" px"),
                 );
                 let r = r.union(slider(
                     ui,
-                    egui::Slider::new(&mut look.width, 170.0..=600.0).show_value(false),
+                    egui::Slider::new(&mut look.width, 200.0..=450.0).show_value(false),
                 ));
                 if r.drag_stopped() || (r.changed() && !r.dragged()) {
                     look.width_rev += 1;
                 }
+            });
+            row(ui, &tr("Size of buttons and bottom icons"), |ui| {
+                seg_group(ui, |ui| {
+                    for (n, name) in ["Small", "Medium", "Large"].into_iter().enumerate() {
+                        seg(ui, &mut look.controls_size, n as u8, tr(name));
+                    }
+                });
             });
             row(ui, &tr("Row density"), |ui| {
                 seg_group(ui, |ui| {
