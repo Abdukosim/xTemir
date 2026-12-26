@@ -3086,6 +3086,7 @@ impl App {
                 accent: self.settings.custom_accent.clone(),
                 background: self.settings.custom_background.clone(),
                 panel: self.settings.custom_panel.clone(),
+                accent_override: self.settings.accent_override.clone(),
             },
         );
         let mut card = card_begin(
@@ -3253,6 +3254,7 @@ impl App {
             || self.settings.custom_accent != before.custom_accent
             || self.settings.custom_background != before.custom_background
             || self.settings.custom_panel != before.custom_panel
+            || self.settings.accent_override != before.accent_override
             || self.settings.frame_dark != before.frame_dark
             || self.settings.frame_light != before.frame_light
             || self.settings.widget_style != before.widget_style
@@ -3264,6 +3266,7 @@ impl App {
                     accent: self.settings.custom_accent.clone(),
                     background: self.settings.custom_background.clone(),
                     panel: self.settings.custom_panel.clone(),
+                accent_override: self.settings.accent_override.clone(),
                 },
             );
             self.apply_theme(ctx);
@@ -3311,6 +3314,43 @@ impl App {
                     ui.label(crate::lang::tr("Panel color"));
                     hex_button(ui, &mut self.settings.custom_panel);
                     ui.end_row();
+                } else {
+                    ui.label(crate::lang::tr("Accent color"));
+                    ui.horizontal(|ui| {
+                        let own = theme::palette(
+                            &self.settings.ui_theme,
+                            &theme::CustomColors::default(),
+                        )
+                        .accent;
+                        let current = crate::tabcolor::parse(&self.settings.accent_override);
+                        if ui
+                            .selectable_label(current.is_none(), crate::lang::tr("Theme default"))
+                            .clicked()
+                        {
+                            self.settings.accent_override.clear();
+                        }
+                        for (hex, name) in theme::ACCENTS {
+                            let c = crate::tabcolor::parse(hex).unwrap_or(own);
+                            let (rect, resp) = ui
+                                .allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+                            ui.painter().rect_filled(rect, 10.0, c);
+                            if current == Some(c) {
+                                ui.painter().circle_stroke(
+                                    rect.center(),
+                                    10.0,
+                                    egui::Stroke::new(2.0, ui.visuals().strong_text_color()),
+                                );
+                            }
+                            if resp.on_hover_text(crate::lang::tr(name)).clicked() {
+                                self.settings.accent_override = (*hex).to_string();
+                            }
+                        }
+                        let mut c = current.unwrap_or(own);
+                        if ui.color_edit_button_srgba(&mut c).changed() {
+                            self.settings.accent_override = crate::tabcolor::hex(c);
+                        }
+                    });
+                    ui.end_row();
                 }
                 ui.label(crate::lang::tr("Widget style"));
                 seg_group(ui, |ui| {
@@ -3341,6 +3381,7 @@ impl App {
                 accent: self.settings.custom_accent.clone(),
                 background: self.settings.custom_background.clone(),
                 panel: self.settings.custom_panel.clone(),
+                accent_override: self.settings.accent_override.clone(),
             },
         );
         let look = if dark {
