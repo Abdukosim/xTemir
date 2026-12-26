@@ -118,7 +118,16 @@ pub fn run(text: String) -> i32 {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("xTemir: SSH")
-            .with_inner_size([520.0, if confirm { 200.0 } else if can_save { 215.0 } else { 190.0 }])
+            .with_inner_size([
+                520.0,
+                if confirm {
+                    200.0
+                } else if can_save {
+                    215.0
+                } else {
+                    190.0
+                },
+            ])
             .with_always_on_top(),
         ..Default::default()
     };

@@ -360,11 +360,15 @@ pub fn normalize_folder(path: &str) -> String {
 impl Store {
     pub fn default_path() -> PathBuf {
         // `TABTERM_CONFIG` is the name from before the rename to xTemir.
-        if let Some(path) = std::env::var_os("XTEMIR_CONFIG").or_else(|| std::env::var_os("TABTERM_CONFIG")) {
+        if let Some(path) =
+            std::env::var_os("XTEMIR_CONFIG").or_else(|| std::env::var_os("TABTERM_CONFIG"))
+        {
             return path.into();
         }
-        let new = directories::ProjectDirs::from("", "", "xtemir").map(|d| d.config_dir().to_path_buf());
-        let old = directories::ProjectDirs::from("", "", "tabterm").map(|d| d.config_dir().to_path_buf());
+        let new =
+            directories::ProjectDirs::from("", "", "xtemir").map(|d| d.config_dir().to_path_buf());
+        let old =
+            directories::ProjectDirs::from("", "", "tabterm").map(|d| d.config_dir().to_path_buf());
         match (new, old) {
             (Some(new), old) => {
                 // First start after the rename: move the old folder (sessions,

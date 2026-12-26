@@ -236,15 +236,12 @@ fn serve(
             && !typed.is_empty()
             && is_password_prompt(asked, user, host)
         {
-            SAVED
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(Saved {
-                    name: name.clone(),
-                    host: host.to_string(),
-                    user: user.to_string(),
-                    password: Zeroizing::new(typed.to_string()),
-                });
+            SAVED.lock().unwrap_or_else(|e| e.into_inner()).push(Saved {
+                name: name.clone(),
+                host: host.to_string(),
+                user: user.to_string(),
+                password: Zeroizing::new(typed.to_string()),
+            });
             stream.write_all(b"P")?;
         } else {
             stream.write_all(b"N")?;
