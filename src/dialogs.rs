@@ -330,7 +330,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Options(_)) {
-                    930.0
+                    (ctx.content_rect().width() - 60.0).clamp(520.0, 930.0)
                 } else if matches!(dialog, Dialog::Edit { .. }) {
                     (ctx.content_rect().width() - 60.0).clamp(520.0, 900.0)
                 } else if matches!(dialog, Dialog::Color { .. }) {

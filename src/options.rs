@@ -188,7 +188,7 @@ fn category_tree(ui: &mut egui::Ui, page: &mut Page, search: &mut String) {
     ui.add(
         egui::TextEdit::singleline(search)
             .hint_text(crate::lang::tr("Search settings..."))
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width()),
     );
     ui.add_space(6.0);
     let current = group_of(*page);
@@ -1020,6 +1020,9 @@ impl App {
         let gateway_label = self.gateway_label();
         // As tall as the window allows, and wider than before.
         let height = (ui.ctx().content_rect().height() - 230.0).clamp(400.0, 760.0);
+        // Narrow windows: the page shrinks so nothing leaves its panel.
+        let nav_w = 200.0;
+        let page_w = (ui.available_width() - nav_w - 16.0 - 6.0 - 8.0).clamp(280.0, 700.0);
         ui.horizontal_top(|ui| {
             egui::Frame::new()
                 .fill(ui.visuals().panel_fill)
@@ -1030,15 +1033,18 @@ impl App {
                 .corner_radius(8)
                 .inner_margin(8)
                 .show(ui, |ui| {
-                    ui.set_width(200.0);
+                    ui.set_width(nav_w);
+                    ui.set_max_width(nav_w);
                     ui.set_min_height(height - 16.0);
                     ui.vertical(|ui| {
+                        ui.set_max_width(nav_w);
                         category_tree(ui, &mut state.page, &mut state.search)
                     });
                 });
             ui.add_space(6.0);
             ui.vertical(|ui| {
-                ui.set_width(700.0);
+                ui.set_width(page_w);
+                ui.set_max_width(page_w);
                 page_tabs(ui, &mut state.page, gateway_label.as_deref());
                 self.edit_bar(ui, state);
                 egui::ScrollArea::vertical()
@@ -1047,7 +1053,7 @@ impl App {
                     .min_scrolled_height(height - 70.0)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.set_width(684.0);
+                        ui.set_width(page_w - 16.0);
                         let own_cards = matches!(
                             state.page,
                             Page::Sftp
