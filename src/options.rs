@@ -171,13 +171,39 @@ fn group_of(page: Page) -> usize {
         .unwrap_or(0)
 }
 
-/// The eight groups on the left: never scrolls, never moves.
-fn category_tree(ui: &mut egui::Ui, page: &mut Page) {
+/// True when the group, or one of its pages, matches the search text.
+fn group_matches(group: &Group, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let has = |t: &str| {
+        t.to_lowercase().contains(&query) || crate::lang::tr(t).to_lowercase().contains(&query)
+    };
+    has(group.0) || group.1.iter().any(|(_, name)| has(name))
+}
+
+/// The search box and the eight groups on the left: never scrolls, never moves.
+fn category_tree(ui: &mut egui::Ui, page: &mut Page, search: &mut String) {
+    ui.add(
+        egui::TextEdit::singleline(search)
+            .hint_text(crate::lang::tr("Search settings..."))
+            .desired_width(f32::INFINITY),
+    );
+    ui.add_space(6.0);
     let current = group_of(*page);
-    for (i, (group, pages)) in TREE.iter().enumerate() {
-        if nav_item(ui, i == current, &crate::lang::tr(group)).clicked() && i != current {
-            *page = pages[0].0;
+    let mut shown = 0;
+    for (i, group) in TREE.iter().enumerate() {
+        if !group_matches(group, search) {
+            continue;
         }
+        shown += 1;
+        if nav_item(ui, i == current, &crate::lang::tr(group.0)).clicked() && i != current {
+            *page = group.1[0].0;
+        }
+    }
+    if shown == 0 {
+        ui.weak(crate::lang::tr("No matching sections."));
     }
 }
 
@@ -190,20 +216,85 @@ fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
     }
     ui.horizontal_wrapped(|ui| {
         for &(p, name) in pages {
-            if ui
-                .selectable_label(*page == p, crate::lang::tr(name))
-                .clicked()
-            {
+            if sub_tab(ui, *page == p, &crate::lang::tr(name)) {
                 *page = p;
             }
         }
         if let Some(name) = extra
-            && ui.selectable_label(*page == Page::Gateways, name).clicked()
+            && sub_tab(ui, *page == Page::Gateways, name)
         {
             *page = Page::Gateways;
         }
     });
+    let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
+    let y = ui.cursor().top();
+    ui.painter().hline(
+        ui.max_rect().x_range(),
+        y,
+        egui::Stroke::new(1.0, line),
+    );
+    ui.add_space(8.0);
+}
+
+/// One tab above the page: the chosen one is bold with an accent line under it.
+fn sub_tab(ui: &mut egui::Ui, selected: bool, text: &str) -> bool {
+    let font = egui::FontId::proportional(14.0);
+    let color = if selected {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+    let size = egui::vec2(galley.size().x + 20.0, 28.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let color = if resp.hovered() && !selected {
+        ui.visuals().text_color()
+    } else {
+        color
+    };
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        galley.clone(),
+        color,
+    );
+    if selected {
+        let line = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 6.0, rect.bottom() - 2.0),
+            egui::pos2(rect.right() - 6.0, rect.bottom()),
+        );
+        ui.painter().rect_filled(line, 1.0, crate::menu::ACCENT);
+    }
+    resp.clicked()
+}
+
+/// Title of a card: an accent bar and bold text.
+fn card_title(ui: &mut egui::Ui, text: impl Into<String>) {
+    ui.add_space(2.0);
+    ui.horizontal(|ui| {
+        let (bar, _) = ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(bar, egui::CornerRadius::same(2), crate::menu::ACCENT);
+        ui.label(RichText::new(text.into()).strong().size(14.0));
+    });
     ui.add_space(4.0);
+}
+
+/// A bordered card around a page (or part of one).
+fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let v = ui.visuals().clone();
+    egui::Frame::new()
+        .fill(v.faint_bg_color)
+        .stroke(egui::Stroke::new(
+            1.0,
+            v.widgets.noninteractive.bg_stroke.color,
+        ))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+    ui.add_space(6.0);
 }
 
 #[derive(Default)]
@@ -271,6 +362,14 @@ pub struct OptionsState {
     proxy_selected: Option<usize>,
     gateway: Option<GatewayEdit>,
     gateway_selected: Option<usize>,
+    /// Text of the search box above the category list.
+    search: String,
+    /// The settings as they were when the window opened (for Cancel).
+    snapshot: crate::settings::Settings,
+    /// "Reset to Defaults" waits for a second click.
+    confirm_reset: bool,
+    /// Short note beside the status dot after Save & Apply or a reset.
+    status: String,
 }
 
 struct KeygenForm {
@@ -443,7 +542,7 @@ fn page_tools(ui: &mut egui::Ui, form: &mut KeygenForm) {
         return;
     };
     ui.add_space(8.0);
-    crate::menu::title(ui, crate::lang::tr("Public key"));
+    card_title(ui, crate::lang::tr("Public key"));
     ui.weak(format!(
         "{}  {}",
         crate::lang::tr("Fingerprint"),
@@ -542,6 +641,10 @@ impl OptionsState {
             proxy_selected: None,
             gateway: None,
             gateway_selected: None,
+            search: String::new(),
+            snapshot: app.settings.clone(),
+            confirm_reset: false,
+            status: String::new(),
         }
     }
 }
@@ -553,6 +656,9 @@ fn path_row(ui: &mut egui::Ui, label: &str, value: &str) {
             .wrap()
             .selectable(true),
     );
+    if ui.small_button(crate::lang::tr("Copy path")).clicked() {
+        ui.ctx().copy_text(value.to_owned());
+    }
     ui.end_row();
 }
 
@@ -574,7 +680,7 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
          Press the prefix twice to send it to the program (also for a tmux on the server).",
     ));
     ui.add_space(6.0);
-    crate::menu::title(ui, crate::lang::tr("Terminal keys"));
+    card_title(ui, crate::lang::tr("Terminal keys"));
     crate::menu::check(
         ui,
         &mut settings.keyboard.backspace_ctrl_h,
@@ -605,7 +711,7 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
          systems expect. Keys pressed with Shift, Ctrl or Alt keep the xterm form.",
     ));
     ui.add_space(8.0);
-    crate::menu::title(ui, crate::lang::tr("Panes"));
+    card_title(ui, crate::lang::tr("Panes"));
     ui.horizontal(|ui| {
         ui.label(crate::lang::tr("Prefix"));
         let name = |p: &str| match p {
@@ -823,20 +929,10 @@ fn entry_picker(
 
 /// A titled card of an options page.
 fn options_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    let v = ui.visuals().clone();
-    egui::Frame::new()
-        .stroke(egui::Stroke::new(
-            1.0,
-            v.widgets.noninteractive.bg_stroke.color,
-        ))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            crate::menu::title(ui, crate::lang::tr(title));
-            add(ui);
-        });
-    ui.add_space(6.0);
+    card(ui, |ui| {
+        card_title(ui, crate::lang::tr(title));
+        add(ui);
+    });
 }
 
 fn page_title(ui: &mut egui::Ui, text: &str) {
@@ -934,9 +1030,11 @@ impl App {
                 .corner_radius(8)
                 .inner_margin(8)
                 .show(ui, |ui| {
-                    ui.set_width(170.0);
+                    ui.set_width(200.0);
                     ui.set_min_height(height - 16.0);
-                    ui.vertical(|ui| category_tree(ui, &mut state.page));
+                    ui.vertical(|ui| {
+                        category_tree(ui, &mut state.page, &mut state.search)
+                    });
                 });
             ui.add_space(6.0);
             ui.vertical(|ui| {
@@ -950,17 +1048,16 @@ impl App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(684.0);
-                        let v = ui.visuals().clone();
-                        egui::Frame::new()
-                            .fill(v.faint_bg_color)
-                            .stroke(egui::Stroke::new(
-                                1.0,
-                                v.widgets.noninteractive.bg_stroke.color,
-                            ))
-                            .corner_radius(8)
-                            .inner_margin(egui::Margin::symmetric(14, 12))
-                            .show(ui, |ui| {
-                                ui.set_width(654.0);
+                        let own_cards = matches!(
+                            state.page,
+                            Page::Sftp
+                                | Page::General
+                                | Page::SshKex
+                                | Page::SshHostKeys
+                                | Page::Tags
+                                | Page::SessionsPanel
+                        );
+                        let mut draw = |ui: &mut egui::Ui| {
                                 match state.page {
                                     Page::Paths => self.page_paths(ui),
                                     Page::MasterPassword => self.page_master(ui, &mut state.master),
@@ -1004,30 +1101,82 @@ impl App {
                                     Page::Scrolling => self.page_scrolling(ui),
                                     Page::Keys => page_keys(ui, &mut self.settings),
                                 }
-                            });
+                        };
+                        if own_cards {
+                            draw(ui);
+                        } else {
+                            card(ui, draw);
+                        }
                     });
             });
         });
         ui.separator();
+        let (mut ok, mut cancel, mut apply, mut reset) = (false, false, false, false);
         ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let busy = state.gateway.is_some() || state.proxy.is_some();
+            if state.confirm_reset {
                 if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(crate::lang::tr("Click again to reset everything"))
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(egui::Color32::from_rgb(0xbf, 0x61, 0x6a)),
+                    )
+                    .clicked()
+                {
+                    reset = true;
+                }
+            } else if ui.button(crate::lang::tr("Reset to Defaults")).clicked() {
+                state.confirm_reset = true;
+            }
+            let dot = if state.status.is_empty() {
+                crate::lang::tr("All changes saved automatically")
+            } else {
+                state.status.clone()
+            };
+            let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(
+                r.center(),
+                4.0,
+                egui::Color32::from_rgb(0xa3, 0xbe, 0x8c),
+            );
+            ui.weak(dot);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ok = ui
                     .add(
                         egui::Button::new(
                             RichText::new(crate::lang::tr("  OK  ")).color(egui::Color32::WHITE),
                         )
                         .fill(crate::menu::ACCENT),
                     )
-                    .clicked()
-                    && self.save_open_edit(state)
-                {
-                    keep = false;
-                }
-                if state.gateway.is_some() || state.proxy.is_some() {
+                    .clicked();
+                apply = ui.button(crate::lang::tr("Save & Apply")).clicked();
+                cancel = ui.button(crate::lang::tr("Cancel")).clicked();
+                if busy {
                     ui.weak(crate::lang::tr("An edit is open: OK saves it."));
                 }
             });
         });
+        if ok && self.save_open_edit(state) {
+            keep = false;
+        }
+        if apply && self.save_open_edit(state) {
+            self.save_settings();
+            state.status = crate::lang::tr("Saved and applied");
+            state.snapshot = self.settings.clone();
+        }
+        if reset {
+            self.reset_settings();
+            state.confirm_reset = false;
+            state.status = crate::lang::tr("Settings are back to the defaults");
+        }
+        if cancel {
+            self.settings = state.snapshot.clone();
+            let dir = crate::lang::dir_of(&self.path);
+            crate::lang::select(&self.settings.language, &dir);
+            keep = false;
+        }
         if ui.input(|i| i.key_pressed(Key::Escape))
             && state.proxy.is_none()
             && state.gateway.is_none()
@@ -1040,12 +1189,31 @@ impl App {
         keep
     }
 
+    /// Puts the program settings back to the defaults. The lists you made
+    /// (proxies, servers, snippets, bookmarks) and the KeePass paths stay.
+    fn reset_settings(&mut self) {
+        let old = std::mem::take(&mut self.settings);
+        let s = &mut self.settings;
+        s.proxies = old.proxies;
+        s.gateways = old.gateways;
+        s.snippets = old.snippets;
+        s.sftp_bookmarks = old.sftp_bookmarks;
+        s.keepass_database = old.keepass_database;
+        s.keepass_key_file = old.keepass_key_file;
+        s.keepass_tag = old.keepass_tag;
+        s.plugins_enabled = old.plugins_enabled;
+        s.quick_history = old.quick_history;
+        s.last_connected = old.last_connected;
+        s.language = old.language;
+        self.save_settings();
+    }
+
     fn page_paths(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Configuration Paths"));
         let sessions = self.path.display().to_string();
         let settings = self.settings_path.display().to_string();
         egui::Grid::new("paths")
-            .num_columns(2)
+            .num_columns(3)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 path_row(ui, "Sessions", &sessions);
@@ -1661,10 +1829,9 @@ impl App {
 
     fn page_general(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Language and startup"));
-        self.language_row(ui);
-        self.tray_row(ui);
-        ui.add_space(10.0);
-        self.quick_history_card(ui);
+        options_card(ui, "Language", |ui| self.language_row(ui));
+        card(ui, |ui| self.tray_row(ui));
+        card(ui, |ui| self.quick_history_card(ui));
     }
 
     fn page_audit(&mut self, ui: &mut egui::Ui) {
@@ -1673,7 +1840,7 @@ impl App {
         self.known_hosts_card(ui);
         ui.add_space(14.0);
         ui.separator();
-        crate::menu::title(ui, crate::lang::tr("Audit log"));
+        card_title(ui, crate::lang::tr("Audit log"));
         ui.weak(crate::lang::tr(
             "One line for each start, lock, connection, file transfer and change of sessions, with the time and the user of this computer. Passwords and keys are never written.",
         ));
@@ -1828,7 +1995,7 @@ impl App {
             "A new size applies to new tabs. The scroll bar is on the right of the terminal.",
         ));
         ui.add_space(10.0);
-        crate::menu::title(ui, crate::lang::tr("Mouse"));
+        card_title(ui, crate::lang::tr("Mouse"));
         let changed = crate::menu::check(
             ui,
             &mut self.settings.right_click_paste,
@@ -2358,7 +2525,7 @@ impl App {
         }
         ui.add_space(6.0);
         let icons = crate::icons::list(&dir);
-        crate::menu::title(ui, crate::lang::tr("Icon for each entry"));
+        card_title(ui, crate::lang::tr("Icon for each entry"));
         ui.weak(crate::lang::tr(
             "An icon picked here wins over the style above. Import icons first to pick your own.",
         ));
@@ -2434,7 +2601,7 @@ impl App {
             self.save_settings();
         }
         ui.add_space(6.0);
-        crate::menu::title(ui, crate::lang::tr("Imported icons"));
+        card_title(ui, crate::lang::tr("Imported icons"));
         if icons.is_empty() {
             ui.weak(crate::lang::tr("No imported icons yet."));
         }
@@ -2839,7 +3006,7 @@ impl App {
                 ui.end_row();
             });
         ui.add_space(10.0);
-        crate::menu::title(ui, crate::lang::tr("Tabs"));
+        card_title(ui, crate::lang::tr("Tabs"));
         ui.checkbox(
             &mut self.settings.toolbar_labels,
             crate::lang::tr("Text beside the toolbar icons"),
@@ -2902,7 +3069,7 @@ impl App {
             return;
         }
         ui.add_space(10.0);
-        crate::menu::title(ui, crate::lang::tr("System tray"));
+        card_title(ui, crate::lang::tr("System tray"));
         crate::menu::check(
             ui,
             &mut self.settings.tray_minimize,
@@ -3267,7 +3434,7 @@ impl App {
         let before = self.settings.clone();
         let mut changed = false;
         ui.add_space(8.0);
-        crate::menu::title(ui, crate::lang::tr("Ciphers"));
+        card_title(ui, crate::lang::tr("Ciphers"));
         changed |= crate::menu::check(
             ui,
             &mut self.settings.cipher_custom,
@@ -3326,7 +3493,7 @@ impl App {
     }
 
     fn quick_history_card(&mut self, ui: &mut egui::Ui) {
-        crate::menu::title(ui, crate::lang::tr("Quick Connect history"));
+        card_title(ui, crate::lang::tr("Quick Connect history"));
         let mut changed = false;
 
         changed |= crate::menu::check(
@@ -3361,7 +3528,7 @@ impl App {
     }
 
     fn term_type_card(&mut self, ui: &mut egui::Ui) {
-        crate::menu::title(ui, crate::lang::tr("Terminal type (TERM)"));
+        card_title(ui, crate::lang::tr("Terminal type (TERM)"));
         let mut changed = false;
 
         ui.horizontal(|ui| {
@@ -3399,7 +3566,7 @@ impl App {
     }
 
     fn known_hosts_card(&mut self, ui: &mut egui::Ui) {
-        crate::menu::title(ui, crate::lang::tr("Known servers (known_hosts)"));
+        card_title(ui, crate::lang::tr("Known servers (known_hosts)"));
         ui.horizontal(|ui| {
             let path = crate::ssh::known_hosts_path();
             ui.label(egui::RichText::new(&path).monospace());
@@ -3436,7 +3603,7 @@ impl App {
             "SSH protocol 1 is not supported by OpenSSH any more.",
         ));
         ui.add_space(10.0);
-        crate::menu::title(ui, crate::lang::tr("Default login"));
+        card_title(ui, crate::lang::tr("Default login"));
         let mut changed = changed;
         ui.horizontal(|ui| {
             ui.label(crate::lang::tr("User name when none is given"));
@@ -3452,7 +3619,7 @@ impl App {
              Quick Connect targets without user@. Empty: the user of this computer.",
         ));
         ui.add_space(10.0);
-        crate::menu::title(ui, crate::lang::tr("Keeping connections alive"));
+        card_title(ui, crate::lang::tr("Keeping connections alive"));
         ui.horizontal(|ui| {
             ui.label(crate::lang::tr("Send a keep-alive every"));
             changed |= ui
@@ -3487,7 +3654,7 @@ impl App {
              connection, run tmux or screen on the server.",
         ));
         ui.add_space(10.0);
-        crate::menu::title(ui, crate::lang::tr("Anti-idle"));
+        card_title(ui, crate::lang::tr("Anti-idle"));
         ui.weak(crate::lang::tr(
             "For servers and gateways that close a quiet session (for example a PAM \
              gateway's session timeout). Switch it on per session, in its properties. \
@@ -4046,7 +4213,7 @@ impl App {
             crate::dialogs::otp_key_ui(ui, &mut form.otp_key);
         }
         ui.add_space(6.0);
-        crate::menu::title(ui, crate::lang::tr("Files (SFTP)"));
+        card_title(ui, crate::lang::tr("Files (SFTP)"));
         ui.weak(
             "Files may use another address, port and login. Leave empty to use the \
              address and the entry above. In the login, {user} is the user of the \
@@ -4185,7 +4352,11 @@ impl App {
 
     fn page_updates(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Check for Updates"));
-        ui.label(format!("Installed version: {}", env!("CARGO_PKG_VERSION")));
+        ui.label(format!(
+            "{}: {}",
+            crate::lang::tr("Current version"),
+            env!("CARGO_PKG_VERSION")
+        ));
         ui.add_space(6.0);
         if crate::menu::check(
             ui,
