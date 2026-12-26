@@ -755,6 +755,7 @@ impl App {
             accent: s.custom_accent.clone(),
             background: s.custom_background.clone(),
             panel: s.custom_panel.clone(),
+            accent_override: s.accent_override.clone(),
         };
         let p = theme::palette(&s.ui_theme, &custom);
         ctx.set_theme(if p.dark {
