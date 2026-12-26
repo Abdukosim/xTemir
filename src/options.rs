@@ -437,6 +437,8 @@ pub struct OptionsState {
     original: crate::settings::Settings,
     /// "Reset to Defaults" waits for a second click.
     confirm_reset: bool,
+    /// Where the window was dragged to, from the centre of the app.
+    pub offset: egui::Vec2,
 }
 
 struct KeygenForm {
@@ -713,6 +715,7 @@ impl OptionsState {
             gateway_selected: None,
             original: app.settings.clone(),
             confirm_reset: false,
+            offset: egui::Vec2::ZERO,
         }
     }
 }
@@ -1205,7 +1208,11 @@ impl App {
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
 
         // Title bar: logo, name and version, a close button.
-        let (bar, _) = ui.allocate_exact_size(egui::vec2(total_w, 36.0), egui::Sense::hover());
+        let (bar, bar_resp) =
+            ui.allocate_exact_size(egui::vec2(total_w, 36.0), egui::Sense::click_and_drag());
+        if bar_resp.dragged() {
+            state.offset += bar_resp.drag_delta();
+        }
         ui.painter().rect_filled(
             bar,
             egui::CornerRadius {
@@ -1291,6 +1298,55 @@ impl App {
                     .max_rect(side.shrink2(egui::vec2(10.0, 12.0)))
                     .layout(egui::Layout::top_down(egui::Align::Min)),
                 |ui| category_tree(ui, &mut state.page, &mut state.search),
+            );
+            // Reset lives at the bottom of the side list, far from OK, and asks first.
+            let reset_area = egui::Rect::from_min_max(
+                egui::pos2(side.left() + 10.0, side.bottom() - 74.0),
+                egui::pos2(side.right() - 10.0, side.bottom() - 8.0),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(reset_area)
+                    .layout(egui::Layout::bottom_up(egui::Align::Min)),
+                |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    if state.confirm_reset {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(egui::Button::new(
+                                    RichText::new(crate::lang::tr("Yes, reset"))
+                                        .color(egui::Color32::from_rgb(0xfc, 0xa5, 0xa5)),
+                                ))
+                                .clicked()
+                            {
+                                let kept = &self.settings;
+                                let mut fresh = crate::settings::Settings::default();
+                                fresh.keepass_database = kept.keepass_database.clone();
+                                fresh.keepass_key_file = kept.keepass_key_file.clone();
+                                fresh.language = kept.language.clone();
+                                self.settings = fresh;
+                                state.confirm_reset = false;
+                            }
+                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                                state.confirm_reset = false;
+                            }
+                        });
+                        ui.label(
+                            RichText::new(crate::lang::tr("Reset ALL settings to defaults?"))
+                                .size(12.0)
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    } else if ui
+                        .add(egui::Button::new(
+                            RichText::new(crate::lang::tr("Reset to Defaults"))
+                                .size(12.0)
+                                .color(ui.visuals().weak_text_color()),
+                        ))
+                        .clicked()
+                    {
+                        state.confirm_reset = true;
+                    }
+                },
             );
             ui.add_space(1.0);
             // Right: tabs of the group, then the page.
@@ -1379,7 +1435,7 @@ impl App {
             });
         });
 
-        // Bottom bar: reset, status, Cancel, Save & Apply, OK.
+        // Bottom bar: status, Cancel, Save & Apply, OK.
         let (foot, _) = ui.allocate_exact_size(egui::vec2(total_w, 54.0), egui::Sense::hover());
         ui.painter().rect_filled(
             foot,
@@ -1401,31 +1457,6 @@ impl App {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(10.0, 0.0);
-                let reset_text = if state.confirm_reset {
-                    crate::lang::tr("Click again to reset everything")
-                } else {
-                    crate::lang::tr("Reset to Defaults")
-                };
-                let reset = ui.add(
-                    egui::Button::new(RichText::new(reset_text).color(if state.confirm_reset {
-                        egui::Color32::from_rgb(0xfc, 0xa5, 0xa5)
-                    } else {
-                        ui.visuals().weak_text_color()
-                    }))
-                    .fill(egui::Color32::TRANSPARENT)
-                    .stroke(egui::Stroke::NONE)
-                    .min_size(egui::vec2(0.0, 28.0)),
-                );
-                if reset.clicked() {
-                    if state.confirm_reset {
-                        self.reset_settings();
-                        state.confirm_reset = false;
-                    } else {
-                        state.confirm_reset = true;
-                    }
-                } else if !reset.hovered() && ui.input(|i| i.pointer.any_click()) {
-                    state.confirm_reset = false;
-                }
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
                 ui.painter().circle_filled(
                     dot.center(),

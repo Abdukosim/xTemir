@@ -329,11 +329,20 @@ impl App {
         // (a dialog taller than the window used to slide up above the top edge).
         let modal = egui::Modal::new(egui::Id::unique("dialog"))
             .frame(frame)
-            .area(
+            .area(if let Dialog::Options(state) = &dialog {
+                // Options can be dragged by its title bar.
+                egui::Area::new(egui::Id::unique("options dialog"))
+                    .kind(egui::UiKind::Modal)
+                    .order(egui::Order::Foreground)
+                    .pivot(egui::Align2::CENTER_CENTER)
+                    .fixed_pos(ctx.content_rect().center() + state.offset)
+                    .constrain(true)
+                    .constrain_to(ctx.content_rect())
+            } else {
                 egui::Modal::default_area(egui::Id::unique("dialog"))
                     .constrain(true)
-                    .constrain_to(ctx.content_rect()),
-            )
+                    .constrain_to(ctx.content_rect())
+            })
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Options(_)) {
                     (ctx.content_rect().width() - 40.0).clamp(760.0, 1040.0)
