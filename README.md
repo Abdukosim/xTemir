@@ -85,6 +85,14 @@ your friends. It installs xTemir and, as options, the RDP and VNC plugins into
 `-VncDir`, or `-RdpExe` / `-VncExe` (ready exe files) for other places.
 The exe is not signed, so Windows SmartScreen shows a warning: "More info" > "Run anyway".
 
+**O'zbekcha (Windows'da setup.exe yig'ish).** Rust va Inno Setup 6 o'rnating
+(`winget install Rustlang.Rustup JRSoftware.InnoSetup`), keyin shu papkada
+`build-setup.bat` ni ikki marta bosing (yoki `build-setup.bat -NoPlugins`: RDP/VNC'siz).
+Skript RDP va VNC plugin'larini o'zi `..\xTemir-rdp` va `..\xTemir-vnc` ga yuklab,
+yig'adi. Natija: `dist\xtemir-<versiya>-windows-x64-setup.exe`. O'rnatuvchi Start
+menyu yorlig'i, ixtiyoriy desktop yorlig'i va o'chirish (Uninstall) bilan keladi.
+GitHub Actions kerak emas.
+
 On Debian or Ubuntu the window system libraries are needed at run time
 (`libxkbcommon-x11-0` for X11) as well as a Vulkan or OpenGL driver.
 
