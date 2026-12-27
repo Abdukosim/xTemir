@@ -309,6 +309,72 @@ pub fn secret(ui: &mut egui::Ui, label: &str, value: &mut String) {
     ui.end_row();
 }
 
+/// The centered Nord confirmation card shared by the close/exit warnings.
+/// Returns `Some(true)` when confirmed and `Some(false)` when cancelled.
+fn confirm_card(ui: &mut egui::Ui, title: &str, body: &str, ok_label: &str) -> Option<bool> {
+    let yellow = egui::Color32::from_rgb(0xeb, 0xcb, 0x8b);
+    let red = egui::Color32::from_rgb(0xbf, 0x61, 0x6a);
+    let dark = egui::Color32::from_rgb(0x52, 0x50, 0x3f);
+    ui.horizontal_top(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(80.0, 80.0), egui::Sense::hover());
+        let c = rect.center();
+        let p = ui.painter();
+        p.circle_filled(c, 40.0, egui::Color32::from_rgb(0x43, 0x4a, 0x55));
+        p.circle_filled(c, 31.0, dark);
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                c + egui::vec2(0.0, -17.0),
+                c + egui::vec2(17.0, 13.0),
+                c + egui::vec2(-17.0, 13.0),
+            ],
+            yellow,
+            egui::Stroke::NONE,
+        ));
+        p.rect_filled(
+            egui::Rect::from_center_size(c + egui::vec2(0.0, -1.5), egui::vec2(3.6, 11.0)),
+            1.0,
+            dark,
+        );
+        p.circle_filled(c + egui::vec2(0.0, 8.2), 2.0, dark);
+        ui.add_space(10.0);
+        ui.vertical(|ui| {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(title)
+                    .size(20.0)
+                    .strong()
+                    .color(egui::Color32::from_rgb(0xec, 0xef, 0xf4)),
+            );
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(body).color(egui::Color32::from_rgb(0xaa, 0xb3, 0xc5)));
+        });
+    });
+    ui.add_space(14.0);
+    let mut result = None;
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let ok = ui.add(
+            egui::Button::new(egui::RichText::new(ok_label).strong().color(egui::Color32::WHITE))
+                .fill(red)
+                .corner_radius(12.0)
+                .min_size(egui::vec2(150.0, 44.0)),
+        );
+        if ok.clicked() {
+            result = Some(true);
+        }
+        let cancel = ui.add(
+            egui::Button::new(crate::lang::tr("Cancel"))
+                .fill(egui::Color32::from_rgb(0x43, 0x4c, 0x5e))
+                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x5b, 0x66, 0x7c)))
+                .corner_radius(12.0)
+                .min_size(egui::vec2(150.0, 44.0)),
+        );
+        if cancel.clicked() {
+            result = Some(false);
+        }
+    });
+    result
+}
+
 impl App {
     pub fn dialogs(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.dialog.take() else {
@@ -325,7 +391,7 @@ impl App {
         };
         let mut frame =
             egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(margin));
-        if matches!(dialog, Dialog::CloseTab(_)) {
+        if matches!(dialog, Dialog::CloseTab(_) | Dialog::CloseTabs(_) | Dialog::Quit) {
             // Soft Nord card for the close-tab confirmation.
             frame = frame
                 .fill(egui::Color32::from_rgb(0x3b, 0x42, 0x52))
@@ -344,7 +410,13 @@ impl App {
         }
         // A stable id keeps the window's size memory, and the area is kept on screen
         // (a dialog taller than the window used to slide up above the top edge).
+        let backdrop = if matches!(dialog, Dialog::CloseTab(_) | Dialog::CloseTabs(_) | Dialog::Quit) {
+            egui::Color32::from_rgba_unmultiplied(8, 10, 14, 170)
+        } else {
+            egui::Color32::from_black_alpha(100)
+        };
         let modal = egui::Modal::new(egui::Id::unique("dialog"))
+            .backdrop_color(backdrop)
             .frame(frame)
             .area(if let Dialog::Options(state) = &dialog {
                 // Options can be dragged by its title bar.
@@ -367,7 +439,7 @@ impl App {
                     (ctx.content_rect().width() - 60.0).clamp(520.0, 900.0)
                 } else if matches!(dialog, Dialog::Color { .. }) {
                     540.0
-                } else if matches!(dialog, Dialog::CloseTab(_)) {
+                } else if matches!(dialog, Dialog::CloseTab(_) | Dialog::CloseTabs(_) | Dialog::Quit) {
                     524.0
                 } else {
                     390.0
@@ -1542,90 +1614,40 @@ let (ssh, serial, local) =
                         });
                     }
                     Dialog::CloseTab(id) => {
-                        let yellow = egui::Color32::from_rgb(0xeb, 0xcb, 0x8b);
-                        let red = egui::Color32::from_rgb(0xbf, 0x61, 0x6a);
-                        ui.horizontal_top(|ui| {
-                            let (rect, _) = ui.allocate_exact_size(egui::vec2(80.0, 80.0), egui::Sense::hover());
-                            let c = rect.center();
-                            let p = ui.painter();
-                            p.circle_filled(c, 40.0, egui::Color32::from_rgb(0x43, 0x4a, 0x55));
-                            p.circle_filled(c, 31.0, egui::Color32::from_rgb(0x52, 0x50, 0x3f));
-                            p.add(egui::Shape::convex_polygon(
-                                vec![
-                                    c + egui::vec2(0.0, -17.0),
-                                    c + egui::vec2(17.0, 13.0),
-                                    c + egui::vec2(-17.0, 13.0),
-                                ],
-                                yellow,
-                                egui::Stroke::NONE,
-                            ));
-                            let dark = egui::Color32::from_rgb(0x52, 0x50, 0x3f);
-                            p.rect_filled(
-                                egui::Rect::from_center_size(c + egui::vec2(0.0, -1.5), egui::vec2(3.6, 11.0)),
-                                1.0,
-                                dark,
-                            );
-                            p.circle_filled(c + egui::vec2(0.0, 8.2), 2.0, dark);
-                            ui.add_space(10.0);
-                            ui.vertical(|ui| {
-                                ui.add_space(4.0);
-                                ui.label(
-                                    egui::RichText::new(crate::lang::tr("Close this tab?"))
-                                        .size(20.0)
-                                        .strong()
-                                        .color(egui::Color32::from_rgb(0xec, 0xef, 0xf4)),
-                                );
-                                ui.add_space(6.0);
-                                ui.label(
-                                    egui::RichText::new(crate::lang::tr(
-                                        "The tab is still connected or transferring.\nClosing it ends the session and stops any running transfers.",
-                                    ))
-                                    .color(egui::Color32::from_rgb(0xaa, 0xb3, 0xc5)),
-                                );
-                            });
-                        });
-                        ui.add_space(14.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let close = ui.add(
-                                egui::Button::new(
-                                    egui::RichText::new(crate::lang::tr("Close Tab")).strong().color(egui::Color32::WHITE),
-                                )
-                                .fill(red)
-                                .corner_radius(12.0)
-                                .min_size(egui::vec2(150.0, 44.0)),
-                            );
-                            if close.clicked() {
+                        match confirm_card(
+                            ui,
+                            &crate::lang::tr("Close this tab?"),
+                            &crate::lang::tr(
+                                "The tab is still connected or transferring.\nClosing it ends the session and stops any running transfers.",
+                            ),
+                            &crate::lang::tr("Close Tab"),
+                        ) {
+                            Some(true) => {
                                 self.close_tab(*id);
                                 keep = false;
                             }
-                            let cancel = ui.add(
-                                egui::Button::new(crate::lang::tr("Cancel"))
-                                    .fill(egui::Color32::from_rgb(0x43, 0x4c, 0x5e))
-                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x5b, 0x66, 0x7c)))
-                                    .corner_radius(12.0)
-                                    .min_size(egui::vec2(150.0, 44.0)),
-                            );
-                            if cancel.clicked() {
-                                keep = false;
-                            }
-                        });
+                            Some(false) => keep = false,
+                            None => {}
+                        }
                     }
                     Dialog::CloseTabs(ids) => {
-                        ui.label(format!(
-                            "{} tabs will be closed and some are still connected. Close them?",
-                            ids.len()
-                        ));
-                        ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Close Tabs")).clicked() {
+                        match confirm_card(
+                            ui,
+                            &crate::lang::tr("Close these tabs?"),
+                            &crate::lang::tr(
+                                "Some of the selected tabs are still connected.\nClosing them ends their sessions and stops any running transfers.",
+                            ),
+                            &crate::lang::tr("Close Tabs"),
+                        ) {
+                            Some(true) => {
                                 for id in ids.clone() {
                                     self.close_tab(id);
                                 }
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
-                                keep = false;
-                            }
-                        });
+                            Some(false) => keep = false,
+                            None => {}
+                        }
                     }
                     Dialog::Paste { tab, text } => {
                         ui.heading(format!("Paste {} lines?", text.trim_end().lines().count()));
@@ -1771,17 +1793,21 @@ let (ssh, serial, local) =
                         }
                     }
                     Dialog::Quit => {
-                        let n = self.tabs.iter().filter(|t| t.needs_confirm()).count();
-                        ui.label(format!("{n} tab(s) still connected. Exit anyway?"));
-                        ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Exit")).clicked() {
+                        match confirm_card(
+                            ui,
+                            &crate::lang::tr("Exit xTemir?"),
+                            &crate::lang::tr(
+                                "Some tabs are still connected.\nExiting ends their sessions and stops any running transfers.",
+                            ),
+                            &crate::lang::tr("Exit"),
+                        ) {
+                            Some(true) => {
                                 quit = true;
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
-                                keep = false;
-                            }
-                        });
+                            Some(false) => keep = false,
+                            None => {}
+                        }
                     }
                     Dialog::Log { title, text } => {
                         ui.strong(format!("Connection log: {title}"));
