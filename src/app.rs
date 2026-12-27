@@ -393,7 +393,13 @@ pub struct ScreenLock {
 
 /// A padlock button; drawn, because no font is sure to have one.
 /// The Hub button: four rounded squares, drawn (no font glyph needed).
-pub(crate) fn hub_button(ui: &mut egui::Ui, size: f32, color: Color32, tip: &str, enabled: bool) -> bool {
+pub(crate) fn hub_button(
+    ui: &mut egui::Ui,
+    size: f32,
+    color: Color32,
+    tip: &str,
+    enabled: bool,
+) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(size + 6.0, size + 6.0), Sense::click());
     let response = response.on_hover_text(crate::lang::tr(tip));
@@ -3255,7 +3261,10 @@ impl App {
             }
             // The state of the connection of this tab, top right.
             if let Some(tab) = self.tabs.get(self.active)
-                && !matches!(tab.content, Content::Files(_) | Content::Dashboard | Content::Hub)
+                && !matches!(
+                    tab.content,
+                    Content::Files(_) | Content::Dashboard | Content::Hub
+                )
                 && !tab.session.is_local()
             {
                 let phase = tab.phase();
@@ -5077,7 +5086,13 @@ impl App {
         {
             let detail = menu_detail(&tab.session);
             let title = tab.title();
-            let out = crate::status::banner(ui, &mut self.status, &mut self.settings.status, &title, &detail);
+            let out = crate::status::banner(
+                ui,
+                &mut self.status,
+                &mut self.settings.status,
+                &title,
+                &detail,
+            );
             if out.close {
                 self.status.close(id);
             }
@@ -5252,7 +5267,9 @@ impl App {
             theme::paint_terminal_frame(ui, ui.max_rect(), color);
         }
         // A password prompt of sudo, su or doas: a banner offers the KeePass password.
-        if let Content::Shell { terminal: Ok(t), .. } = &tab.content
+        if let Content::Shell {
+            terminal: Ok(t), ..
+        } = &tab.content
             && tab.session.is_ssh()
             && t.exit_code().is_none()
             && !tab.session.keepass_entry.is_empty()

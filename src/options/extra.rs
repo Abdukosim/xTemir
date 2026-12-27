@@ -602,7 +602,11 @@ impl App {
                     }
                 });
             });
-            switch(ui, &mut look.group_bg, tr("Background behind group headers"));
+            switch(
+                ui,
+                &mut look.group_bg,
+                tr("Background behind group headers"),
+            );
             row(ui, &tr("Corner radius"), |ui| {
                 slider(
                     ui,

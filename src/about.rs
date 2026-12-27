@@ -62,10 +62,11 @@ impl App {
         let mut chosen = None;
         for (code, label) in [("uz", "Oʻz"), ("en", "En")] {
             let on = self.settings.language == code;
-            let text = RichText::new(label)
-                .size(12.5)
-                .strong()
-                .color(if on { ON_ACCENT } else { weak });
+            let text =
+                RichText::new(label)
+                    .size(12.5)
+                    .strong()
+                    .color(if on { ON_ACCENT } else { weak });
             let button = egui::Button::new(text)
                 .fill(if on { accent } else { Color32::TRANSPARENT })
                 .stroke(Stroke::NONE)
@@ -108,7 +109,12 @@ impl App {
         c.painter().rect_filled(sep, 0.0, line);
         c.add_space(18.0);
         if license {
-            c.label(RichText::new("PolyForm Noncommercial 1.0.0").size(20.0).strong().color(strong));
+            c.label(
+                RichText::new("PolyForm Noncommercial 1.0.0")
+                    .size(20.0)
+                    .strong()
+                    .color(strong),
+            );
             c.add_space(8.0);
             c.add(
                 egui::Label::new(
@@ -177,12 +183,22 @@ impl App {
         b.spacing_mut().item_spacing.x = 12.0;
         b.add_space((inner.width() - (110.0 + 120.0 + 100.0 + 24.0)) / 2.0);
         let h = 34.0;
-        if b.add(egui::Button::new("GitHub").corner_radius(8.0).min_size(vec2(110.0, h))).clicked() {
+        if b.add(
+            egui::Button::new("GitHub")
+                .corner_radius(8.0)
+                .min_size(vec2(110.0, h)),
+        )
+        .clicked()
+        {
             ui.ctx().open_url(egui::OpenUrl::new_tab(GITHUB));
         }
-        if b
-            .add(egui::Button::new(tr("License")).corner_radius(8.0).selected(license).min_size(vec2(120.0, h)))
-            .clicked()
+        if b.add(
+            egui::Button::new(tr("License"))
+                .corner_radius(8.0)
+                .selected(license)
+                .min_size(vec2(120.0, h)),
+        )
+        .clicked()
         {
             license = !license;
         }

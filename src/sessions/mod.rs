@@ -125,7 +125,11 @@ fn draw_badge(
     color: Color32,
     th: &theme::Row,
 ) -> f32 {
-    let g = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(th.badge_font), color);
+    let g = painter.layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(th.badge_font),
+        color,
+    );
     let r = egui::Rect::from_min_size(
         egui::pos2(x, rect.center().y - g.size().y / 2.0 - 1.5),
         g.size() + egui::vec2(8.0, 3.0),
@@ -163,8 +167,8 @@ fn section(ui: &mut egui::Ui, key: &str, title: &str, th: &theme::Section) -> bo
         }
         let head = ui.add(
             egui::Label::new(text)
-            .selectable(false)
-            .sense(Sense::click()),
+                .selectable(false)
+                .sense(Sense::click()),
         );
         if head.clicked() {
             ui.data_mut(|d| d.insert_temp(id, !open));
@@ -218,10 +222,12 @@ impl App {
             .resizable(false)
             .exact_size(width)
             .frame(
-                egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(
-                    th.margin_x.round() as i8,
-                    th.margin_y.round() as i8,
-                )),
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(
+                        th.margin_x.round() as i8,
+                        th.margin_y.round() as i8,
+                    )),
             )
             .show(ui, |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
@@ -290,7 +296,9 @@ impl App {
         let rect = ui.max_rect();
         let response = ui
             .interact(rect, ui.scope_id().with("handle"), Sense::click_and_drag())
-            .on_hover_text(crate::lang::tr("Drag to resize, click to hide the Session Manager"));
+            .on_hover_text(crate::lang::tr(
+                "Drag to resize, click to hide the Session Manager",
+            ));
         if response.dragged() {
             if let Some(pos) = response.interact_pointer_pos() {
                 // The panel's outer edge is at the window side; the pointer
@@ -489,7 +497,8 @@ impl App {
         // corners.
         self.sessions_theme.refresh(ui.ctx());
         let th = self.sessions_theme.theme.clone();
-        let height: f32 = th.controls.heights[usize::from(self.settings.sessions_look.controls_size.min(2))];
+        let height: f32 =
+            th.controls.heights[usize::from(self.settings.sessions_look.controls_size.min(2))];
         if let Some(error) = &self.sessions_theme.error {
             ui.colored_label(
                 Color32::from_rgb(0xe5, 0x6b, 0x6b),
@@ -637,65 +646,76 @@ impl App {
             .id_salt(("sessions list", self.settings.sessions_look.width_rev))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-              // Room left and right, so group headers and the scrollbar are not cut.
-              egui::Frame::new()
-                .inner_margin(egui::Margin { left: 6, right: 8, top: 0, bottom: 0 })
-                .show(ui, |ui| {
-                ui.visuals_mut().indent_has_left_vline = self.settings.sessions_look.guide_lines;
-                ui.add_space(4.0);
-                let mut order = Vec::new();
-                let filtering = !filter.is_empty()
-                    || self.tag_filter.is_some()
-                    || self.fav_only
-                    || self.proto_filter.is_some();
-                let mut favorites: Vec<usize> = visible
-                    .iter()
-                    .copied()
-                    .filter(|&i| {
-                        self.store.sessions[i].favorite
-                            && self.settings.sessions_look.show_favorites
+                // Room left and right, so group headers and the scrollbar are not cut.
+                egui::Frame::new()
+                    .inner_margin(egui::Margin {
+                        left: 6,
+                        right: 8,
+                        top: 0,
+                        bottom: 0,
                     })
-                    .collect();
-                favorites.sort_by_key(|&i| (self.store.sessions[i].name.to_lowercase(), i));
-                if !favorites.is_empty()
-                    && section(ui, "favorites", &format!("{} (★)", crate::lang::tr("FAVORITES")), &th.section)
-                {
-                    for i in favorites {
-                        ui.push_id(("favorite", i), |ui| {
-                            self.session_row(ui, i, &folders, actions)
-                        });
-                    }
-                }
-                if section(ui, "groups", &crate::lang::tr("GROUPS"), &th.section) {
-                    self.tree(ui, "", &folders, &visible, filtering, &mut order, actions);
-                }
-                self.order = order;
-                if let Some((open, left)) = self.collapse_cmd {
-                    self.collapse_cmd = (left > 1).then_some((open, left - 1));
-                    ui.ctx().request_repaint();
-                }
-                if self.store.sessions.is_empty() && folders.is_empty() {
-                    ui.weak(crate::lang::tr("No sessions yet."));
-                    if ui
-                        .button(crate::lang::tr("Import PuTTY Sessions"))
-                        .clicked()
-                    {
-                        actions.push(Action::Import);
-                    }
-                }
-                self.tags_section(ui);
-                self.recent_section(ui, actions);
-                // The empty space below: drop here to leave all groups.
-                let size = ui.available_size().max(egui::vec2(0.0, 30.0));
-                let rest = ui.allocate_response(size, Sense::click());
-                if rest.clicked() {
-                    self.clear_selection();
-                }
-                if self.settings.sessions_look.drag_drop && drop_target(ui, &rest) {
-                    let moved = self.selected.iter().copied().collect();
-                    actions.push(Action::Move(moved, String::new()));
-                }
-              });
+                    .show(ui, |ui| {
+                        ui.visuals_mut().indent_has_left_vline =
+                            self.settings.sessions_look.guide_lines;
+                        ui.add_space(4.0);
+                        let mut order = Vec::new();
+                        let filtering = !filter.is_empty()
+                            || self.tag_filter.is_some()
+                            || self.fav_only
+                            || self.proto_filter.is_some();
+                        let mut favorites: Vec<usize> = visible
+                            .iter()
+                            .copied()
+                            .filter(|&i| {
+                                self.store.sessions[i].favorite
+                                    && self.settings.sessions_look.show_favorites
+                            })
+                            .collect();
+                        favorites.sort_by_key(|&i| (self.store.sessions[i].name.to_lowercase(), i));
+                        if !favorites.is_empty()
+                            && section(
+                                ui,
+                                "favorites",
+                                &format!("{} (★)", crate::lang::tr("FAVORITES")),
+                                &th.section,
+                            )
+                        {
+                            for i in favorites {
+                                ui.push_id(("favorite", i), |ui| {
+                                    self.session_row(ui, i, &folders, actions)
+                                });
+                            }
+                        }
+                        if section(ui, "groups", &crate::lang::tr("GROUPS"), &th.section) {
+                            self.tree(ui, "", &folders, &visible, filtering, &mut order, actions);
+                        }
+                        self.order = order;
+                        if let Some((open, left)) = self.collapse_cmd {
+                            self.collapse_cmd = (left > 1).then_some((open, left - 1));
+                            ui.ctx().request_repaint();
+                        }
+                        if self.store.sessions.is_empty() && folders.is_empty() {
+                            ui.weak(crate::lang::tr("No sessions yet."));
+                            if ui
+                                .button(crate::lang::tr("Import PuTTY Sessions"))
+                                .clicked()
+                            {
+                                actions.push(Action::Import);
+                            }
+                        }
+                        self.tags_section(ui);
+                        self.recent_section(ui, actions);
+                        // The empty space below: drop here to leave all groups.
+                        let size = ui.available_size().max(egui::vec2(0.0, 30.0));
+                        let rest = ui.allocate_response(size, Sense::click());
+                        if rest.clicked() {
+                            self.clear_selection();
+                        }
+                        if self.settings.sessions_look.drag_drop && drop_target(ui, &rest) {
+                            let moved = self.selected.iter().copied().collect();
+                            actions.push(Action::Move(moved, String::new()));
+                        }
+                    });
             });
     }
 
@@ -719,12 +739,18 @@ impl App {
                     let c = crate::config::tag_color(tag);
                     let on = self.tag_filter.as_deref() == Some(tag.as_str());
                     let text = egui::RichText::new(tag).strong().color(if on {
-                        th.tags.text_on.unwrap_or(Color32::from_rgb(0x14, 0x16, 0x1c))
+                        th.tags
+                            .text_on
+                            .unwrap_or(Color32::from_rgb(0x14, 0x16, 0x1c))
                     } else {
                         c.gamma_multiply(1.15)
                     });
                     let b = egui::Button::new(text)
-                        .fill(if on { c } else { c.gamma_multiply(th.tags.fill_alpha) })
+                        .fill(if on {
+                            c
+                        } else {
+                            c.gamma_multiply(th.tags.fill_alpha)
+                        })
                         .stroke(Stroke::new(th.tags.stroke, c))
                         .corner_radius(th.tags.radius);
                     if ui.add(b).clicked() {
@@ -745,7 +771,12 @@ impl App {
         if recent.is_empty() {
             return;
         }
-        if !section(ui, "recent", &crate::lang::tr("RECENT SESSIONS"), &th.section) {
+        if !section(
+            ui,
+            "recent",
+            &crate::lang::tr("RECENT SESSIONS"),
+            &th.section,
+        ) {
             return;
         }
         for (i, t) in recent {
@@ -759,7 +790,9 @@ impl App {
                 ui.painter().rect_filled(
                     rect,
                     th.recent.radius,
-                    th.row.hover_fill.unwrap_or(ui.visuals().widgets.hovered.weak_bg_fill),
+                    th.row
+                        .hover_fill
+                        .unwrap_or(ui.visuals().widgets.hovered.weak_bg_fill),
                 );
             }
             ui.painter().text(
@@ -957,7 +990,13 @@ impl App {
             let back = ui.painter().add(egui::Shape::Noop);
             ui.add_space(th.group.gap_above);
             let header = state.show_header(ui, |ui| {
-                ui.set_min_height(size + if style == 2 { 4.0 } else { th.group.extra_height });
+                ui.set_min_height(
+                    size + if style == 2 {
+                        4.0
+                    } else {
+                        th.group.extra_height
+                    },
+                );
                 if self.settings.sessions_look.group_icons {
                     match &chosen {
                         Some(look) => look.show(ui, &icon_dir, size + th.group.icon_extra),
@@ -992,7 +1031,11 @@ impl App {
                         ui.label(
                             egui::RichText::new(count.to_string())
                                 .size(size - 2.0)
-                                .color(th.group.count_color.unwrap_or(ui.visuals().weak_text_color())),
+                                .color(
+                                    th.group
+                                        .count_color
+                                        .unwrap_or(ui.visuals().weak_text_color()),
+                                ),
                         );
                     });
                 }
@@ -1041,7 +1084,11 @@ impl App {
                 // One corner radius for the fill, the frame and the colour bar.
                 if bg {
                     // Flat and compact headers are fainter than cards.
-                    let fill = if style == 0 { fill } else { lift(visuals, 0.04) };
+                    let fill = if style == 0 {
+                        fill
+                    } else {
+                        lift(visuals, 0.04)
+                    };
                     painter.set(back, egui::Shape::rect_filled(rect, corner, fill));
                 }
                 if style == 0 && th.group.border {
@@ -1242,9 +1289,9 @@ impl App {
         // A row of its own: status dot, name, the host on the right and
         // the session's own colour as a bar at the left edge.
         let width = ui.available_width();
-        let mut height =
-            size + th.row.height_add[usize::from(self.settings.sessions_look.density.min(2))]
-                + (self.settings.sessions_look.row_pad + 2.0) * 2.0;
+        let mut height = size
+            + th.row.height_add[usize::from(self.settings.sessions_look.density.min(2))]
+            + (self.settings.sessions_look.row_pad + 2.0) * 2.0;
         let look_now = self.settings.sessions_look.clone();
         let icon_room = if look_now.proto_badge {
             42.0
@@ -1320,11 +1367,7 @@ impl App {
                     StrokeKind::Inside,
                 );
             } else if response.hovered() {
-                painter.rect_filled(
-                    rect,
-                    rad,
-                    th.row.hover_fill.unwrap_or(lift(visuals, 0.10)),
-                );
+                painter.rect_filled(rect, rad, th.row.hover_fill.unwrap_or(lift(visuals, 0.10)));
             } else if self.settings.sessions_look.row_bg_on {
                 let [r, g, b, a] = self.settings.sessions_look.row_bg;
                 painter.rect_filled(rect, rad, Color32::from_rgba_unmultiplied(r, g, b, a));
@@ -1402,7 +1445,9 @@ impl App {
                 painter.circle_filled(
                     dot,
                     th.row.dot_size,
-                    th.row.dot_open.unwrap_or(Color32::from_rgb(0x3f, 0xb9, 0x50)),
+                    th.row
+                        .dot_open
+                        .unwrap_or(Color32::from_rgb(0x3f, 0xb9, 0x50)),
                 );
             } else {
                 painter.circle_stroke(dot, th.row.dot_closed_size, Stroke::new(1.3, weak));
@@ -1481,7 +1526,9 @@ impl App {
                     egui::Align2::LEFT_CENTER,
                     "★",
                     egui::FontId::proportional(size),
-                    th.row.star_color.unwrap_or(Color32::from_rgb(0xf2, 0xb7, 0x2c)),
+                    th.row
+                        .star_color
+                        .unwrap_or(Color32::from_rgb(0xf2, 0xb7, 0x2c)),
                 );
                 chip_x += size + 4.0;
             }
@@ -1530,9 +1577,24 @@ impl App {
         if hover && self.settings.sessions_look.hover_buttons {
             let side = th.row.button_side;
             for (n, (tip, color)) in [
-                ("Connect", th.row.button_connect.unwrap_or(Color32::from_rgb(0x42, 0x85, 0xf4))),
-                ("Open SFTP", th.row.button_sftp.unwrap_or(Color32::from_rgb(0x1f, 0xb5, 0x9f))),
-                ("Properties", th.row.button_props.unwrap_or(Color32::from_rgb(0x8d, 0x99, 0xb0))),
+                (
+                    "Connect",
+                    th.row
+                        .button_connect
+                        .unwrap_or(Color32::from_rgb(0x42, 0x85, 0xf4)),
+                ),
+                (
+                    "Open SFTP",
+                    th.row
+                        .button_sftp
+                        .unwrap_or(Color32::from_rgb(0x1f, 0xb5, 0x9f)),
+                ),
+                (
+                    "Properties",
+                    th.row
+                        .button_props
+                        .unwrap_or(Color32::from_rgb(0x8d, 0x99, 0xb0)),
+                ),
             ]
             .into_iter()
             .enumerate()

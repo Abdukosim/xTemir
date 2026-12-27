@@ -984,7 +984,11 @@ mod look_tests {
         let s = Settings::load(&path);
         assert_eq!(s.ui_theme, "refined_light");
         assert_eq!(s.frame_light.style, 1);
-        std::fs::write(&path, r##"{"ui_theme":"light_soft","accent_override":"#112233"}"##).unwrap();
+        std::fs::write(
+            &path,
+            r##"{"ui_theme":"light_soft","accent_override":"#112233"}"##,
+        )
+        .unwrap();
         let s = Settings::load(&path);
         assert_eq!(s.ui_theme, "refined_light");
         assert_eq!(s.accent_override, "#112233");

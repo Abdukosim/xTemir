@@ -932,7 +932,11 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
                 ("Save in the editor", "Ctrl+S"),
             ] {
                 ui.label(action);
-                ui.label(RichText::new(keys).monospace().color(ui.visuals().selection.bg_fill));
+                ui.label(
+                    RichText::new(keys)
+                        .monospace()
+                        .color(ui.visuals().selection.bg_fill),
+                );
                 ui.end_row();
             }
         });
@@ -1111,8 +1115,11 @@ fn options_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui))
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.horizontal(|ui| {
                 let (bar, _) = ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(bar, egui::CornerRadius::same(2), ui.visuals().selection.bg_fill);
+                ui.painter().rect_filled(
+                    bar,
+                    egui::CornerRadius::same(2),
+                    ui.visuals().selection.bg_fill,
+                );
                 ui.label(
                     RichText::new(crate::lang::tr(title))
                         .size(13.0)
@@ -2460,10 +2467,7 @@ impl App {
                     let _ = crate::sftp_view::open_default(&theme);
                 }
                 if ui.button(tr("Reset theme")).clicked() {
-                    let _ = std::fs::write(
-                        &theme,
-                        include_str!("sessions/default_theme.toml"),
-                    );
+                    let _ = std::fs::write(&theme, include_str!("sessions/default_theme.toml"));
                 }
                 helper(ui, &theme.display().to_string());
             });
@@ -2544,7 +2548,10 @@ impl App {
                     ui.label(tr("Card width"));
                     ui.add(egui::Slider::new(&mut h.card_min_width, 200.0..=480.0).suffix(" px"));
                 });
-                ui.checkbox(&mut h.panel_open, tr("Keep the Sessions panel open beside the Hub"));
+                ui.checkbox(
+                    &mut h.panel_open,
+                    tr("Keep the Sessions panel open beside the Hub"),
+                );
                 ui.label(tr("Shown on a card:"));
                 ui.horizontal_wrapped(|ui| {
                     ui.checkbox(&mut h.show_badge, tr("Protocol"));
@@ -3396,7 +3403,7 @@ impl App {
                     accent: self.settings.custom_accent.clone(),
                     background: self.settings.custom_background.clone(),
                     panel: self.settings.custom_panel.clone(),
-                accent_override: self.settings.accent_override.clone(),
+                    accent_override: self.settings.accent_override.clone(),
                 },
             );
             self.apply_theme(ctx);

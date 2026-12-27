@@ -91,7 +91,9 @@ pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Respons
     let thumb_fill = if *value {
         Color32::WHITE
     } else {
-        ui.visuals().weak_text_color().lerp_to_gamma(Color32::WHITE, 0.55)
+        ui.visuals()
+            .weak_text_color()
+            .lerp_to_gamma(Color32::WHITE, 0.55)
     };
     let p = ui.painter();
     p.rect(
@@ -239,7 +241,7 @@ pub fn style_window(ui: &mut Ui) {
     s.visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
     s.visuals.widgets.active.corner_radius = CornerRadius::same(6);
     s.visuals.widgets.open.corner_radius = CornerRadius::same(6);
-        s.visuals.extreme_bg_color = bg;
+    s.visuals.extreme_bg_color = bg;
     s.visuals.widgets.inactive.bg_fill = rail;
     s.visuals.widgets.hovered.bg_fill = rail.lerp_to_gamma(acc, 0.5);
     s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
