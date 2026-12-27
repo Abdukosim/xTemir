@@ -648,8 +648,6 @@ pub struct App {
     /// "Collapse all" / "Expand all" of the Sessions panel: the choice and how many frames it lasts.
     pub collapse_cmd: Option<(bool, u8)>,
     pub groups_folded: bool,
-    /// The "Enter host" box of the toolbar.
-    quick_host: String,
     pub dialog: Option<Dialog>,
     /// A running check for a newer version.
     update_rx: Option<std::sync::mpsc::Receiver<Result<Option<Release>, String>>>,
@@ -659,11 +657,6 @@ pub struct App {
     update_note: String,
     pub update_available: Option<Release>,
     update_hidden: bool,
-    /// Highlighted suggestion under "Enter host".
-    quick_sel: Option<usize>,
-    quick_rect: Option<egui::Rect>,
-    host_id: egui::Id,
-    suggest_id: egui::Id,
     pub focus_terminal: bool,
     /// Set after the pane prefix key (like Ctrl+B of tmux): the next key is a command.
     pub prefix_until: Option<std::time::Instant>,
@@ -749,17 +742,12 @@ impl App {
             fav_only: false,
             collapse_cmd: None,
             groups_folded: false,
-            quick_host: String::new(),
             dialog: None,
             update_rx: None,
             update_last: std::time::Instant::now(),
             update_note: String::new(),
             update_available: None,
             update_hidden: false,
-            quick_sel: None,
-            quick_rect: None,
-            host_id: egui::Id::unique("enter host"),
-            suggest_id: egui::Id::unique("host suggestions"),
             focus_terminal: false,
             prefix_until: None,
             quit_confirmed: false,
@@ -3229,8 +3217,6 @@ impl App {
                 actions.push(Action::Options(Page::Credentials));
             }
             ui.add_space(8.0);
-            self.host_box(ui, actions);
-            ui.add_space(4.0);
             // The drawn padlock is the line icon; other styles have a picture.
             let lock_tip = "Lock (Ctrl+Shift+L)";
             let locked = if !crate::iconset::is_plain(&icons.style)
@@ -3259,270 +3245,7 @@ impl App {
                     actions.push(Action::Hub);
                 }
             }
-            // The state of the connection of this tab, top right.
-            if let Some(tab) = self.tabs.get(self.active)
-                && !matches!(
-                    tab.content,
-                    Content::Files(_) | Content::Dashboard | Content::Hub
-                )
-                && !tab.session.is_local()
-            {
-                let phase = tab.phase();
-                let host = if tab.session.is_serial() {
-                    tab.session.serial_port.clone()
-                } else {
-                    format!("{}@{}", tab.session.user, tab.session.host)
-                        .trim_start_matches('@')
-                        .to_string()
-                };
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let edge = ui.visuals().widgets.noninteractive.bg_stroke.color;
-                    if ui
-                        .add_enabled(
-                            phase.can_reconnect(),
-                            egui::Button::new(crate::lang::tr("Reconnect"))
-                                .stroke(egui::Stroke::new(1.0, edge))
-                                .corner_radius(6.0)
-                                .min_size(egui::vec2(0.0, 28.0)),
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::Reconnect);
-                    }
-                    crate::menu::chip_detail(
-                        ui,
-                        phase.color(),
-                        &crate::lang::tr(phase.label()),
-                        &host,
-                    );
-                });
-            }
         });
-    }
-
-    /// Tagged KeePass entries that fit what was typed in "Enter host".
-    fn suggestions(&self) -> Vec<Session> {
-        let typed = self.quick_host.trim();
-        if typed.is_empty() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        // Saved sessions and recent connections that fit what was typed.
-        {
-            let needle = typed.rsplit_once('@').map_or(typed, |(_, h)| h);
-            let needle = needle.split(':').next().unwrap_or(needle).to_lowercase();
-            for session in &self.store.sessions {
-                let hay =
-                    format!("{} {} {}", session.name, session.host, session.user).to_lowercase();
-                if session.is_ssh() && hay.contains(&needle) {
-                    out.push(session.clone());
-                }
-                if out.len() >= 5 {
-                    break;
-                }
-            }
-            for text in &self.settings.quick_history {
-                if text.to_lowercase().contains(&needle)
-                    && let Some(session) = ssh::parse_target(text)
-                    && !out
-                        .iter()
-                        .any(|o| o.host == session.host && o.user == session.user)
-                {
-                    out.push(session);
-                }
-                if out.len() >= 8 {
-                    break;
-                }
-            }
-        }
-        let Some(keepass) = &self.keepass else {
-            return out;
-        };
-        let tag = self.settings.keepass_tag.trim();
-        if tag.is_empty() {
-            return out;
-        }
-        // "user@host:port" narrows by the host part.
-        let needle = typed.rsplit_once('@').map_or(typed, |(_, h)| h);
-        let needle = needle.split(':').next().unwrap_or(needle).to_lowercase();
-        let typed_user = typed.rsplit_once('@').map_or("", |(u, _)| u);
-        for entry in keepass.entries() {
-            if !entry.has_tag(tag) {
-                continue;
-            }
-            let Some((host, port)) = entry.target() else {
-                continue;
-            };
-            let hay = format!("{} {host} {}", entry.title, entry.user).to_lowercase();
-            if !needle.is_empty() && !hay.contains(&needle) {
-                continue;
-            }
-            out.push(Session {
-                name: if entry.title.is_empty() {
-                    host.clone()
-                } else {
-                    entry.title.clone()
-                },
-                host,
-                port,
-                user: if typed_user.is_empty() {
-                    entry.user.clone()
-                } else {
-                    typed_user.to_string()
-                },
-                keepass_entry: entry.id.clone(),
-                ..Default::default()
-            });
-            if out.len() >= 12 {
-                break;
-            }
-        }
-        out
-    }
-
-    /// The "Enter host" box with a list of tagged hosts below it.
-    fn host_box(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let ctx = ui.ctx().clone();
-        let hovered_list = self
-            .quick_rect
-            .zip(ctx.pointer_interact_pos())
-            .is_some_and(|(r, p)| r.contains(p));
-        let matches = self.suggestions();
-        let had_focus = ui.memory(|m| m.has_focus(self.host_id));
-        let showing = (had_focus || hovered_list) && !matches.is_empty();
-        if showing && had_focus {
-            let count = matches.len();
-            let (down, up) = ctx.input_mut(|i| {
-                (
-                    i.consume_key(Modifiers::NONE, Key::ArrowDown),
-                    i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                )
-            });
-            if down {
-                self.quick_sel = Some(self.quick_sel.map_or(0, |i| (i + 1).min(count - 1)));
-            }
-            if up {
-                self.quick_sel = self.quick_sel.and_then(|i| i.checked_sub(1));
-            }
-        }
-        let host = ui
-            .scope(|ui| {
-                let v = ui.visuals_mut();
-                let edge = v.widgets.noninteractive.bg_stroke.color;
-                for w in [&mut v.widgets.inactive, &mut v.widgets.hovered] {
-                    w.corner_radius = egui::CornerRadius::same(6);
-                    w.bg_stroke = egui::Stroke::new(1.0, edge);
-                }
-                v.extreme_bg_color = v.extreme_bg_color.gamma_multiply(0.85);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.quick_host)
-                        .id(self.host_id)
-                        .hint_text("Enter host: [user@]host[:port]")
-                        .margin(egui::vec2(10.0, 6.0))
-                        .min_size(egui::vec2(0.0, 28.0))
-                        .desired_width(250.0),
-                )
-            })
-            .inner;
-        if host.changed() {
-            self.quick_sel = None;
-        }
-        let mut chosen = None;
-        if showing {
-            let area = egui::Area::new(self.suggest_id)
-                .order(egui::Order::Foreground)
-                .fixed_pos(host.rect.left_bottom() + egui::vec2(0.0, 2.0))
-                .show(&ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(host.rect.width().max(300.0));
-                        let mut shown_kind = None;
-                        for (i, session) in matches.iter().enumerate() {
-                            let kind = if !session.keepass_entry.is_empty() {
-                                "Tagged hosts"
-                            } else if self
-                                .store
-                                .sessions
-                                .iter()
-                                .any(|o| o.host == session.host && o.name == session.name)
-                            {
-                                "Saved sessions"
-                            } else {
-                                "Recent"
-                            };
-                            if shown_kind != Some(kind) {
-                                crate::menu::section_label(ui, kind);
-                                shown_kind = Some(kind);
-                            }
-                            let user = if session.user.is_empty() {
-                                String::new()
-                            } else {
-                                format!("{}@", session.user)
-                            };
-                            let port = if session.port == 22 {
-                                String::new()
-                            } else {
-                                format!(":{}", session.port)
-                            };
-                            let text = format!("{}    {user}{}{port}", session.name, session.host);
-                            let row = ui.selectable_label(self.quick_sel == Some(i), text);
-                            if row.clicked() {
-                                chosen = Some(i);
-                            }
-                        }
-                    });
-                });
-            self.quick_rect = Some(area.response.rect);
-        } else {
-            self.quick_rect = None;
-        }
-        let mut remember: Option<(String, Session)> = None;
-        if host.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-            if let Some(i) = self.quick_sel.filter(|&i| i < matches.len()) {
-                chosen = Some(i);
-            } else {
-                let text = std::mem::take(&mut self.quick_host);
-                match ssh::parse_target(&text).filter(|s| ssh::args(s).is_ok()) {
-                    Some(mut session) => {
-                        // A single tagged host that fits exactly is used as is.
-                        if let [only] = matches.as_slice()
-                            && only.host.eq_ignore_ascii_case(&session.host)
-                        {
-                            session.keepass_entry.clone_from(&only.keepass_entry);
-                            if session.user.is_empty() {
-                                session.user.clone_from(&only.user);
-                            }
-                            session.name.clone_from(&only.name);
-                        }
-                        remember = Some((text.clone(), session.clone()));
-                        actions.push(Action::Connect(vec![session]));
-                    }
-                    None if text.trim().is_empty() => {}
-                    None => self.dialog = Some(Dialog::Message(format!("Invalid host: {text}"))),
-                }
-            }
-        }
-        if let Some((text, session)) = remember {
-            self.quick_used(&text, &session);
-        }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) && had_focus {
-            self.quick_sel = None;
-        }
-        if let Some(i) = chosen
-            && let Some(session) = matches.into_iter().nth(i)
-        {
-            self.quick_host.clear();
-            self.quick_sel = None;
-            actions.push(Action::Connect(vec![session]));
-        }
-        if self.keepass.is_none()
-            && !self.settings.keepass_database.is_empty()
-            && !self.quick_host.trim().is_empty()
-            && had_focus
-        {
-            host.on_hover_text(crate::lang::tr(
-                "Unlock KeePass (Options) to see tagged hosts here.",
-            ));
-        }
     }
 
     /// The names of the tabs. Tabs of one session get 1, 2, 3, ... after the name.

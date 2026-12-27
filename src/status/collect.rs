@@ -1,6 +1,6 @@
 //! Reads the state of a server: what the data looks like, how the SSH reader
 //! turns the output of a small shell loop into it, and the shared box the
-//! banner reads from. The Zabbix reader fills the same box (see `zabbix`).
+//! banner reads from.
 
 use eframe::egui;
 use std::collections::VecDeque;
@@ -25,6 +25,8 @@ pub struct Mount {
     pub kind: MountKind,
     pub used: u64,
     pub total: u64,
+    /// The file system type (`ext4`, `nfs4`, ...); empty when not known.
+    pub fs: String,
     /// A network mount that did not answer in time.
     pub slow: bool,
 }
@@ -43,6 +45,8 @@ impl Mount {
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Snapshot {
     pub cpu: Option<f32>,
+    /// Load of every core, in percent (empty when the server does not tell).
+    pub cores: Vec<f32>,
     pub cpus: Option<u32>,
     pub mem: Option<(u64, u64)>,
     pub swap: Option<(u64, u64)>,
@@ -56,6 +60,24 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Every local disk, fullest first. A mount of the same disk at another
+    /// path (a bind mount) is listed once.
+    pub fn disks(&self) -> Vec<&Mount> {
+        let mut out: Vec<&Mount> = Vec::new();
+        for m in &self.mounts {
+            if m.kind == MountKind::Local
+                && m.total > 0
+                && !out
+                    .iter()
+                    .any(|o| o.total == m.total && o.used == m.used && o.fs == m.fs)
+            {
+                out.push(m);
+            }
+        }
+        out.sort_by(|a, b| b.pct().total_cmp(&a.pct()));
+        out
+    }
+
     /// The disk the banner shows as "Disk": the root, else the biggest local one.
     pub fn main_disk(&self) -> Option<&Mount> {
         self.mounts
@@ -75,6 +97,7 @@ impl Snapshot {
 pub struct Shared {
     pub snap: Option<Snapshot>,
     pub cpu_hist: VecDeque<f32>,
+    pub mem_hist: VecDeque<f32>,
     pub rx_hist: VecDeque<f32>,
     pub tx_hist: VecDeque<f32>,
     pub error: Option<String>,
@@ -102,6 +125,9 @@ pub fn publish(b: &Box_, snap: Snapshot, keep: usize) {
     if let Some(c) = snap.cpu {
         push(&mut s.cpu_hist, c, keep);
     }
+    if let Some((u, t)) = snap.mem {
+        push(&mut s.mem_hist, u as f32 * 100.0 / t.max(1) as f32, keep);
+    }
     if let Some((rx, tx)) = snap.net {
         push(&mut s.rx_hist, rx as f32, keep);
         push(&mut s.tx_hist, tx as f32, keep);
@@ -121,7 +147,19 @@ fn sh_quote(s: &str) -> String {
 /// The loop that runs on the server. It only reads; the numbers are worked
 /// out here. Every network mount is read with `timeout 2 stat -f`, so a dead
 /// NFS server cannot freeze it.
-pub fn script(interval: u32, custom: &[String]) -> String {
+pub fn script(interval: u32, custom: &[String], virtual_disks: bool) -> String {
+    // Memory-only and kernel file systems are hidden unless asked for.
+    let (skip_fs, skip_path) = if virtual_disks {
+        (
+            "proc|sysfs|devpts|cgroup2?|autofs|mqueue|hugetlbfs|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|binfmt_misc|nsfs|efivarfs|rpc_pipefs|nfsd",
+            "proc|sys",
+        )
+    } else {
+        (
+            "proc|sysfs|tmpfs|devtmpfs|devpts|cgroup2?|overlay|squashfs|autofs|mqueue|hugetlbfs|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|binfmt_misc|ramfs|nsfs|efivarfs|rpc_pipefs|nfsd",
+            "proc|sys|dev|run|snap",
+        )
+    };
     let mut s = String::from(
         r#"T=""; command -v timeout >/dev/null 2>&1 && T="timeout 2"
 "#,
@@ -133,17 +171,18 @@ pub fn script(interval: u32, custom: &[String]) -> String {
         r#"xt_sample() {{
 echo "@@B"
 echo "cpu=$(head -n1 /proc/stat)"
+grep '^cpu[0-9]' /proc/stat | sed 's/^cpu\([0-9]*\) /core\1=/'
 echo "up=$(cut -d' ' -f1 /proc/uptime)"
 echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"
 echo "ncpu=$(grep -c '^processor' /proc/cpuinfo)"
 awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{{gsub(":","",$1);printf "%s=%s\n",$1,$2}}' /proc/meminfo
 awk 'NR>2{{gsub(":"," ");if($1!="lo"){{r+=$2;t+=$10}}}}END{{print "net="r+0" "t+0}}' /proc/net/dev
 for f in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp*_input; do [ -r "$f" ] && {{ read v < "$f"; echo "$v"; }}; done 2>/dev/null | sort -n | tail -n1 | sed 's/^/temp=/'
-awk '$3!~/^(proc|sysfs|tmpfs|devtmpfs|devpts|cgroup2?|overlay|squashfs|autofs|mqueue|hugetlbfs|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|binfmt_misc|ramfs|nsfs|efivarfs|rpc_pipefs|nfsd)$/ && $2!~/^\/(proc|sys|dev|run|snap)/ {{print $2" "$3}}' /proc/mounts | head -n 40 | while read mp fs; do
+awk '$3!~/^({skip_fs})$/ && $2!~/^\/({skip_path})/ {{print $2" "$3}}' /proc/mounts | head -n 60 | while read mp fs; do
   mp=$(printf '%b' "$mp")
   case "$fs" in nfs*|cifs|smb*|*sshfs|ceph|*glusterfs|9p|afs|lustre|davfs|fuse.rclone) k=n;; *) k=l;; esac
   out=$($T stat -f -c '%S %b %f' "$mp" 2>/dev/null); rc=$?
-  if [ $rc -eq 0 ]; then echo "mnt=$k|$mp|$out"; else echo "mnt=$k|$mp|slow"; fi
+  if [ $rc -eq 0 ]; then echo "mnt=$k|$mp|$fs|$out"; else echo "mnt=$k|$mp|$fs|slow"; fi
 done
 "#
     ));
@@ -164,6 +203,7 @@ done
 #[derive(Default, Clone)]
 pub struct Prev {
     cpu: Option<(u64, u64)>,
+    cores: Vec<Option<(u64, u64)>>,
     net: Option<(u64, u64, f64)>,
 }
 
@@ -175,6 +215,7 @@ fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
 pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snapshot {
     let mut snap = Snapshot::default();
     let mut up_secs: Option<f64> = None;
+    let mut core_seen = false;
     let (mut mem_total, mut mem_avail, mut sw_total, mut sw_free) = (None, None, None, None);
     let mut net_now: Option<(u64, u64)> = None;
     for line in lines {
@@ -194,6 +235,36 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
                         snap.cpu = Some((busy as f64 * 100.0 / (total - pt) as f64) as f32);
                     }
                     prev.cpu = Some((total, idle));
+                }
+            }
+            _ if k.starts_with("core")
+                && k[4..].chars().all(|c| c.is_ascii_digit())
+                && k.len() > 4 =>
+            {
+                let Ok(i) = k[4..].parse::<usize>() else {
+                    continue;
+                };
+                if i >= 512 {
+                    continue;
+                }
+                let f: Vec<u64> = v.split_whitespace().filter_map(num).collect();
+                if f.len() >= 4 {
+                    let total: u64 = f.iter().take(8).sum();
+                    let idle = f[3] + f.get(4).copied().unwrap_or(0);
+                    if prev.cores.len() <= i {
+                        prev.cores.resize(i + 1, None);
+                    }
+                    if snap.cores.len() <= i {
+                        snap.cores.resize(i + 1, 0.0);
+                    }
+                    if let Some((pt, pi)) = prev.cores[i]
+                        && total > pt
+                    {
+                        let busy = (total - pt).saturating_sub(idle.saturating_sub(pi));
+                        snap.cores[i] = (busy as f64 * 100.0 / (total - pt) as f64) as f32;
+                        core_seen = true;
+                    }
+                    prev.cores[i] = Some((total, idle));
                 }
             }
             "up" => {
@@ -227,10 +298,13 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
                 }
             }
             "mnt" => {
-                let mut p = v.splitn(3, '|');
-                let (Some(kind), Some(path), Some(rest)) = (p.next(), p.next(), p.next()) else {
+                let mut p = v.splitn(4, '|');
+                let (Some(kind), Some(path), Some(fs), Some(rest)) =
+                    (p.next(), p.next(), p.next(), p.next())
+                else {
                     continue;
                 };
+                let fs: String = fs.chars().take(24).collect();
                 let kind = if kind == "n" {
                     MountKind::Network
                 } else {
@@ -243,6 +317,7 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
                             kind,
                             used: 0,
                             total: 0,
+                            fs: fs.clone(),
                             slow: true,
                         });
                     }
@@ -256,6 +331,7 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
                         kind,
                         used: blocks.saturating_sub(free).saturating_mul(bs),
                         total: blocks.saturating_mul(bs),
+                        fs: fs.clone(),
                         slow: false,
                     });
                 }
@@ -269,6 +345,10 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
             }
             _ => {}
         }
+    }
+    if !core_seen {
+        // The first reading has no rates yet.
+        snap.cores.clear();
     }
     if let (Some(t), Some(a)) = (mem_total, mem_avail) {
         snap.mem = Some((t.saturating_sub(a) * 1024, t * 1024));
@@ -325,10 +405,6 @@ impl Collector {
         }
     }
 
-    pub fn stop_flag(&self) -> Arc<AtomicBool> {
-        self.stop.clone()
-    }
-
     /// Opens its own `ssh` connection (a second channel to the host, never
     /// the terminal's) and reads the loop's output on a thread.
     pub fn start_ssh(
@@ -338,6 +414,7 @@ impl Collector {
         interval: u32,
         custom: Vec<(String, String)>,
         keep: usize,
+        virtual_disks: bool,
         ctx: egui::Context,
     ) {
         let mut args = match crate::ssh::args(session) {
@@ -367,7 +444,7 @@ impl Collector {
         args.extend(["-T".into(), "--".into(), host, "sh".into(), "-s".into()]);
         let labels: Vec<String> = custom.iter().map(|c| c.0.clone()).collect();
         let cmds: Vec<String> = custom.iter().map(|c| c.1.clone()).collect();
-        let text = script(interval, &cmds);
+        let text = script(interval, &cmds, virtual_disks);
 
         let mut command = Command::new("ssh");
         command
@@ -460,6 +537,8 @@ mod tests {
     fn block(cpu: &str, rx: u64, up: &str) -> Vec<String> {
         [
             format!("cpu={cpu}"),
+            format!("core0={cpu}"),
+            format!("core1={cpu}"),
             format!("up={up}"),
             "load=0.84 0.71 0.66".into(),
             "ncpu=8".into(),
@@ -469,9 +548,9 @@ mod tests {
             "SwapFree=3000000".into(),
             format!("net={rx} 2000"),
             "temp=54000".into(),
-            "mnt=l|/|4096 1000 400".into(),
-            "mnt=n|/mnt/nfs|slow".into(),
-            "mnt=n|/mnt/ok|4096 100 50".into(),
+            "mnt=l|/|ext4|4096 1000 400".into(),
+            "mnt=n|/mnt/nfs|nfs4|slow".into(),
+            "mnt=n|/mnt/ok|nfs4|4096 100 50".into(),
             "c0=active".into(),
         ]
         .to_vec()
@@ -493,6 +572,9 @@ mod tests {
             &mut prev,
         );
         assert!((b.cpu.unwrap() - 50.0).abs() < 0.1);
+        assert_eq!(b.cores.len(), 2);
+        assert!((b.cores[1] - 50.0).abs() < 0.1);
+        assert!(a.cores.is_empty());
         assert!((b.net.unwrap().0 - 1000.0).abs() < 0.1);
         assert_eq!(b.mem.unwrap().0, 24_000_000 * 1024);
         assert_eq!(b.load.unwrap()[0], 0.84);
@@ -513,7 +595,7 @@ mod tests {
 
     #[test]
     fn the_script_quotes_custom_commands() {
-        let s = script(5, &["echo 'a b'".into()]);
+        let s = script(5, &["echo 'a b'".into()], false);
         assert!(s.contains("C0='echo '\\''a b'\\'''"));
         assert!(s.contains("sleep 5"));
         assert!(s.contains("timeout 2"));
@@ -523,7 +605,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_script_runs_and_parses_here() {
-        let text = script(30, &["echo hello 'x'".into()]);
+        let text = script(30, &["echo hello 'x'".into()], true);
         let mut child = Command::new("sh")
             .arg("-s")
             .stdin(Stdio::piped())
@@ -557,8 +639,38 @@ mod tests {
             s.cpu.is_some() && s.net.is_some(),
             "second reading must have rates"
         );
+        assert!(!s.cores.is_empty(), "per-core load missing");
         assert!(!s.mounts.is_empty(), "no mounts read");
         assert_eq!(s.custom, vec![("Hi".to_string(), "hello x".to_string())]);
         eprintln!("{s:#?}");
+    }
+
+    #[test]
+    fn disks_are_listed_fullest_first_without_bind_copies() {
+        let m = |path: &str, used: u64, total: u64| Mount {
+            path: path.into(),
+            kind: MountKind::Local,
+            used,
+            total,
+            fs: "ext4".into(),
+            slow: false,
+        };
+        let s = Snapshot {
+            mounts: vec![
+                m("/", 50, 100),
+                m("/bind", 50, 100),
+                m("/home/backup", 98, 100),
+                m("/var", 96, 100),
+            ],
+            ..Default::default()
+        };
+        let paths: Vec<_> = s.disks().iter().map(|d| d.path.clone()).collect();
+        assert_eq!(paths, ["/home/backup", "/var", "/"]);
+    }
+
+    #[test]
+    fn virtual_mounts_are_hidden_unless_asked() {
+        assert!(script(5, &[], false).contains("|tmpfs|"));
+        assert!(!script(5, &[], true).contains("|tmpfs|"));
     }
 }

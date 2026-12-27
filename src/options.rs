@@ -2504,7 +2504,7 @@ impl App {
             });
             helper(
                 ui,
-                tr("CPU, memory, disks, network and more above the terminal of an SSH tab, from SSH or Zabbix. Settings: Window > Server status. Look: status_theme.toml."),
+                tr("CPU, memory, disks, network and more above the terminal of an SSH tab, read over SSH. Settings: Window > Server status. Look: status_theme.toml."),
             );
             ui.horizontal(|ui| {
                 if ui.button(tr("Open theme file")).clicked() {
