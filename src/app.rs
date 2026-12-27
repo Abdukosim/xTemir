@@ -389,6 +389,164 @@ pub enum PaneCmd {
 pub struct ScreenLock {
     password: Zeroizing<String>,
     error: String,
+    reveal: bool,
+}
+
+/// The lock screen: a centred card. Colours come from the active theme.
+/// Returns true when the user asks to unlock (Unlock button or Enter).
+fn lock_card(
+    ui: &mut egui::Ui,
+    subtitle: &str,
+    password: &mut Zeroizing<String>,
+    reveal: &mut bool,
+    error: &str,
+) -> bool {
+    let v = ui.visuals().clone();
+    let text = v.text_color();
+    let weak = v.weak_text_color();
+    let accent = v.hyperlink_color;
+    let on_accent = if accent.r() as u32 * 299 + accent.g() as u32 * 587 + accent.b() as u32 * 114
+        > 150_000
+    {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    let logo = {
+        let ctx = ui.ctx().clone();
+        let id = egui::Id::NULL.with("unlock-logo");
+        match ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+            Some(t) => Some(t),
+            None => image::load_from_memory(include_bytes!("../assets/unlock_logo.png"))
+                .ok()
+                .map(|img| {
+                    let img = img.to_rgba8();
+                    let size = [img.width() as usize, img.height() as usize];
+                    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                    let t = ctx.load_texture("unlock-logo", color, egui::TextureOptions::LINEAR);
+                    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+                    t
+                }),
+        }
+    };
+    let mut submit = false;
+    let area = ui.available_rect_before_wrap();
+    let card_w = 380.0_f32.min(area.width() - 24.0);
+    let top = (area.height() - 400.0).max(0.0) / 2.0;
+    ui.add_space(top);
+    ui.vertical_centered(|ui| {
+        egui::Frame::new()
+            .fill(v.window_fill)
+            .stroke(v.window_stroke)
+            .corner_radius(egui::CornerRadius::same(16))
+            .shadow(egui::Shadow {
+                offset: [0, 12],
+                blur: 40,
+                spread: 0,
+                color: Color32::from_black_alpha(90),
+            })
+            .inner_margin(egui::Margin::symmetric(34, 32))
+            .show(ui, |ui| {
+                ui.set_width(card_w - 68.0);
+                if let Some(t) = &logo {
+                    ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(80.0, 80.0)));
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(crate::lang::tr("xTemir"))
+                        .size(24.0)
+                        .strong()
+                        .color(text),
+                );
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(subtitle).color(weak));
+                ui.add_space(18.0);
+                let w = ui.available_width();
+                let bad = !error.is_empty();
+                let stroke = if bad {
+                    egui::Stroke::new(1.5, v.error_fg_color)
+                } else {
+                    egui::Stroke::new(1.5, v.widgets.inactive.bg_stroke.color)
+                };
+                let mut toggle = false;
+                egui::Frame::new()
+                    .fill(v.extreme_bg_color)
+                    .stroke(stroke)
+                    .corner_radius(egui::CornerRadius::same(9))
+                    .inner_margin(egui::Margin::symmetric(10, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(w - 22.0);
+                        ui.horizontal(|ui| {
+                            let field = ui.add(
+                                egui::TextEdit::singleline(&mut **password)
+                                    .password(!*reveal)
+                                    .hint_text(crate::lang::tr("Master password"))
+                                    .frame(egui::Frame::NONE)
+                                    .desired_width(w - 60.0),
+                            );
+                            if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                submit = true;
+                            }
+                            if ui.memory(|m| m.focused().is_none()) && !submit {
+                                field.request_focus();
+                            }
+                            let (r, resp) = ui.allocate_exact_size(
+                                egui::vec2(24.0, 28.0),
+                                Sense::click(),
+                            );
+                            let c = if resp.hovered() { text } else { weak };
+                            let p = ui.painter();
+                            let m = r.center();
+                            let st = egui::Stroke::new(1.6, c);
+                            // an eye: two arcs and a pupil
+                            let pts = |sign: f32| {
+                                (0..=12)
+                                    .map(|i| {
+                                        let t = i as f32 / 12.0 * 2.0 - 1.0;
+                                        egui::pos2(m.x + t * 9.0, m.y + sign * (1.0 - t * t) * 5.5)
+                                    })
+                                    .collect::<Vec<_>>()
+                            };
+                            p.add(egui::Shape::line(pts(-1.0), st));
+                            p.add(egui::Shape::line(pts(1.0), st));
+                            p.circle_stroke(m, 2.6, st);
+                            if !*reveal {
+                                p.line_segment(
+                                    [m + egui::vec2(-8.0, 8.0), m + egui::vec2(8.0, -8.0)],
+                                    st,
+                                );
+                            }
+                            if resp.clicked() {
+                                toggle = true;
+                            }
+                        });
+                    });
+                if toggle {
+                    *reveal = !*reveal;
+                }
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, 22.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        if bad {
+                            ui.label(egui::RichText::new(error).size(12.5).color(v.error_fg_color));
+                        }
+                    },
+                );
+                let btn = egui::Button::new(
+                    egui::RichText::new(crate::lang::tr("Unlock"))
+                        .strong()
+                        .color(on_accent),
+                )
+                .fill(accent)
+                .corner_radius(egui::CornerRadius::same(9))
+                .min_size(egui::vec2(w, 42.0));
+                if ui.add(btn).clicked() {
+                    submit = true;
+                }
+            });
+    });
+    submit
 }
 
 /// A padlock button; drawn, because no font is sure to have one.
@@ -597,6 +755,7 @@ struct Locked {
     envelope: Envelope,
     password: Zeroizing<String>,
     error: String,
+    reveal: bool,
 }
 
 pub struct App {
@@ -771,6 +930,7 @@ impl App {
                     envelope,
                     password: Zeroizing::default(),
                     error: String::new(),
+                    reveal: false,
                 });
             }
             Err(e) => {
@@ -5309,33 +5469,21 @@ impl App {
         };
         let mut open = false;
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() / 3.0);
-                ui.heading(crate::lang::tr("xTemir is locked"));
-                ui.label(crate::lang::tr(
-                    "Your connections are still running. Enter the master password.",
-                ));
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut *lock.password)
-                        .password(true)
-                        .desired_width(260.0),
-                );
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if ui.memory(|m| m.focused().is_none()) && !enter {
-                    field.request_focus();
+            let submit = lock_card(
+                ui,
+                &crate::lang::tr("Your connections are still running. Enter the master password."),
+                &mut lock.password,
+                &mut lock.reveal,
+                &lock.error,
+            );
+            if submit {
+                if vault.matches(&lock.password) {
+                    open = true;
+                } else {
+                    lock.error = crate::lang::tr("The password is wrong.");
+                    lock.password = Zeroizing::default();
                 }
-                if !lock.error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, &lock.error);
-                }
-                if ui.button(crate::lang::tr("Unlock")).clicked() || enter {
-                    if vault.matches(&lock.password) {
-                        open = true;
-                    } else {
-                        lock.error = "The password is wrong.".into();
-                        lock.password = Zeroizing::default();
-                    }
-                }
-            });
+            }
         });
         if open {
             crate::audit::log("screen unlocked", "");
@@ -5351,32 +5499,22 @@ impl App {
         };
         let mut unlocked = None;
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() / 3.0);
-                ui.heading(crate::lang::tr("xTemir is locked"));
-                ui.label(crate::lang::tr("Enter the master password."));
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut *locked.password)
-                        .password(true)
-                        .desired_width(260.0),
-                );
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if ui.memory(|m| m.focused().is_none()) && !enter {
-                    field.request_focus();
-                }
-                if !locked.error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, &locked.error);
-                }
-                if ui.button(crate::lang::tr("Unlock")).clicked() || enter {
-                    match Store::unlock(&locked.envelope, &locked.password) {
-                        Ok(result) => unlocked = Some(result),
-                        Err(e) => {
-                            locked.error = format!("{e}");
-                            locked.password = Zeroizing::default();
-                        }
+            let submit = lock_card(
+                ui,
+                &crate::lang::tr("Enter the master password."),
+                &mut locked.password,
+                &mut locked.reveal,
+                &locked.error,
+            );
+            if submit {
+                match Store::unlock(&locked.envelope, &locked.password) {
+                    Ok(result) => unlocked = Some(result),
+                    Err(e) => {
+                        locked.error = format!("{e}");
+                        locked.password = Zeroizing::default();
                     }
                 }
-            });
+            }
         });
         if let Some((store, vault)) = unlocked {
             let password = std::mem::take(&mut self.locked.as_mut().unwrap().password);
