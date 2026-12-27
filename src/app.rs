@@ -4208,10 +4208,19 @@ impl App {
         }
     }
 
+    /// The bottom bar has nothing to say without a session tab (and no
+    /// pending prefix key), so it is not drawn at all then.
+    fn status_bar_wanted(&self) -> bool {
+        self.prefix_until.is_some_and(|t| t > std::time::Instant::now())
+            || self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| !matches!(t.content, Content::Dashboard))
+    }
+
     fn status_bar(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let Some(tab) = self.tabs.get(self.active) else {
-                ui.label(crate::lang::tr("Ready"));
                 return;
             };
             if self.prefix_until.is_some_and(|t| t > std::time::Instant::now()) {
@@ -4222,7 +4231,6 @@ impl App {
                 return;
             }
             if matches!(tab.content, Content::Dashboard) {
-                ui.label(crate::lang::tr("Ready"));
                 return;
             }
             let s = &tab.session;
@@ -5380,7 +5388,7 @@ impl eframe::App for App {
         // "Full Screen" of a remote desktop: only the picture grows; the menu
         // and the tool bar above stay.
         let rdp_full = crate::frames::take_full();
-        if !rdp_full {
+        if !rdp_full && self.status_bar_wanted() {
             egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         }
         let right = self.settings.manager_right;
