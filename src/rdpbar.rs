@@ -360,6 +360,9 @@ pub struct RdpBar {
     /// What the running connection uses.
     applied: RdpProfile,
     pub pinned: bool,
+    /// Where the user dragged the bar to, from its default spot (top centre).
+    pub offset: egui::Vec2,
+    dragging: bool,
     pub scale: Scale,
     /// Fit to Window keeps the proportions (off: the picture fills the tab).
     pub keep_aspect: bool,
@@ -393,6 +396,8 @@ impl RdpBar {
             applied: profile.clone(),
             profile,
             pinned: true,
+            offset: egui::Vec2::ZERO,
+            dragging: false,
             scale: Scale::default(),
             keep_aspect: true,
             fullscreen: false,
@@ -450,11 +455,15 @@ impl RdpBar {
             .data(|d| d.get_temp::<f32>(self.id.with("width")))
             .unwrap_or(420.0);
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        let shown_x = view.center().x - width / 2.0;
+        // The dragged spot, kept inside the picture.
+        let base_x = view.center().x - width / 2.0;
+        let base_y = view.top() + TOP_GAP;
+        let shown_x = (base_x + self.offset.x).clamp(view.left(), (view.right() - width).max(view.left()));
+        let drag_y = (base_y + self.offset.y).clamp(view.top(), (view.bottom() - BAR_H).max(view.top()));
         let near = pointer.is_some_and(|p| {
             Rect::from_min_max(
                 pos2(shown_x - 12.0, view.top()),
-                pos2(shown_x + width + 12.0, view.top() + TOP_GAP + BAR_H + 6.0),
+                pos2(shown_x + width + 12.0, drag_y + BAR_H + 6.0),
             )
             .contains(p)
         });
@@ -481,11 +490,11 @@ impl RdpBar {
             self.away_since = None;
         }
         // Unpinned, the bar goes up to the edge and leaves a handle.
-        let up = !self.pinned && !near && self.open == Open::None;
+        let up = !self.pinned && !near && !self.dragging && self.open == Open::None;
         let t =
             ctx.animate_value_with_time(self.id.with("slide"), if up { 0.0 } else { 1.0 }, 0.16);
         let hidden_y = view.top() - BAR_H + HANDLE_H;
-        let shown_y = view.top() + TOP_GAP;
+        let shown_y = drag_y;
         let y = hidden_y + (shown_y - hidden_y) * t;
 
         let area = egui::Area::new(self.id.with("bar"))
@@ -519,6 +528,18 @@ impl RdpBar {
                 rect
             });
         let bar_rect = area.inner;
+        // Drag the bar by its free spots (not the buttons).
+        self.dragging = area.response.dragged();
+        if self.dragging {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            let d = area.response.drag_delta();
+            let nx = (shown_x + d.x).clamp(view.left(), (view.right() - bar_rect.width()).max(view.left()));
+            let ny = (drag_y + d.y).clamp(view.top(), (view.bottom() - BAR_H).max(view.top()));
+            self.offset = vec2(nx - base_x, ny - base_y);
+            ctx.request_repaint();
+        } else if area.response.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        }
         ctx.data_mut(|d| d.insert_temp(self.id.with("width"), bar_rect.width()));
         self.covered.push(bar_rect.expand(1.0));
 
