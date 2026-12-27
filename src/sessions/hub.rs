@@ -164,6 +164,29 @@ fn btn_at(
     (ui.put(rect, b), w)
 }
 
+/// A small drawn delete icon (an X) in a fixed square; red on hover.
+fn del_btn_at(ui: &mut egui::Ui, pos: Pos2) -> egui::Response {
+    let rect = Rect::from_min_size(pos, egui::vec2(BTN_H, BTN_H));
+    let r = ui
+        .put(rect, egui::Button::new("").frame(false))
+        .on_hover_text(tr("Delete…"));
+    let red = Color32::from_rgb(0xbf, 0x61, 0x6a);
+    let color = if r.hovered() {
+        red
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let c = rect.center();
+    let stroke = Stroke::new(1.6, color);
+    for (a, b) in [((-4.5, -4.5), (4.5, 4.5)), ((-4.5, 4.5), (4.5, -4.5))] {
+        ui.painter().line_segment(
+            [c + egui::vec2(a.0, a.1), c + egui::vec2(b.0, b.1)],
+            stroke,
+        );
+    }
+    r
+}
+
 /// Everything one session shows, ready to draw.
 struct Item {
     i: usize,
@@ -604,7 +627,7 @@ impl App {
     /// Column positions of the table: x offsets from the row's left edge and widths.
     fn table_cols(w: f32) -> [(f32, f32); 5] {
         // Buttons: Connect, SFTP, Edit slots are pinned right (about 210 px).
-        let l = (w - 230.0).max(120.0);
+        let l = (w - 262.0).max(120.0);
         let name = (l * 0.27).max(110.0).min(l - 20.0);
         let proto_x = 40.0 + name + 8.0;
         let addr_x = proto_x + 64.0;
@@ -810,6 +833,9 @@ impl App {
             {
                 actions.push(Action::Edit(it.i));
             }
+            if del_btn_at(ui, egui::pos2(rect.right() - pad - BTN_H, by)).clicked() {
+                self.hub_delete(it.i, actions);
+            }
         } else {
             let w = rect.width();
             let cy = rect.center().y;
@@ -887,7 +913,10 @@ impl App {
                 btn_w(ui, &tr("Edit")),
             );
             let by = cy - BTN_H / 2.0;
-            let ex = rect.right() - 12.0 - ew;
+            if del_btn_at(ui, egui::pos2(rect.right() - 12.0 - BTN_H, by)).clicked() {
+                self.hub_delete(it.i, actions);
+            }
+            let ex = rect.right() - 12.0 - BTN_H - 6.0 - ew;
             let fx = ex - 6.0 - fw;
             let cx = fx - 6.0 - cw;
             if btn_at(ui, egui::pos2(cx, by), &tr("Connect"), true, accent, br)
@@ -913,5 +942,35 @@ impl App {
         if bg.double_clicked() {
             actions.push(Action::Connect(vec![s.clone()]));
         }
+        bg.context_menu(|ui| {
+            if ui.button(tr("Connect")).clicked() {
+                actions.push(Action::Connect(vec![s.clone()]));
+                ui.close();
+            }
+            if sftp && ui.button("SFTP").clicked() {
+                actions.push(Action::Files(s.clone()));
+                ui.close();
+            }
+            if ui.button(tr("Edit")).clicked() {
+                actions.push(Action::Edit(it.i));
+                ui.close();
+            }
+            ui.separator();
+            if crate::iconset::danger(ui, "Delete", "Delete…", true).clicked() {
+                self.hub_delete(it.i, actions);
+                ui.close();
+            }
+        });
+    }
+
+    /// Asks to delete the session (all selected sessions when it is one of
+    /// several selected). Only the session entry goes; the vault is untouched.
+    fn hub_delete(&self, i: usize, actions: &mut Vec<Action>) {
+        let list = if self.selected.contains(&i) && self.selected.len() > 1 {
+            self.selected.iter().copied().collect()
+        } else {
+            vec![i]
+        };
+        actions.push(Action::Delete(list));
     }
 }

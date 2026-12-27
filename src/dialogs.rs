@@ -1519,20 +1519,50 @@ let (ssh, serial, local) =
                         });
                     }
                     Dialog::DeleteSessions(indices) => {
-                        match indices.as_slice() {
+                        let red = egui::Color32::from_rgb(0xbf, 0x61, 0x6a);
+                        let title = match indices.as_slice() {
+                            [_] => crate::lang::tr("Delete this host?"),
+                            _ => crate::lang::tr("Delete these hosts?"),
+                        };
+                        let body = match indices.as_slice() {
                             [i] => {
-                                let name = self.store.sessions.get(*i).map(|s| s.name.as_str());
-                                ui.label(format!(
-                                    "Delete session \"{}\"?",
-                                    name.unwrap_or_default()
-                                ));
+                                let name = self
+                                    .store
+                                    .sessions
+                                    .get(*i)
+                                    .map(|s| s.name.clone())
+                                    .unwrap_or_default();
+                                format!(
+                                    "\"{name}\"\n{}",
+                                    crate::lang::tr("Only the session entry is removed. Saved passwords are not touched.")
+                                )
                             }
-                            many => {
-                                ui.label(format!("Delete {} sessions?", many.len()));
-                            }
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Delete")).clicked() {
+                            many => format!(
+                                "{} {}\n{}",
+                                many.len(),
+                                crate::lang::tr("hosts will be deleted."),
+                                crate::lang::tr("Only the session entry is removed. Saved passwords are not touched.")
+                            ),
+                        };
+                        ui.label(
+                            egui::RichText::new(title)
+                                .size(20.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(0xec, 0xef, 0xf4)),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(body).color(egui::Color32::from_rgb(0xaa, 0xb3, 0xc5)));
+                        ui.add_space(14.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let del = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new(crate::lang::tr("Delete")).strong().color(egui::Color32::WHITE),
+                                )
+                                .fill(red)
+                                .corner_radius(12.0)
+                                .min_size(egui::vec2(150.0, 44.0)),
+                            );
+                            if del.clicked() {
                                 indices.sort_unstable();
                                 // From the end so the earlier indices stay valid.
                                 for &i in indices.iter().rev() {
@@ -1554,7 +1584,14 @@ let (ssh, serial, local) =
                                 self.save();
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            let cancel = ui.add(
+                                egui::Button::new(crate::lang::tr("Cancel"))
+                                    .fill(egui::Color32::from_rgb(0x43, 0x4c, 0x5e))
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x5b, 0x66, 0x7c)))
+                                    .corner_radius(12.0)
+                                    .min_size(egui::vec2(150.0, 44.0)),
+                            );
+                            if cancel.clicked() {
                                 keep = false;
                             }
                         });
