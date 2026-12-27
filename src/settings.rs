@@ -553,6 +553,8 @@ pub struct Settings {
     pub toolbar_own_icons: bool,
     /// Small kind icon and a number on tabs of the same name.
     pub tab_icons: bool,
+    /// The tab bar module: looks and its own settings.
+    pub tabbar: crate::tabstyle::TabBarSettings,
     /// Color for tabs that have none of their own (`#rrggbb`); empty keeps
     /// them plain. (Tab groups and their settings went in 0.6.38: their old
     /// keys are ignored.)
@@ -729,6 +731,7 @@ impl Default for Settings {
             toolbar_labels: false,
             toolbar_own_icons: true,
             tab_icons: true,
+            tabbar: Default::default(),
             tab_color: String::new(),
             language: "en".into(),
             tray_minimize: false,

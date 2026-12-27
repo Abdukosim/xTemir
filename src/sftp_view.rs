@@ -428,7 +428,7 @@ fn sync_plan(diffs: &[Diff], dir: SyncDir, delete: bool) -> Vec<SyncOp> {
 }
 
 /// Opens a file with the program the system has for its type.
-fn open_default(path: &std::path::Path) -> Result<(), String> {
+pub fn open_default(path: &std::path::Path) -> Result<(), String> {
     let mut command;
     #[cfg(windows)]
     {

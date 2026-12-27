@@ -556,6 +556,9 @@ pub struct App {
     pub settings: Settings,
     pub settings_path: PathBuf,
     pub plugins: Vec<crate::plugin::Plugin>,
+    /// Colours of the tab bar (tabs_theme.toml) and a problem reading them.
+    pub tab_theme: crate::tabstyle::TabTheme,
+    pub tab_theme_problem: Option<String>,
     pub plugin_problems: Vec<String>,
     /// The login script for the tab that is about to be opened.
     pub pending_script: Option<crate::script::LoginScript>,
@@ -648,6 +651,8 @@ impl App {
             },
             settings_path,
             plugins: Vec::new(),
+            tab_theme: Default::default(),
+            tab_theme_problem: None,
             plugin_problems: Vec::new(),
             pending_script: None,
             script_last: std::collections::HashMap::new(),
@@ -686,6 +691,7 @@ impl App {
             path,
         };
         app.reload_plugins();
+        app.reload_tab_theme();
         match Store::load(&app.path) {
             Ok(Loaded::Plain(store)) => app.store = store,
             Ok(Loaded::Locked(envelope)) => {
@@ -1420,6 +1426,13 @@ impl App {
             }
         }
         self.focus_terminal = true;
+    }
+
+    /// Reads tabs_theme.toml again.
+    pub fn reload_tab_theme(&mut self) {
+        let (theme, problem) = crate::tabstyle::load(&crate::tabstyle::theme_path(&self.path));
+        self.tab_theme = theme;
+        self.tab_theme_problem = problem;
     }
 
     pub fn reload_plugins(&mut self) {
@@ -3566,6 +3579,25 @@ impl App {
         let ids: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
         let default_tab = crate::tabcolor::parse(&self.settings.tab_color);
         let size = self.settings.tab_size.clamp(0.7, 1.8);
+        let tb = self.settings.tabbar.clone();
+        let on = tb.enabled;
+        let tt = self.tab_theme.clone();
+        let accent = crate::tabcolor::parse(&tb.accent).unwrap_or(tt.accent);
+        let protos: Vec<String> = self
+            .tabs
+            .iter()
+            .map(|t| {
+                if matches!(t.content, Content::Dashboard) {
+                    return String::new();
+                }
+                let label = self
+                    .plugins
+                    .iter()
+                    .find(|p| p.manifest.protocol == t.session.protocol)
+                    .map(|p| p.label().to_string());
+                crate::tabstyle::proto_label(&t.session, label.as_deref())
+            })
+            .collect();
         let colors: Vec<Option<Color32>> = self
             .tabs
             .iter()
@@ -3615,25 +3647,57 @@ impl App {
                         f.size *= size;
                     }
                 }
-                let pad_y = (4.0 * size).round() as i8;
+                let pad_f = if on { tb.pad_factor() } else { 1.0 };
+                let pad_y = (4.0 * size * pad_f).round() as i8;
                 let pad_x = (9.0 * size).round() as i8;
                 let visuals = ui.visuals().clone();
-                let radius = match side {
-                    Side::Top => egui::CornerRadius {
-                        nw: 9,
-                        ne: 9,
-                        sw: 0,
-                        se: 0,
-                    },
-                    Side::Bottom => egui::CornerRadius {
-                        nw: 0,
-                        ne: 0,
-                        sw: 9,
-                        se: 9,
-                    },
-                    Side::Left | Side::Right => egui::CornerRadius::same(8),
+                let r = tt.radius.round().clamp(0.0, 20.0) as u8;
+                let radius = if on {
+                    use crate::tabstyle::Look;
+                    let top_only = |n: u8| match side {
+                        Side::Top => egui::CornerRadius {
+                            nw: n,
+                            ne: n,
+                            sw: 0,
+                            se: 0,
+                        },
+                        Side::Bottom => egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: n,
+                            se: n,
+                        },
+                        _ => egui::CornerRadius::same(n),
+                    };
+                    match tb.look {
+                        Look::Pill => {
+                            egui::CornerRadius::same((12.0 * size).round().min(40.0) as u8)
+                        }
+                        Look::Underline => egui::CornerRadius::ZERO,
+                        Look::Chrome => top_only(9),
+                        Look::Compact => egui::CornerRadius::same(r.min(5)),
+                        Look::Boxed => egui::CornerRadius::same(r),
+                    }
+                } else {
+                    match side {
+                        Side::Top => egui::CornerRadius {
+                            nw: 9,
+                            ne: 9,
+                            sw: 0,
+                            se: 0,
+                        },
+                        Side::Bottom => egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: 9,
+                            se: 9,
+                        },
+                        Side::Left | Side::Right => egui::CornerRadius::same(8),
+                    }
                 };
                 let full = ui.available_width();
+                let fixed_w = on && tb.width == crate::tabstyle::Width::Fixed;
+                let ranged = on && tb.width == crate::tabstyle::Width::Range;
                 for (i, tab) in self.tabs.iter().enumerate() {
                     let current = i == self.active;
                     let color = colors[i];
@@ -3654,14 +3718,67 @@ impl App {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 if vertical {
                                     ui.set_width(ui.available_width());
+                                } else if fixed_w {
+                                    ui.set_width(
+                                        (tb.fixed_width - 2.0 * f32::from(pad_x)).max(60.0),
+                                    );
+                                } else if ranged {
+                                    ui.set_min_width(
+                                        (tb.min_width - 2.0 * f32::from(pad_x)).max(40.0),
+                                    );
                                 }
+                                // Whether the pointer is over this tab (as of the last frame).
+                                let rect_id = egui::Id::new(("tab rect", tab.id));
+                                let over = ui
+                                    .data(|d| d.get_temp::<egui::Rect>(rect_id))
+                                    .zip(ui.input(|i| i.pointer.hover_pos()))
+                                    .is_some_and(|(r, p)| r.contains(p));
+                                let hide_close = on
+                                    && tb.close == crate::tabstyle::Close::Hover
+                                    && !(current || over);
+                                let close_left = on && tb.close == crate::tabstyle::Close::Left;
+                                let close_fn = |ui: &mut egui::Ui| -> egui::Response {
+                                    if hide_close {
+                                        return ui
+                                            .allocate_exact_size(
+                                                egui::vec2(12.0 * size, 16.0 * size),
+                                                Sense::click(),
+                                            )
+                                            .1;
+                                    }
+                                    ui.add(
+                                        egui::Button::new(
+                                            egui::RichText::new("×").size(14.0 * size),
+                                        )
+                                        .frame(false)
+                                        .small(),
+                                    )
+                                };
+                                let mut left_close = None;
+                                if close_left {
+                                    left_close = Some(close_fn(ui));
+                                }
+                                let proto_dot = on && tb.proto == crate::tabstyle::Proto::Dot;
                                 let (dot, _) = ui.allocate_exact_size(
-                                    egui::vec2(8.0, 16.0 * size),
+                                    egui::vec2(
+                                        if on && !tb.host_dot && !proto_dot && transfer.is_none() {
+                                            0.0
+                                        } else {
+                                            8.0
+                                        },
+                                        16.0 * size,
+                                    ),
                                     Sense::hover(),
                                 );
                                 if let Some(done) = transfer {
                                     transfer_ring(ui, dot.center(), done);
-                                } else {
+                                } else if proto_dot && !protos[i].is_empty() {
+                                    ui.painter().circle_filled(
+                                        dot.center(),
+                                        3.5,
+                                        tt.proto_color(&protos[i]),
+                                    );
+                                } else if !on || tb.host_dot {
                                     ui.painter().circle_filled(
                                         dot.center(),
                                         3.5,
@@ -3709,12 +3826,22 @@ impl App {
                                 }
                                 let max = if vertical {
                                     (((full - 60.0) / 7.5) as usize).max(6)
+                                } else if ranged {
+                                    (((tb.max_width - 60.0) / 7.5) as usize).max(6)
+                                } else if fixed_w {
+                                    (((tb.fixed_width - 70.0) / 7.5) as usize).max(6)
                                 } else {
                                     24
                                 };
                                 let mut text = egui::RichText::new(shorten(&labels[i], max));
                                 if let Some(fill) = rest_fill {
                                     text = text.color(crate::tabcolor::text_on(fill));
+                                    if current {
+                                        text = text.strong();
+                                    }
+                                } else if on {
+                                    text =
+                                        text.color(if current || over { tt.text } else { tt.dim });
                                     if current {
                                         text = text.strong();
                                     }
@@ -3789,18 +3916,79 @@ impl App {
                                             .color(crate::menu::ACCENT),
                                     );
                                 }
-                                let close_button =
-                                    egui::Button::new(egui::RichText::new("×").size(14.0 * size))
-                                        .frame(false)
-                                        .small();
-                                let close = if vertical {
+                                if on {
+                                    let chip =
+                                        |ui: &mut egui::Ui, text: &str, c: Color32, solid: bool| {
+                                            let fill =
+                                                if solid { c } else { c.gamma_multiply(0.22) };
+                                            let ink = if solid {
+                                                Color32::from_rgb(0xff, 0xf3, 0xee)
+                                            } else {
+                                                c
+                                            };
+                                            egui::Frame::new()
+                                                .fill(fill)
+                                                .corner_radius(4.0)
+                                                .inner_margin(egui::Margin::symmetric(5, 1))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(text)
+                                                            .size(8.5 * size.max(0.9))
+                                                            .strong()
+                                                            .color(ink),
+                                                    );
+                                                });
+                                        };
+                                    if alerts[i].is_some() {
+                                        match tb.prod {
+                                            crate::tabstyle::Prod::Chip => {
+                                                let name = tab.session.alert_tag().map_or_else(
+                                                    || "PROD".to_string(),
+                                                    |t| t.name.to_uppercase(),
+                                                );
+                                                chip(ui, &name, tt.prod, true);
+                                            }
+                                            crate::tabstyle::Prod::Dot => {
+                                                let (r, _) = ui.allocate_exact_size(
+                                                    egui::vec2(8.0, 16.0 * size),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter().circle_filled(
+                                                    r.center(),
+                                                    3.5,
+                                                    tt.prod,
+                                                );
+                                            }
+                                            crate::tabstyle::Prod::Off => {}
+                                        }
+                                    }
+                                    if !protos[i].is_empty() {
+                                        let c = tt.proto_color(&protos[i]);
+                                        match tb.proto {
+                                            crate::tabstyle::Proto::Text => {
+                                                ui.label(
+                                                    egui::RichText::new(format!("• {}", protos[i]))
+                                                        .size(11.0 * size)
+                                                        .color(tt.dim),
+                                                );
+                                            }
+                                            crate::tabstyle::Proto::Badge => {
+                                                chip(ui, &protos[i].to_uppercase(), c, false);
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                let close = if let Some(left) = left_close {
+                                    left
+                                } else if vertical || fixed_w {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| ui.add(close_button),
+                                        |ui| close_fn(ui),
                                     )
                                     .inner
                                 } else {
-                                    ui.add(close_button)
+                                    close_fn(ui)
                                 };
                                 (title, close)
                             })
@@ -3826,6 +4014,17 @@ impl App {
                         let base = visuals.panel_fill;
                         let mix = alpha as f32 / 255.0;
                         base.lerp_to_gamma(c, mix)
+                    } else if on {
+                        use crate::tabstyle::Look;
+                        if current {
+                            tt.active
+                        } else if hovered {
+                            tt.hover
+                        } else if tb.look == Look::Boxed {
+                            tt.tab
+                        } else {
+                            Color32::TRANSPARENT
+                        }
                     } else if current {
                         visuals.panel_fill
                     } else if hovered {
@@ -3833,9 +4032,10 @@ impl App {
                     } else {
                         visuals.faint_bg_color
                     };
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("tab rect", tab.id)), rect));
                     ui.painter()
                         .set(back, egui::Shape::rect_filled(rect, radius, fill));
-                    if current || hovered {
+                    if (current || hovered) && !on {
                         theme::sheen(ui, rect, 9.0);
                     }
                     if let Some(c) = color {
@@ -3876,7 +4076,47 @@ impl App {
                             rect.right_bottom(),
                         ),
                     };
-                    if let Some(c) = alerts[i] {
+                    if on && alerts[i].is_none() {
+                        use crate::tabstyle::Look;
+                        let vline = |inset: f32, w: f32| {
+                            egui::Rect::from_min_max(
+                                egui::pos2(rect.left() + inset, rect.bottom() - w),
+                                egui::pos2(rect.right() - inset, rect.bottom()),
+                            )
+                        };
+                        match tb.look {
+                            Look::Pill if current => {
+                                ui.painter().rect_filled(vline(14.0, 2.0), 1.0, accent);
+                            }
+                            Look::Underline if current => {
+                                ui.painter().rect_filled(vline(0.0, 3.0), 0.0, accent);
+                            }
+                            Look::Underline if hovered => {
+                                ui.painter().rect_filled(vline(0.0, 2.0), 0.0, tt.border);
+                            }
+                            Look::Boxed => {
+                                ui.painter().rect_stroke(
+                                    rect.shrink(0.5),
+                                    radius,
+                                    egui::Stroke::new(
+                                        if current { 1.5 } else { 1.0 },
+                                        if current { accent } else { tt.border },
+                                    ),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            _ => {}
+                        }
+                    } else if on {
+                        // PROD tab: its red line is kept.
+                        if let Some(c) = alerts[i] {
+                            let line = egui::Rect::from_min_max(
+                                egui::pos2(rect.left(), rect.bottom() - 2.0),
+                                rect.right_bottom(),
+                            );
+                            ui.painter().rect_filled(line, 0.0, c);
+                        }
+                    } else if let Some(c) = alerts[i] {
                         // A red line under the tab, down the strip.
                         let line = egui::Rect::from_min_max(
                             egui::pos2(rect.left(), rect.bottom() - 2.0),
@@ -5427,7 +5667,11 @@ impl eframe::App for App {
         }
         if !self.tabs.is_empty() && !rdp_full {
             let side = self.settings.tab_bar;
-            let fill = ui.visuals().extreme_bg_color;
+            let fill = if self.settings.tabbar.enabled {
+                self.tab_theme.bar
+            } else {
+                ui.visuals().extreme_bg_color
+            };
             let frame = |left: i8, right: i8, top: i8, bottom: i8| {
                 egui::Frame::new().fill(fill).inner_margin(egui::Margin {
                     left,
