@@ -281,7 +281,7 @@ impl App {
                 // Opens the Sessions as cards, in a tab.
                 if self.settings.hub.enabled {
                     let color = ui.visuals().weak_text_color();
-                    if crate::app::hub_button(ui, 16.0, color, "Open the Modern Hub", true) {
+                    if crate::app::hub_button(ui, 16.0, color, "Open the Modern Hub", true, false) {
                         actions.push(Action::Hub);
                     }
                 }
