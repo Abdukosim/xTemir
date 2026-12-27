@@ -10,7 +10,7 @@ const GITHUB: &str = "https://github.com/Abdukosim/xTemir";
 const ON_ACCENT: Color32 = Color32::from_rgb(0x1f, 0x1c, 0x19);
 
 /// The logo as a texture, made once.
-fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+pub(crate) fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let id = egui::Id::unique("about logo");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(t);
