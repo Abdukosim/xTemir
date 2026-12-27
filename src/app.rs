@@ -36,6 +36,8 @@ pub enum Content {
     Split(Box<Panes>),
     /// The start page: Quick Connect, recent hosts, shortcuts.
     Dashboard,
+    /// The Sessions as cards (Modern Hub).
+    Hub,
 }
 
 impl Content {
@@ -44,7 +46,7 @@ impl Content {
         match self {
             Content::Shell { terminal, .. } => terminal.as_ref().ok(),
             Content::Split(p) => p.focused().and_then(|p| p.terminal.as_ref().ok()),
-            Content::Files(_) | Content::Dashboard => None,
+            Content::Files(_) | Content::Dashboard | Content::Hub => None,
         }
     }
 }
@@ -84,6 +86,7 @@ fn tab_title(session: &Session, content: &Content) -> String {
     match content {
         Content::Shell { .. } | Content::Split(_) => session.name.clone(),
         Content::Dashboard => "Dashboard".into(),
+        Content::Hub => "Sessions Hub".into(),
         Content::Files(_) if session.is_ftp() => format!("FTP: {}", session.name),
         Content::Files(_) => format!("SFTP: {}", session.name),
     }
@@ -254,7 +257,7 @@ impl Tab {
                 .focused()
                 .map_or(Phase::Aborted, |p| terminal_phase(&p.terminal, ssh)),
             Content::Files(files) => files.phase(),
-            Content::Dashboard => Phase::Connected,
+            Content::Dashboard | Content::Hub => Phase::Connected,
         }
     }
 
@@ -264,7 +267,7 @@ impl Tab {
             Content::Shell { terminal, .. } => terminal.as_ref().is_ok_and(Terminal::is_running),
             Content::Split(p) => p.any_running(),
             Content::Files(files) => files.is_transferring(),
-            Content::Dashboard => false,
+            Content::Dashboard | Content::Hub => false,
         }
     }
 
@@ -284,7 +287,7 @@ impl Tab {
             Content::Shell { .. } => !self.is_running(),
             Content::Split(_) => !self.is_running(),
             Content::Files(files) => !files.is_alive(),
-            Content::Dashboard => false,
+            Content::Dashboard | Content::Hub => false,
         }
     }
 
@@ -323,6 +326,7 @@ impl Tab {
                 }
             }
             Content::Dashboard => (Color32::GRAY, "Dashboard".into()),
+            Content::Hub => (Color32::GRAY, "Sessions Hub".into()),
         }
     }
 }
@@ -467,6 +471,8 @@ pub enum Action {
     DeleteFolder(String),
     QuickConnect,
     Dashboard,
+    /// Opens the Modern Hub tab.
+    Hub,
     Import,
     LocalTerminal,
     ImportSshConfig,
@@ -506,6 +512,8 @@ pub enum Action {
     GraphMinutes(u32),
     /// The cipher choice of the active tab's session (key of `ssh::CIPHERS`).
     SetCipher(String),
+    /// A TERM type chosen in the status bar for the session of the active tab.
+    SetTerm(String),
     /// Allow the legacy algorithms the server offers, for this host, and reconnect.
     AllowLegacy(u64),
     /// The favorite folders of a server (`user@host:port`).
@@ -555,6 +563,8 @@ pub struct App {
     read_only: bool,
     pub settings: Settings,
     pub settings_path: PathBuf,
+    /// Look of the Sessions panel, from `sessions_theme.toml`.
+    pub sessions_theme: crate::sessions::theme::Live,
     pub plugins: Vec<crate::plugin::Plugin>,
     pub plugin_problems: Vec<String>,
     /// The login script for the tab that is about to be opened.
@@ -575,6 +585,7 @@ pub struct App {
     pub tag_filter: Option<String>,
     show_manager: bool,
     pub dash: crate::dashboard::DashState,
+    pub hub: crate::sessions::hub::HubState,
     /// The Dashboard tab was opened for this run.
     dashboard_done: bool,
     /// Sessions panel: only sessions of this protocol label (`SSH`, `RDP`, ...).
@@ -624,7 +635,10 @@ impl App {
                     gl.get_parameter_string(eframe::glow::VERSION),
                 )
             };
-            crate::frames::log(&format!("OpenGL: {renderer} ({version}), xTemir {}", env!("CARGO_PKG_VERSION")));
+            crate::frames::log(&format!(
+                "OpenGL: {renderer} ({version}), xTemir {}",
+                env!("CARGO_PKG_VERSION")
+            ));
         }
         let path = Store::default_path();
         let settings_path = Settings::path_for(&path);
@@ -646,6 +660,9 @@ impl App {
                 }
                 loaded
             },
+            sessions_theme: crate::sessions::theme::Live::load(
+                settings_path.parent().unwrap_or(std::path::Path::new("")),
+            ),
             settings_path,
             plugins: Vec::new(),
             plugin_problems: Vec::new(),
@@ -662,6 +679,7 @@ impl App {
             tag_filter: None,
             show_manager: true,
             dash: Default::default(),
+            hub: Default::default(),
             dashboard_done: false,
             proto_filter: None,
             fav_only: false,
@@ -747,6 +765,7 @@ impl App {
             accent: s.custom_accent.clone(),
             background: s.custom_background.clone(),
             panel: s.custom_panel.clone(),
+            accent_override: s.accent_override.clone(),
         };
         let p = theme::palette(&s.ui_theme, &custom);
         ctx.set_theme(if p.dark {
@@ -929,7 +948,8 @@ impl App {
             let ended = t.ended_by_server();
             match t.exit_code() {
                 None if ended => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES => {
+                    // A login that never held (cancelled or wrong password) is not retried.
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
@@ -947,8 +967,7 @@ impl App {
                     tab.retry_at = None;
                 }
                 Some(255) => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES && tab.held =>
-                    {
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
@@ -1145,7 +1164,12 @@ impl App {
             .filter(|p| !p.user.is_empty())
             .map(|p| p.keepass_entry.clone())
             .unwrap_or_default();
-        if session.keepass_entry.is_empty() && proxy_entry.is_empty() {
+        // A typed password may be saved when the database is open and writable.
+        let can_save = session.is_ssh()
+            && session.keepass_entry.is_empty()
+            && self.keepass.as_ref().is_some_and(|k| k.writable())
+            && self.saved_index(session).is_some();
+        if session.keepass_entry.is_empty() && proxy_entry.is_empty() && !can_save {
             return None;
         }
         let keepass = self.keepass.as_mut()?;
@@ -1170,7 +1194,40 @@ impl App {
         };
         let password = get(&session.keepass_entry, &format!("\"{}\"", session.name));
         let proxy_password = get(&proxy_entry, "the proxy");
-        Offer::new(session, password, proxy_password, otp).ok()
+        Offer::new(session, password, proxy_password, otp, can_save).ok()
+    }
+
+    /// Saves passwords that were typed in the prompt window with "Save
+    /// password" ticked, and links the session to the new KeePass entry.
+    fn save_typed_passwords(&mut self) {
+        for saved in crate::offer::take_saved() {
+            let Some(i) =
+                self.store.sessions.iter().position(|s| {
+                    s.name == saved.name && s.host == saved.host && s.user == saved.user
+                })
+            else {
+                continue;
+            };
+            let mut session = self.store.sessions[i].clone();
+            if !session.keepass_entry.is_empty() {
+                continue;
+            }
+            match self.save_password(&mut session, &saved.password) {
+                Ok(()) => {
+                    let entry = session.keepass_entry.clone();
+                    self.store.sessions[i].keepass_entry.clone_from(&entry);
+                    for tab in &mut self.tabs {
+                        if tab.session.name == saved.name && tab.session.host == saved.host {
+                            tab.session.keepass_entry.clone_from(&entry);
+                        }
+                    }
+                    self.save();
+                }
+                Err(e) => {
+                    self.dialog = Some(Dialog::Message(format!("Cannot save the password: {e:#}")));
+                }
+            }
+        }
     }
 
     fn needs_unlock<'a>(&self, mut sessions: impl Iterator<Item = &'a Session>) -> bool {
@@ -1473,14 +1530,20 @@ impl App {
                         match crate::frames::Frames::start(ctx) {
                             Ok(f) => {
                                 envs.push(("XTEMIR_FRAMES".to_string(), f.env()));
-                                let label = if session.name.is_empty() || session.name == session.host {
-                                    session.host.clone()
-                                } else {
-                                    format!("{} ({})", session.name, session.host)
-                                };
+                                let label =
+                                    if session.name.is_empty() || session.name == session.host {
+                                        session.host.clone()
+                                    } else {
+                                        format!("{} ({})", session.name, session.host)
+                                    };
                                 let tags = session.tag_list();
                                 envs.extend(crate::frames::profile_env(&session.rdp));
-                                f.configure(label, crate::rdpbar::Env::from_tags(&tags), session.rdp.clone(), plugin.manifest.protocol == "rdp");
+                                f.configure(
+                                    label,
+                                    crate::rdpbar::Env::from_tags(&tags),
+                                    session.rdp.clone(),
+                                    plugin.manifest.protocol == "rdp",
+                                );
                                 frames = Some(f);
                             }
                             Err(e) => crate::frames::log(&format!("cannot listen: {e}")),
@@ -1499,7 +1562,8 @@ impl App {
                         }
                     }
                     crate::plugin::command_for(plugin, session).and_then(|(program, args)| {
-                        let t = Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
+                        let t =
+                            Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
                         if let (Some(f), Some(pid)) = (frames, t.pid()) {
                             crate::frames::register(pid, f);
                         }
@@ -1819,6 +1883,25 @@ impl App {
         self.add_tab(session, content);
     }
 
+    /// Opens the Modern Hub tab, or goes to it when it is open already.
+    pub fn open_hub(&mut self) {
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| matches!(t.content, Content::Hub))
+        {
+            self.active = i;
+            return;
+        }
+        let session = Session {
+            name: "Sessions Hub".into(),
+            protocol: "hub".into(),
+            ..Default::default()
+        };
+        self.add_tab(session, Content::Hub);
+        self.focus_terminal = false;
+    }
+
     /// Opens the Dashboard tab, or goes to it when it is open already.
     pub fn open_dashboard(&mut self) {
         if let Some(i) = self
@@ -2082,6 +2165,7 @@ impl App {
             Action::LocalTerminal => self.connect(local_session(), ctx),
             Action::Pane(cmd) => self.pane_command(cmd, ctx),
             Action::Dashboard => self.open_dashboard(),
+            Action::Hub => self.open_hub(),
             Action::QuickConnect => {
                 self.dialog = Some(Dialog::QuickConnect {
                     target: String::new(),
@@ -2323,6 +2407,22 @@ impl App {
                     self.save();
                 }
             }
+            Action::SetTerm(term) => {
+                let Some(tab) = self.tabs.get_mut(self.active) else {
+                    return;
+                };
+                tab.session.term_type = term.clone();
+                let (name, folder) = (tab.session.name.clone(), tab.session.folder.clone());
+                if let Some(s) = self
+                    .store
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.name == name && s.folder == folder)
+                {
+                    s.term_type = term;
+                    self.save();
+                }
+            }
             Action::GraphMinutes(m) => {
                 self.settings.sftp_graph_minutes = m.clamp(1, 720);
                 crate::transfer::set_graph_minutes(self.settings.sftp_graph_minutes);
@@ -2390,7 +2490,7 @@ impl App {
                 }
                 let content = match tab.content {
                     Content::Shell { .. } | Content::Split(_) => Some(self.shell(&session, ctx)),
-                    Content::Files(_) | Content::Dashboard => None,
+                    Content::Files(_) | Content::Dashboard | Content::Hub => None,
                 };
                 if let Some(content) = content
                     && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
@@ -3014,7 +3114,7 @@ impl App {
             self.host_box(ui, actions);
             // The state of the connection of this tab, top right.
             if let Some(tab) = self.tabs.get(self.active)
-                && !matches!(tab.content, Content::Files(_) | Content::Dashboard)
+                && !matches!(tab.content, Content::Files(_) | Content::Dashboard | Content::Hub)
                 && !tab.session.is_local()
             {
                 let phase = tab.phase();
@@ -4208,7 +4308,7 @@ impl App {
         }
     }
 
-    fn status_bar(&self, ui: &mut egui::Ui) {
+    fn status_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             let Some(tab) = self.tabs.get(self.active) else {
                 ui.label(crate::lang::tr("Ready"));
@@ -4221,7 +4321,7 @@ impl App {
                 );
                 return;
             }
-            if matches!(tab.content, Content::Dashboard) {
+            if matches!(tab.content, Content::Dashboard | Content::Hub) {
                 ui.label(crate::lang::tr("Ready"));
                 return;
             }
@@ -4291,7 +4391,19 @@ impl App {
             if transfer.is_some() || terminal.is_some() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(size) = terminal {
-                        ui.label(self.term_type_of(Some(&tab.session)));
+                        let current = self.term_type_of(Some(&tab.session));
+                        ui.menu_button(current.clone(), |ui| {
+                            for t in crate::config::TERM_TYPES {
+                                if ui.selectable_label(current == *t, *t).clicked() {
+                                    actions.push(Action::SetTerm(t.to_string()));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(crate::lang::tr(
+                            "Terminal type (TERM); applies on the next connect or Reconnect",
+                        ));
                         ui.separator();
                         ui.label(format!("{} Rows, {} Cols", size.rows, size.cols));
                     }
@@ -4317,49 +4429,8 @@ impl App {
         });
     }
 
-    /// The title bar of the Session Manager with its pin and close buttons.
-    fn manager_title(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(crate::lang::tr("Sessions"))
-                    .size(15.0)
-                    .strong(),
-            );
-            if self.settings.sessions_look.show_total {
-                egui::Frame::new()
-                    .fill(ui.visuals().faint_bg_color)
-                    .corner_radius(9.0)
-                    .inner_margin(egui::Margin::symmetric(7, 1))
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(self.store.sessions.len().to_string())
-                                .small()
-                                .color(ui.visuals().weak_text_color()),
-                        );
-                    });
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
-                let resp = resp.on_hover_text(crate::lang::tr("Hide the Session Manager"));
-                let c = if resp.hovered() {
-                    ui.visuals().strong_text_color()
-                } else {
-                    ui.visuals().weak_text_color()
-                };
-                for dx in [-3.0, 3.0] {
-                    Self::chevron(ui, r.center() + egui::vec2(dx, 0.0), true, c);
-                }
-                if resp.clicked() {
-                    self.settings.sidebar_pinned = false;
-                    self.save_settings();
-                }
-            });
-        });
-        ui.add_space(4.0);
-    }
-
     /// Paints a chevron pointing left or right.
-    fn chevron(ui: &egui::Ui, center: egui::Pos2, left: bool, color: Color32) {
+    pub(crate) fn chevron(ui: &egui::Ui, center: egui::Pos2, left: bool, color: Color32) {
         let d = if left { -1.0 } else { 1.0 };
         let points = vec![
             center + egui::vec2(-2.0 * d, -4.0),
@@ -4368,40 +4439,6 @@ impl App {
         ];
         ui.painter()
             .add(egui::Shape::line(points, egui::Stroke::new(1.6, color)));
-    }
-
-    /// The thin strip at the inner edge of the Session Manager: a click folds
-    /// it to the narrow rail.
-    fn manager_handle(&mut self, ui: &mut egui::Ui) {
-        let rect = ui.max_rect();
-        let response = ui
-            .interact(rect, ui.scope_id().with("handle"), Sense::click())
-            .on_hover_text(crate::lang::tr("Hide the Session Manager"));
-        let visuals = ui.visuals();
-        let hovered = response.hovered();
-        if hovered {
-            ui.painter()
-                .rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
-        }
-        let color = if hovered {
-            visuals.strong_text_color()
-        } else {
-            visuals.weak_text_color().gamma_multiply(0.7)
-        };
-        // A grip in the middle, with an arrow towards the edge it folds to.
-        let mid = rect.center();
-        let grip = egui::Rect::from_center_size(mid, egui::vec2(3.0, 36.0));
-        ui.painter()
-            .rect_filled(grip, 1.5, color.gamma_multiply(0.6));
-        if hovered {
-            let arrow = mid + egui::vec2(0.0, -30.0);
-            Self::chevron(ui, arrow, !self.settings.manager_right, color);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.clicked() {
-            self.settings.sidebar_pinned = false;
-            self.save_settings();
-        }
     }
 
     /// The narrow strip that stands for a folded Session Manager: a click
@@ -4528,6 +4565,10 @@ impl App {
         };
         if matches!(tab.content, Content::Dashboard) {
             self.dashboard(ui, actions);
+            return;
+        }
+        if matches!(tab.content, Content::Hub) {
+            self.hub(ui, actions);
             return;
         }
         let id = tab.id;
@@ -4803,7 +4844,7 @@ impl App {
                     None => {}
                 }
             }
-            Content::Dashboard => {}
+            Content::Dashboard | Content::Hub => {}
         }
         // The colour of the session frames its terminal.
         if shell && let Some(color) = crate::tabcolor::tab_color(&style) {
@@ -5328,6 +5369,7 @@ impl eframe::App for App {
         self.open_keepass_with_master();
         self.poll_update();
         self.poll_key_job();
+        self.save_typed_passwords();
         self.auto_reconnect(&ctx);
         self.anti_idle(&ctx);
         // A program left open for days looks again now and then.
@@ -5381,7 +5423,7 @@ impl eframe::App for App {
         // and the tool bar above stay.
         let rdp_full = crate::frames::take_full();
         if !rdp_full {
-            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &mut actions));
         }
         let right = self.settings.manager_right;
         let side_panel = |id: &str| {
@@ -5392,32 +5434,15 @@ impl eframe::App for App {
             }
         };
         if rdp_full {
-        } else if self.show_manager && self.settings.sidebar_pinned {
-            let visuals = ui.visuals().clone();
-            // A little apart from the panels around it.
-            let fill = visuals
-                .panel_fill
-                .lerp_to_gamma(visuals.faint_bg_color, 0.6);
-            let look = &self.settings.sessions_look;
-            side_panel(&format!("sessions{}", look.width_rev))
-                .resizable(true)
-                .default_size(look.width.clamp(200.0, 450.0))
-                .size_range(170.0..=480.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(fill)
-                        .inner_margin(egui::Margin::symmetric(10, 8)),
-                )
-                .show(ui, |ui| {
-                    self.manager_title(ui);
-                    self.manager(ui, &mut actions);
-                });
-            side_panel("sessions handle")
-                .exact_size(10.0)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(egui::Frame::new().fill(fill))
-                .show(ui, |ui| self.manager_handle(ui));
+        } else if !self.settings.sessions_enabled {
+        } else if self.show_manager
+            && self.settings.sidebar_pinned
+            && !self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| matches!(t.content, Content::Hub))
+        {
+            self.sessions_panel(ui, &mut actions);
         } else if self.show_manager {
             side_panel("rail")
                 .exact_size(30.0)

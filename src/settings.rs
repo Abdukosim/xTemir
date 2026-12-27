@@ -564,13 +564,15 @@ pub struct Settings {
     /// Windows: closing the window hides it in the tray instead of quitting.
     pub tray_close: bool,
     pub dark_interface: bool,
-    /// Interface theme: `dark`, `light_clean`, `light_soft`, `midnight`,
+    /// Interface theme: `dark`, `refined_light`, `midnight`,
     /// `nord` or `custom`. Empty (old settings): taken from `dark_interface`.
     pub ui_theme: String,
     /// Colours of the Custom theme (`#rrggbb`).
     pub custom_accent: String,
     pub custom_background: String,
     pub custom_panel: String,
+    /// Accent colour for any theme (`#rrggbb`); empty keeps the theme's own.
+    pub accent_override: String,
     /// Frames of cards and terminals, one set for dark and one for light themes.
     pub frame_dark: FrameLook,
     pub frame_light: FrameLook,
@@ -639,6 +641,8 @@ pub struct Settings {
     pub snippets: Vec<Snippet>,
     /// Protocols of the plugins that are switched on.
     pub plugins_enabled: Vec<String>,
+    /// The built-in Sessions module (panel and hub); on by default.
+    pub sessions_enabled: bool,
     /// Program of local terminals; empty = cmd.exe on Windows, `$SHELL` elsewhere.
     pub local_shell: String,
     /// Key that starts a pane command, like tmux: `ctrl+b`, `ctrl+a`, `ctrl+space` or `off`.
@@ -738,6 +742,7 @@ impl Default for Settings {
             custom_accent: "#3daee9".into(),
             custom_background: "#20263a".into(),
             custom_panel: "#1b2030".into(),
+            accent_override: String::new(),
             frame_dark: FrameLook::default(),
             frame_light: FrameLook::default(),
             widget_style: "flat".into(),
@@ -777,6 +782,7 @@ impl Default for Settings {
             gateways: Vec::new(),
             snippets: Vec::new(),
             plugins_enabled: Vec::new(),
+            sessions_enabled: true,
             local_shell: String::new(),
             pane_prefix: "ctrl+b".into(),
             keepass_tag: "xTemir".into(),
@@ -888,9 +894,11 @@ impl Settings {
             } else if settings.dark_interface {
                 "dark".into()
             } else {
-                "light_clean".into()
+                "refined_light".into()
             };
         }
+        // A theme that was removed (Light Clean, Light Soft, KDE) or is unknown.
+        settings.ui_theme = crate::theme::known_theme(&settings.ui_theme).into();
         crate::config::set_tag_settings(&settings.tag_cfg);
         settings
     }
@@ -914,8 +922,14 @@ mod look_tests {
         assert_eq!(Settings::load(&path).ui_theme, "dark");
         std::fs::write(&path, r#"{"dark_interface": false}"#).unwrap();
         let s = Settings::load(&path);
-        assert_eq!(s.ui_theme, "light_clean");
+        assert_eq!(s.ui_theme, "refined_light");
         assert_eq!(s.frame_light.style, 1);
+        std::fs::write(&path, r##"{"ui_theme":"light_soft","accent_override":"#112233"}"##).unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.ui_theme, "refined_light");
+        assert_eq!(s.accent_override, "#112233");
+        std::fs::write(&path, r#"{"ui_theme":"oxygen"}"#).unwrap();
+        assert_eq!(Settings::load(&path).ui_theme, "refined_dark");
         std::fs::remove_dir_all(&dir).ok();
     }
 

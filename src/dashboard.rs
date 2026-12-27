@@ -191,12 +191,7 @@ impl App {
             .sessions
             .iter()
             .enumerate()
-            .filter_map(|(i, s)| {
-                self.settings
-                    .last_connected
-                    .get(&s.name)
-                    .map(|&t| (i, t))
-            })
+            .filter_map(|(i, s)| self.settings.last_connected.get(&s.name).map(|&t| (i, t)))
             .collect();
         list.sort_by_key(|&(_, t)| std::cmp::Reverse(t));
         list.truncate(max);

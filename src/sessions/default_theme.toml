@@ -1,0 +1,97 @@
+# xTemir — Sessions panel theme.
+#
+# Edit and save: the panel reloads this file by itself (about once a second).
+# Delete a line to get its default back; delete the whole file to start over.
+# A broken file is ignored (the last good look stays) and the reason is shown
+# at the top of the panel.
+#
+# Colours are "#rrggbb" or "#rrggbbaa". An empty string "" means automatic:
+# the colour follows the app theme and accent.
+# Sizes are in points.
+
+[panel]
+fill = ""             # background of the panel
+margin_x = 10.0       # space between the panel edge and its content
+margin_y = 8.0
+min_width = 170.0     # the panel can be dragged between min_width and max_width
+max_width = 480.0
+title_size = 15.0     # the "Sessions" title
+count_radius = 9.0    # the little bubble with the number of hosts
+
+[controls]            # search box, filter button, "+ Session", "+ Group", footer icons
+radius = 6.0
+stroke = 1.5
+bevel = true          # lighter fill and a visible edge
+heights = [24.0, 28.0, 34.0]      # small, medium, large
+footer_icon_side = [24.0, 30.0, 38.0]
+footer_icon_font = [14.0, 17.0, 22.0]
+
+[section]             # FAVORITES, GROUPS, TAGS, RECENT SESSIONS
+arrows = true         # the ▼ / ▶ before the title
+strong = true
+dim = 0.85            # 1.0 = full text colour, lower = softer
+color = ""
+line = true           # the thin line after the title
+line_color = ""
+space_above = 6.0
+space_below = 2.0
+
+[group]               # a group header
+radius_border = 7.0   # corner of the thin frame (the fill corner is in Options)
+border = true
+border_color = ""
+fill = ""             # fill of a header that has no colour of its own
+shine = true          # the faint light line along the top edge
+accent_width = 3.0    # the bar in the group's own colour
+accent_radius = 6.0
+extra_height = 10.0   # header height = font size + this
+gap_above = 2.0
+icon_extra = 2.0      # group icon = font size + this
+count_color = ""
+
+[row]                 # a host row
+selected_fill = ""
+selected_text = ""
+hover_fill = ""
+name_color = ""
+host_color = ""
+height_add = [7.0, 12.0, 20.0]    # compact, normal, roomy
+dot_open = "#3fb950"  # status dot of a connected host
+dot_size = 4.0
+dot_closed_size = 3.5
+stripe_width = 3.0    # the bar in a host's own colour
+star_color = "#f2b72c"
+badge_font = 9.5      # SSH / RDP label
+badge_radius = 4.0
+prod_glow = true      # soft red glow of PROD hosts
+button_side = 22.0    # Connect / SFTP / Properties buttons
+button_radius = 4.0
+button_connect = "#4285f4"
+button_sftp = "#1fb59f"
+button_props = "#8d99b0"
+
+[recent]              # RECENT SESSIONS
+row_height = 24.0
+time_size = 12.0
+icon = "⏱"
+radius = 5.0
+
+[tags]                # the TAGS chips
+radius = 7.0
+stroke = 1.5
+fill_alpha = 0.25
+text_on = "#14161c"   # text of the chosen chip
+
+[hub]                 # the Modern Hub tab (cards of all sessions)
+side_width = 220.0    # the group tree at the left
+card_min_width = 280.0
+card_gap = 12.0
+card_radius = 10.0
+card_padding = 12.0
+name_size = 15.0
+host_size = 12.5
+button_radius = 6.0
+card_fill = ""        # empty = from the app theme
+card_border = ""
+side_fill = ""
+selected_fill = ""    # the chosen group / the accent when empty
