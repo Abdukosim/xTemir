@@ -2521,16 +2521,16 @@ impl App {
             );
             ui.add_enabled_ui(h.enabled, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(tr("Opens as"));
-                    ui.selectable_value(&mut h.default_grid, true, tr("Grid"));
-                    ui.selectable_value(&mut h.default_grid, false, tr("List"));
+                    ui.label(tr("Look"));
+                    ui.selectable_value(&mut h.style, 1, tr("Table"));
+                    ui.selectable_value(&mut h.style, 0, tr("Tree"));
+                    ui.selectable_value(&mut h.style, 2, tr("Chips"));
                 });
                 ui.horizontal(|ui| {
                     ui.label(tr("Card width"));
                     ui.add(egui::Slider::new(&mut h.card_min_width, 200.0..=480.0).suffix(" px"));
                 });
                 ui.checkbox(&mut h.panel_open, tr("Keep the Sessions panel open beside the Hub"));
-                ui.checkbox(&mut h.show_groups, tr("Group tree at the left"));
                 ui.label(tr("Shown on a card:"));
                 ui.horizontal_wrapped(|ui| {
                     ui.checkbox(&mut h.show_badge, tr("Protocol"));

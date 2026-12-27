@@ -1,6 +1,15 @@
 name = "Oʻzbekcha"
 
 [strings]
+"Look" = "Ko‘rinish"
+"Table" = "Jadval"
+"Tree" = "Daraxt"
+"Chips" = "Filtrlar"
+"NAME" = "NOMI"
+"PROTOCOL" = "PROTOKOL"
+"ADDRESS" = "MANZIL"
+"GROUP" = "GURUH"
+"All" = "Hammasi"
 "  Close  " = "  Yopish  "
 "  No  " = "  Yo‘q  "
 "  Yes, trust and save  " = "  Ha, ishonch bildirish va saqlash  "
