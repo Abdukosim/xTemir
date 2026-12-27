@@ -657,7 +657,6 @@ pub struct App {
     update_note: String,
     pub update_available: Option<Release>,
     update_hidden: bool,
-    /// Highlighted suggestion under "Enter host".
     pub focus_terminal: bool,
     /// Set after the pane prefix key (like Ctrl+B of tmux): the next key is a command.
     pub prefix_until: Option<std::time::Instant>,
