@@ -1254,12 +1254,13 @@ impl App {
             return;
         };
         let entry = tab.session.keepass_entry.clone();
+        let kind = tab.session.escalation.clone();
         let Some(t) = tab.content.terminal() else {
             return;
         };
-        if !t.cursor_line().to_lowercase().contains("password") {
+        if !crate::escalate::is_prompt(&kind, &tab.session.escalation_prompt, &t.cursor_line()) {
             self.dialog = Some(msg(
-                "No password prompt is shown. Type the sudo command first, then use this item when it asks for the password.",
+                "No password prompt is shown. Type the command first, then use this item when it asks for the password.",
             ));
             return;
         }
@@ -1268,7 +1269,11 @@ impl App {
             return;
         };
         let password = (!entry.is_empty())
-            .then(|| keepass.custom(&entry, "sudo").or_else(|| keepass.password(&entry)))
+            .then(|| {
+                keepass
+                    .custom(&entry, crate::escalate::field(&kind))
+                    .or_else(|| keepass.password(&entry))
+            })
             .flatten();
         let Some(password) = password else {
             self.dialog = Some(msg("This session has no KeePass entry with a password."));
@@ -1277,7 +1282,7 @@ impl App {
         let mut bytes = password.as_bytes().to_vec();
         bytes.push(b'\r');
         t.send(bytes);
-        crate::audit::log("sudo password entered", "");
+        crate::audit::log("password entered for escalation", "");
     }
 
     /// Saves passwords that were typed in the prompt window with "Save
@@ -5195,6 +5200,57 @@ impl App {
         // The colour of the session frames its terminal.
         if shell && let Some(color) = crate::tabcolor::tab_color(&style) {
             theme::paint_terminal_frame(ui, ui.max_rect(), color);
+        }
+        // A password prompt of sudo, su or doas: a banner offers the KeePass password.
+        if let Content::Shell { terminal: Ok(t), .. } = &tab.content
+            && tab.session.is_ssh()
+            && t.exit_code().is_none()
+            && !tab.session.keepass_entry.is_empty()
+            && crate::escalate::is_prompt(
+                &tab.session.escalation,
+                &tab.session.escalation_prompt,
+                &t.cursor_line(),
+            )
+        {
+            let key = egui::Id::new(("escalation closed", id));
+            let row = t.cursor_row();
+            let closed = ui.data(|d| d.get_temp::<i64>(key)) == Some(row);
+            if !closed {
+                let area = ui.max_rect();
+                let (mut ask, mut close) = (false, false);
+                egui::Area::new(ui.make_persistent_id(("escalation banner", id)))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(egui::pos2(area.left() + 14.0, area.top() + 8.0))
+                    .show(ui.ctx(), |ui| {
+                        let fill = ui.visuals().window_fill;
+                        let full = (area.width() - 28.0 - 26.0).max(200.0);
+                        theme::card(
+                            ui,
+                            Some(egui::Color32::from_rgb(0xe0, 0xa4, 0x58)),
+                            fill,
+                            true,
+                            egui::Margin::symmetric(12, 8),
+                            |ui| {
+                                ui.set_min_width(full);
+                                ui.horizontal(|ui| {
+                                    ui.label(crate::lang::tr(
+                                        "A password is asked. Enter it from KeePass?",
+                                    ));
+                                    ask = crate::menu::tool_button(ui, "", "Enter", true, false)
+                                        .clicked();
+                                    close = crate::menu::tool_button(ui, "", "Close", true, false)
+                                        .clicked();
+                                });
+                            },
+                        );
+                    });
+                if ask {
+                    actions.push(Action::SendSudo);
+                }
+                if close {
+                    ui.data_mut(|d| d.insert_temp(key, row));
+                }
+            }
         }
         // A cut connection: a banner at the bottom of the terminal says so.
         let lost = matches!(&tab.content, Content::Shell { terminal: Ok(t), .. }

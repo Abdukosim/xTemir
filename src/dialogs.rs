@@ -789,6 +789,40 @@ let (ssh, serial, local) =
                                 }
                             }
 
+                            if draft.is_ssh() {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized([110.0, 18.0], egui::Label::new(crate::lang::tr("Escalation")));
+                                    egui::ComboBox::from_id_salt("escalation")
+                                        .selected_text(crate::lang::tr(
+                                            crate::escalate::KINDS
+                                                .iter()
+                                                .find(|(k, _)| *k == draft.escalation)
+                                                .map_or("sudo", |(_, n)| n),
+                                        ))
+                                        .show_ui(ui, |ui| {
+                                            for (key, name) in crate::escalate::KINDS {
+                                                ui.selectable_value(
+                                                    &mut draft.escalation,
+                                                    key.to_string(),
+                                                    crate::lang::tr(name),
+                                                );
+                                            }
+                                        });
+                                    if draft.escalation == "custom" {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut draft.escalation_prompt)
+                                                .desired_width(f32::INFINITY)
+                                                .hint_text(crate::lang::tr("text of its password prompt")),
+                                        );
+                                    }
+                                })
+                                .response
+                                .on_hover_text(crate::lang::tr(
+                                    "The tool that asks for a password after login. A banner offers the \
+                                     KeePass password: the custom field \"sudo\" (\"root\" for su) of the \
+                                     entry, else its login password. Sent only when you press the button.",
+                                ));
+                            }
                             if draft.is_ssh() || draft.is_serial() {
                                 crate::menu::check(ui,
                                     &mut draft.anti_idle,
