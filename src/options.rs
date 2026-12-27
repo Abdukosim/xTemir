@@ -3627,11 +3627,6 @@ impl App {
             &mut self.settings.sidebar_pinned,
             crate::lang::tr("Pin Session Manager"),
         );
-        switch(
-            ui,
-            &mut self.settings.dashboard_on_start,
-            crate::lang::tr("Open the Dashboard tab when xTemir starts"),
-        );
         card_end(card, outer);
         let mut card = card_begin(outer, "Tabs");
         let ui = &mut card.content_ui;
