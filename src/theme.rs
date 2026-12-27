@@ -283,6 +283,7 @@ pub struct Palette {
 /// The interface themes of Options: key and name.
 pub const THEMES: &[(&str, &str)] = &[
     ("dark", "Dark"),
+    ("warm_dark", "Warm Dark / Ember"),
     ("refined_dark", "Dark (refined)"),
     ("refined_light", "Warm Light"),
     ("nord_light", "Nord Light / Glacier"),
@@ -305,13 +306,14 @@ pub struct CustomColors {
 
 /// Quick accent colours offered next to the colour picker.
 pub const ACCENTS: &[(&str, &str)] = &[
-    ("#b06d32", "Copper"),
-    ("#4c7093", "Slate blue"),
-    ("#5b7b7a", "Teal"),
-    ("#3a76b8", "Blue"),
-    ("#7a6bb0", "Violet"),
-    ("#b0505a", "Rose"),
-    ("#6b8f4e", "Green"),
+    ("#c8793a", "Copper"),
+    ("#d4a03c", "Amber"),
+    ("#c4604f", "Terracotta"),
+    ("#b5586f", "Rose"),
+    ("#7f9a52", "Moss"),
+    ("#3f9a8f", "Teal"),
+    ("#4a86c5", "Blue"),
+    ("#8a6fc0", "Violet"),
 ];
 
 /// The theme to use for a saved name: a removed or unknown theme falls back
@@ -339,6 +341,19 @@ fn parse_hex(text: &str) -> Option<Color32> {
     Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
+/// An accent picked by the user, nudged so it stays readable on the theme:
+/// a dark accent is lifted on a dark theme, a pale one is deepened on a light one.
+fn readable_accent(a: Color32, dark: bool) -> Color32 {
+    let l = luminance(a);
+    if dark && l < 105.0 {
+        a.lerp_to_gamma(Color32::WHITE, ((105.0 - l) / 160.0).min(0.5))
+    } else if !dark && l > 165.0 {
+        a.lerp_to_gamma(Color32::BLACK, ((l - 165.0) / 160.0).min(0.4))
+    } else {
+        a
+    }
+}
+
 fn luminance(c: Color32) -> f32 {
     0.299 * f32::from(c.r()) + 0.587 * f32::from(c.g()) + 0.114 * f32::from(c.b())
 }
@@ -353,7 +368,7 @@ pub fn palette(theme: &str, custom: &CustomColors) -> Palette {
     let mut p = base_palette(theme, custom);
     if theme != "custom" {
         if let Some(a) = parse_hex(&custom.accent_override) {
-            p.accent = a;
+            p.accent = readable_accent(a, p.dark);
         }
     }
     p
@@ -362,6 +377,20 @@ pub fn palette(theme: &str, custom: &CustomColors) -> Palette {
 fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
     let c = rgb3;
     match theme {
+        // Warm charcoal with an amber accent: soft contrast, no blue cast.
+        "warm_dark" => Palette {
+            dark: true,
+            panel: c(0x26, 0x22, 0x1f),
+            window: c(0x20, 0x1d, 0x1a),
+            sunken: c(0x1a, 0x17, 0x15),
+            faint: c(0x2d, 0x28, 0x24),
+            text: c(0xe8, 0xe1, 0xd8),
+            weak_text: c(0xa0, 0x95, 0x89),
+            line: c(0x3b, 0x35, 0x2f),
+            button: c(0x31, 0x2c, 0x27),
+            button_hover: c(0x3b, 0x35, 0x2e),
+            accent: c(0xd9, 0x92, 0x4a),
+        },
         "refined_dark" => Palette {
             dark: true,
             panel: c(0x21, 0x24, 0x29),
