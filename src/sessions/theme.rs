@@ -156,6 +156,28 @@ pub struct Tags {
     pub text_on: Col,
 }
 
+/// The Modern Hub (the Sessions tab with cards).
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Hub {
+    pub side_width: f32,
+    pub card_min_width: f32,
+    pub card_gap: f32,
+    pub card_radius: f32,
+    pub card_padding: f32,
+    pub name_size: f32,
+    pub host_size: f32,
+    pub button_radius: f32,
+    #[serde(with = "hex")]
+    pub card_fill: Col,
+    #[serde(with = "hex")]
+    pub card_border: Col,
+    #[serde(with = "hex")]
+    pub side_fill: Col,
+    #[serde(with = "hex")]
+    pub selected_fill: Col,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct SessionsTheme {
@@ -166,6 +188,7 @@ pub struct SessionsTheme {
     pub row: Row,
     pub recent: Recent,
     pub tags: Tags,
+    pub hub: Hub,
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> Col {
@@ -274,6 +297,25 @@ impl Default for Tags {
     }
 }
 
+impl Default for Hub {
+    fn default() -> Self {
+        Self {
+            side_width: 220.0,
+            card_min_width: 280.0,
+            card_gap: 12.0,
+            card_radius: 10.0,
+            card_padding: 12.0,
+            name_size: 15.0,
+            host_size: 12.5,
+            button_radius: 6.0,
+            card_fill: None,
+            card_border: None,
+            side_fill: None,
+            selected_fill: None,
+        }
+    }
+}
+
 fn limit(v: &mut f32, lo: f32, hi: f32, default: f32) {
     *v = if v.is_finite() { v.clamp(lo, hi) } else { default };
 }
@@ -332,6 +374,15 @@ impl SessionsTheme {
         limit(&mut t.radius, 0.0, 30.0, 7.0);
         limit(&mut t.stroke, 0.0, 6.0, 1.5);
         limit(&mut t.fill_alpha, 0.0, 1.0, 0.25);
+        let h = &mut self.hub;
+        limit(&mut h.side_width, 120.0, 600.0, 220.0);
+        limit(&mut h.card_min_width, 180.0, 700.0, 280.0);
+        limit(&mut h.card_gap, 0.0, 60.0, 12.0);
+        limit(&mut h.card_radius, 0.0, 30.0, 10.0);
+        limit(&mut h.card_padding, 2.0, 40.0, 12.0);
+        limit(&mut h.name_size, 8.0, 40.0, 15.0);
+        limit(&mut h.host_size, 8.0, 40.0, 12.5);
+        limit(&mut h.button_radius, 0.0, 30.0, 6.0);
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {

@@ -36,6 +36,8 @@ pub enum Content {
     Split(Box<Panes>),
     /// The start page: Quick Connect, recent hosts, shortcuts.
     Dashboard,
+    /// The Sessions as cards (Modern Hub).
+    Hub,
 }
 
 impl Content {
@@ -44,7 +46,7 @@ impl Content {
         match self {
             Content::Shell { terminal, .. } => terminal.as_ref().ok(),
             Content::Split(p) => p.focused().and_then(|p| p.terminal.as_ref().ok()),
-            Content::Files(_) | Content::Dashboard => None,
+            Content::Files(_) | Content::Dashboard | Content::Hub => None,
         }
     }
 }
@@ -84,6 +86,7 @@ fn tab_title(session: &Session, content: &Content) -> String {
     match content {
         Content::Shell { .. } | Content::Split(_) => session.name.clone(),
         Content::Dashboard => "Dashboard".into(),
+        Content::Hub => "Sessions Hub".into(),
         Content::Files(_) if session.is_ftp() => format!("FTP: {}", session.name),
         Content::Files(_) => format!("SFTP: {}", session.name),
     }
@@ -254,7 +257,7 @@ impl Tab {
                 .focused()
                 .map_or(Phase::Aborted, |p| terminal_phase(&p.terminal, ssh)),
             Content::Files(files) => files.phase(),
-            Content::Dashboard => Phase::Connected,
+            Content::Dashboard | Content::Hub => Phase::Connected,
         }
     }
 
@@ -264,7 +267,7 @@ impl Tab {
             Content::Shell { terminal, .. } => terminal.as_ref().is_ok_and(Terminal::is_running),
             Content::Split(p) => p.any_running(),
             Content::Files(files) => files.is_transferring(),
-            Content::Dashboard => false,
+            Content::Dashboard | Content::Hub => false,
         }
     }
 
@@ -284,7 +287,7 @@ impl Tab {
             Content::Shell { .. } => !self.is_running(),
             Content::Split(_) => !self.is_running(),
             Content::Files(files) => !files.is_alive(),
-            Content::Dashboard => false,
+            Content::Dashboard | Content::Hub => false,
         }
     }
 
@@ -323,6 +326,7 @@ impl Tab {
                 }
             }
             Content::Dashboard => (Color32::GRAY, "Dashboard".into()),
+            Content::Hub => (Color32::GRAY, "Sessions Hub".into()),
         }
     }
 }
@@ -467,6 +471,8 @@ pub enum Action {
     DeleteFolder(String),
     QuickConnect,
     Dashboard,
+    /// Opens the Modern Hub tab.
+    Hub,
     Import,
     LocalTerminal,
     ImportSshConfig,
@@ -579,6 +585,7 @@ pub struct App {
     pub tag_filter: Option<String>,
     show_manager: bool,
     pub dash: crate::dashboard::DashState,
+    pub hub: crate::sessions::hub::HubState,
     /// The Dashboard tab was opened for this run.
     dashboard_done: bool,
     /// Sessions panel: only sessions of this protocol label (`SSH`, `RDP`, ...).
@@ -672,6 +679,7 @@ impl App {
             tag_filter: None,
             show_manager: true,
             dash: Default::default(),
+            hub: Default::default(),
             dashboard_done: false,
             proto_filter: None,
             fav_only: false,
@@ -1875,6 +1883,25 @@ impl App {
         self.add_tab(session, content);
     }
 
+    /// Opens the Modern Hub tab, or goes to it when it is open already.
+    pub fn open_hub(&mut self) {
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| matches!(t.content, Content::Hub))
+        {
+            self.active = i;
+            return;
+        }
+        let session = Session {
+            name: "Sessions Hub".into(),
+            protocol: "hub".into(),
+            ..Default::default()
+        };
+        self.add_tab(session, Content::Hub);
+        self.focus_terminal = false;
+    }
+
     /// Opens the Dashboard tab, or goes to it when it is open already.
     pub fn open_dashboard(&mut self) {
         if let Some(i) = self
@@ -2138,6 +2165,7 @@ impl App {
             Action::LocalTerminal => self.connect(local_session(), ctx),
             Action::Pane(cmd) => self.pane_command(cmd, ctx),
             Action::Dashboard => self.open_dashboard(),
+            Action::Hub => self.open_hub(),
             Action::QuickConnect => {
                 self.dialog = Some(Dialog::QuickConnect {
                     target: String::new(),
@@ -2462,7 +2490,7 @@ impl App {
                 }
                 let content = match tab.content {
                     Content::Shell { .. } | Content::Split(_) => Some(self.shell(&session, ctx)),
-                    Content::Files(_) | Content::Dashboard => None,
+                    Content::Files(_) | Content::Dashboard | Content::Hub => None,
                 };
                 if let Some(content) = content
                     && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
@@ -3086,7 +3114,7 @@ impl App {
             self.host_box(ui, actions);
             // The state of the connection of this tab, top right.
             if let Some(tab) = self.tabs.get(self.active)
-                && !matches!(tab.content, Content::Files(_) | Content::Dashboard)
+                && !matches!(tab.content, Content::Files(_) | Content::Dashboard | Content::Hub)
                 && !tab.session.is_local()
             {
                 let phase = tab.phase();
@@ -4293,7 +4321,7 @@ impl App {
                 );
                 return;
             }
-            if matches!(tab.content, Content::Dashboard) {
+            if matches!(tab.content, Content::Dashboard | Content::Hub) {
                 ui.label(crate::lang::tr("Ready"));
                 return;
             }
@@ -4537,6 +4565,10 @@ impl App {
         };
         if matches!(tab.content, Content::Dashboard) {
             self.dashboard(ui, actions);
+            return;
+        }
+        if matches!(tab.content, Content::Hub) {
+            self.hub(ui, actions);
             return;
         }
         let id = tab.id;
@@ -4812,7 +4844,7 @@ impl App {
                     None => {}
                 }
             }
-            Content::Dashboard => {}
+            Content::Dashboard | Content::Hub => {}
         }
         // The colour of the session frames its terminal.
         if shell && let Some(color) = crate::tabcolor::tab_color(&style) {

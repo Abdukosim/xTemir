@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32, Sense, Stroke, StrokeKind, collapsing_header::
 use crate::app::{Action, App};
 use crate::icons::{self, Look};
 
+pub mod hub;
 pub mod theme;
 
 /// Marks a drag of the selected sessions.
@@ -224,7 +225,7 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                self.manager_title(ui);
+                self.manager_title(ui, actions);
                 self.manager(ui, actions);
             });
         side_panel("sessions handle")
@@ -236,7 +237,7 @@ impl App {
     }
 
     /// The title bar of the Session Manager with its pin and close buttons.
-    fn manager_title(&mut self, ui: &mut egui::Ui) {
+    fn manager_title(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(crate::lang::tr("Sessions"))
@@ -270,6 +271,13 @@ impl App {
                 if resp.clicked() {
                     self.settings.sidebar_pinned = false;
                     self.save_settings();
+                }
+                // Opens the Sessions as cards, in a tab.
+                let hub = ui
+                    .add(egui::Button::new("▦").frame(false).min_size(egui::vec2(22.0, 22.0)))
+                    .on_hover_text(crate::lang::tr("Open the Modern Hub"));
+                if hub.clicked() {
+                    actions.push(Action::Hub);
                 }
             });
         });

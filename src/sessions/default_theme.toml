@@ -81,3 +81,17 @@ radius = 7.0
 stroke = 1.5
 fill_alpha = 0.25
 text_on = "#14161c"   # text of the chosen chip
+
+[hub]                 # the Modern Hub tab (cards of all sessions)
+side_width = 220.0    # the group tree at the left
+card_min_width = 280.0
+card_gap = 12.0
+card_radius = 10.0
+card_padding = 12.0
+name_size = 15.0
+host_size = 12.5
+button_radius = 6.0
+card_fill = ""        # empty = from the app theme
+card_border = ""
+side_fill = ""
+selected_fill = ""    # the chosen group / the accent when empty
