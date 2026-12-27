@@ -69,6 +69,22 @@ Rust 1.95 or newer.
 
     cargo build --release
 
+### Windows installer with RDP and VNC (one Setup.exe)
+
+Needs Rust, [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`)
+and the plugin repositories next to this one:
+
+    git clone https://github.com/Abdukosim/xTemir-rdp ..\xTemir-rdp
+    git clone https://github.com/Abdukosim/xTemir-vnc ..\xTemir-vnc
+    powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
+
+The result is `dist\xtemir-<version>-windows-x64-setup.exe`. Send that one file to
+your friends. It installs xTemir and, as options, the RDP and VNC plugins into
+`%APPDATA%\xtemir\config\plugins`; both are switched on at the first start
+(a plugin you switch off later stays off after an upgrade). Use `-RdpDir`,
+`-VncDir`, or `-RdpExe` / `-VncExe` (ready exe files) for other places.
+The exe is not signed, so Windows SmartScreen shows a warning: "More info" > "Run anyway".
+
 On Debian or Ubuntu the window system libraries are needed at run time
 (`libxkbcommon-x11-0` for X11) as well as a Vulkan or OpenGL driver.
 

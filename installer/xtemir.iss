@@ -37,6 +37,15 @@ DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 CloseApplications=yes
 
+[Components]
+Name: "main"; Description: "xTemir"; Types: full compact custom; Flags: fixed
+#ifexist "..\dist\stage\rdp\plugin.toml"
+Name: "rdp"; Description: "RDP plugin (Remote Desktop)"; Types: full
+#endif
+#ifexist "..\dist\stage\vnc\plugin.toml"
+Name: "vnc"; Description: "VNC plugin"; Types: full
+#endif
+
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
@@ -44,6 +53,23 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Source: "..\target\release\xtemir.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+; RDP and VNC plugins (staged by scripts\build-installer.ps1 into dist\stage;
+; without that folder (CI) the installer is built without them).
+; They go to xTemir's own plugins folder. The marker `.autoenable` switches a
+; plugin on at the first start only (not again on an upgrade, so a plugin the
+; user switched off stays off). The marker is listed before plugin.toml on purpose.
+#define PluginsDir "{userappdata}\xtemir\config\plugins"
+#ifexist "..\dist\stage\rdp\plugin.toml"
+Source: "..\dist\stage\rdp\.autoenable"; DestDir: "{#PluginsDir}\rdp"; Components: rdp; Check: FirstInstall('rdp')
+Source: "..\dist\stage\rdp\plugin.toml"; DestDir: "{#PluginsDir}\rdp"; Components: rdp; Flags: ignoreversion
+Source: "..\dist\stage\rdp\xtemir-rdp.exe"; DestDir: "{#PluginsDir}\rdp"; Components: rdp; Flags: ignoreversion
+#endif
+#ifexist "..\dist\stage\vnc\plugin.toml"
+Source: "..\dist\stage\vnc\.autoenable"; DestDir: "{#PluginsDir}\vnc"; Components: vnc; Check: FirstInstall('vnc')
+Source: "..\dist\stage\vnc\plugin.toml"; DestDir: "{#PluginsDir}\vnc"; Components: vnc; Flags: ignoreversion
+Source: "..\dist\stage\vnc\xtemir-vnc.exe"; DestDir: "{#PluginsDir}\vnc"; Components: vnc; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{autoprograms}\xTemir"; Filename: "{app}\xtemir.exe"; Comment: "Terminal and sessions in one place"
@@ -54,3 +80,10 @@ Filename: "{app}\xtemir.exe"; Description: "Start xTemir"; Flags: nowait postins
 
 ; Sessions, passwords and settings live in the user's own folder and are kept
 ; when xTemir is uninstalled.
+
+[Code]
+// True when the plugin has not been installed before (its plugin.toml is missing).
+function FirstInstall(Name: String): Boolean;
+begin
+  Result := not FileExists(ExpandConstant('{#PluginsDir}\' + Name + '\plugin.toml'));
+end;
