@@ -3928,7 +3928,7 @@ impl App {
                                     );
                                 }
                                 // Whether the pointer is over this tab (as of the last frame).
-                                let rect_id = egui::Id::new(("tab rect", tab.id));
+                                let rect_id = egui::Id::unique(("tab rect", tab.id));
                                 let over = ui
                                     .data(|d| d.get_temp::<egui::Rect>(rect_id))
                                     .zip(ui.input(|i| i.pointer.hover_pos()))
@@ -4243,7 +4243,7 @@ impl App {
                     } else {
                         visuals.faint_bg_color
                     };
-                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("tab rect", tab.id)), rect));
+                    ui.data_mut(|d| d.insert_temp(egui::Id::unique(("tab rect", tab.id)), rect));
                     ui.painter()
                         .set(back, egui::Shape::rect_filled(rect, radius, fill));
                     if (current || hovered) && !on {
@@ -5212,7 +5212,7 @@ impl App {
                 &t.cursor_line(),
             )
         {
-            let key = egui::Id::new(("escalation closed", id));
+            let key = egui::Id::unique(("escalation closed", id));
             let row = t.cursor_row();
             let closed = ui.data(|d| d.get_temp::<i64>(key)) == Some(row);
             if !closed {
