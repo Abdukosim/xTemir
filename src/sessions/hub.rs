@@ -93,10 +93,36 @@ fn chip(ui: &mut egui::Ui, text: &str, color: Color32, radius: f32) {
     ui.painter().galley(r.min + egui::vec2(5.0, 2.0), g, color);
 }
 
+/// A row of fixed height: `right` is laid out from the right edge, `left`
+/// gets the room that is left. Neither can make the row taller.
+fn split_row(
+    ui: &mut egui::Ui,
+    height: f32,
+    right: impl FnOnce(&mut egui::Ui),
+    left: impl FnOnce(&mut egui::Ui),
+) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
+    let mut r = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    right(&mut r);
+    let edge = r.available_rect_before_wrap().right();
+    let left_rect = egui::Rect::from_min_max(rect.min, egui::pos2(edge.max(rect.left()), rect.max.y));
+    let mut l = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(left_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    left(&mut l);
+}
+
 impl App {
     /// The Modern Hub, in a tab.
     pub fn hub(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let th = self.sessions_theme.theme.hub.clone();
+        let mut th = self.sessions_theme.theme.hub.clone();
+        th.card_min_width = self.settings.hub.card_min_width;
         let visuals = ui.visuals().clone();
         let accent = visuals.selection.bg_fill;
         let show_history = self.settings.sessions_look.show_history;
@@ -110,15 +136,17 @@ impl App {
                 .panel_fill
                 .lerp_to_gamma(visuals.faint_bg_color, 0.6)
         });
-        egui::Panel::left("hub side")
-            .exact_size(th.side_width)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(side_fill)
-                    .inner_margin(egui::Margin::same(10)),
-            )
-            .show(ui, |ui| self.hub_side(ui, &all, &folders, &th, accent));
+        if self.settings.hub.show_groups {
+            egui::Panel::left("hub side")
+                .exact_size(th.side_width)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(side_fill)
+                        .inner_margin(egui::Margin::same(10)),
+                )
+                .show(ui, |ui| self.hub_side(ui, &all, &folders, &th, accent));
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(egui::Margin::same(14)))
@@ -374,7 +402,8 @@ impl App {
                     for chunk in shown.chunks(cols) {
                         ui.horizontal_top(|ui| {
                             for &i in chunk {
-                                ui.allocate_ui(egui::vec2(card_w, 0.0), |ui| {
+                                let h = ui.available_height().max(120.0);
+                                ui.allocate_ui(egui::vec2(card_w, h), |ui| {
                                     self.hub_card(ui, i, card_w, true, th, accent, actions);
                                 });
                             }
@@ -419,6 +448,7 @@ impl App {
         let label = self.proto_label(&s);
         let weak = visuals.weak_text_color();
         let pad = th.card_padding.round() as i8;
+        let hover = std::cell::Cell::new(false);
         let resp = egui::Frame::new()
             .fill(fill)
             .stroke(Stroke::new(1.0, border))
@@ -439,101 +469,67 @@ impl App {
                             .circle_filled(r.center(), 4.5, weak.gamma_multiply(0.7));
                     }
                 };
-                let buttons = |this: &mut Self, ui: &mut egui::Ui, actions: &mut Vec<Action>| {
-                    let b = |text: &str, primary: bool| {
-                        let mut b = egui::Button::new(RichText::new(text).strong())
-                            .corner_radius(th.button_radius)
-                            .min_size(egui::vec2(0.0, 26.0));
-                        if primary {
-                            b = b
-                                .stroke(Stroke::new(1.0, accent))
-                                .fill(accent.gamma_multiply(0.15));
-                        }
-                        b
-                    };
-                    if ui.add(b(&tr("Connect"), true)).clicked() {
+                let btn = |ui: &mut egui::Ui, text: &str, primary: bool| -> bool {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    let mut b = egui::Button::new(RichText::new(text).strong())
+                        .corner_radius(th.button_radius)
+                        .min_size(egui::vec2(0.0, 26.0));
+                    if primary {
+                        b = b
+                            .stroke(Stroke::new(1.0, accent))
+                            .fill(accent.gamma_multiply(0.15));
+                    }
+                    let r = ui.add(b);
+                    if r.hovered() {
+                        hover.set(true);
+                    }
+                    r.clicked()
+                };
+                let set = self.settings.hub.clone();
+                let sftp = set.show_sftp && (s.is_ssh() || s.is_ftp());
+                let mut buttons = |ui: &mut egui::Ui| {
+                    if btn(ui, &tr("Connect"), true) {
                         actions.push(Action::Connect(vec![s.clone()]));
                     }
-                    if s.is_ssh() || s.is_ftp() {
-                        if ui.add(b("SFTP", false)).clicked() {
-                            actions.push(Action::Files(s.clone()));
-                        }
+                    if sftp && btn(ui, "SFTP", false) {
+                        actions.push(Action::Files(s.clone()));
                     }
-                    if ui.add(b(&tr("Edit"), false)).clicked() {
+                    if btn(ui, &tr("Edit"), false) {
                         actions.push(Action::Edit(i));
-                    }
-                    let _ = this;
-                };
-                let name = |ui: &mut egui::Ui| {
-                    ui.label(RichText::new(&s.name).size(th.name_size).strong());
-                    if s.favorite {
-                        ui.label(RichText::new("★").color(Color32::from_rgb(0xe8, 0xa3, 0x17)));
                     }
                 };
                 let tags = |ui: &mut egui::Ui| {
-                    for t in s.tag_list() {
-                        chip(ui, &t, crate::config::tag_color(&t), 4.0);
+                    if set.show_tags {
+                        for t in s.tag_list() {
+                            chip(ui, &t, crate::config::tag_color(&t), 4.0);
+                        }
                     }
                 };
                 if grid {
-                    // Everything stays inside the card's fixed width: long
-                    // text is cut with "…", the buttons wrap to the next line.
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            chip(ui, &label, badge_color(ui, &label), 4.0);
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    dot(ui);
-                                    if s.favorite {
-                                        ui.label(
-                                            RichText::new("★")
-                                                .color(Color32::from_rgb(0xe8, 0xa3, 0x17)),
-                                        );
-                                    }
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&s.name).size(th.name_size).strong(),
-                                        )
-                                        .truncate(),
-                                    );
-                                },
+                    // Fixed-height rows: nothing can grow the card by itself.
+                    split_row(
+                        ui,
+                        22.0,
+                        |ui| {
+                            if set.show_badge {
+                                chip(ui, &label, badge_color(ui, &label), 4.0);
+                            }
+                        },
+                        |ui| {
+                            dot(ui);
+                            if s.favorite {
+                                ui.label(
+                                    RichText::new("★").color(Color32::from_rgb(0xe8, 0xa3, 0x17)),
+                                );
+                            }
+                            ui.add(
+                                egui::Label::new(RichText::new(&s.name).size(th.name_size).strong())
+                                    .truncate(),
                             );
-                        });
-                    });
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(address(&s))
-                                .monospace()
-                                .size(th.host_size)
-                                .color(weak),
-                        )
-                        .truncate(),
+                        },
                     );
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            tags(ui);
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&s.folder).color(weak).size(th.host_size),
-                                        )
-                                        .truncate(),
-                                    );
-                                },
-                            );
-                        });
-                    });
-                    ui.horizontal_wrapped(|ui| buttons(self, ui, actions));
-                } else {
-                    ui.horizontal(|ui| {
-                        dot(ui);
-                        ui.allocate_ui(egui::vec2(190.0, 20.0), |ui| ui.horizontal(name));
-                        chip(ui, &label, badge_color(ui, &label), 4.0);
-                        ui.add_sized(
-                            [210.0, 20.0],
+                    if set.show_address {
+                        ui.add(
                             egui::Label::new(
                                 RichText::new(address(&s))
                                     .monospace()
@@ -542,39 +538,69 @@ impl App {
                             )
                             .truncate(),
                         );
-                        ui.label(RichText::new(&s.folder).color(weak).size(th.host_size));
+                    }
+                    if set.show_folder || set.show_tags {
+                        split_row(ui, 20.0, tags, |ui| {
+                            if set.show_folder {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&s.folder).color(weak).size(th.host_size),
+                                    )
+                                    .truncate(),
+                                );
+                            }
+                        });
+                    }
+                    ui.horizontal(|ui| buttons(ui));
+                } else {
+                    ui.horizontal(|ui| {
+                        dot(ui);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(190.0, 20.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&s.name).size(th.name_size).strong(),
+                                    )
+                                    .truncate(),
+                                );
+                                if s.favorite {
+                                    ui.label(
+                                        RichText::new("★")
+                                            .color(Color32::from_rgb(0xe8, 0xa3, 0x17)),
+                                    );
+                                }
+                            },
+                        );
+                        if set.show_badge {
+                            chip(ui, &label, badge_color(ui, &label), 4.0);
+                        }
+                        if set.show_address {
+                            ui.add_sized(
+                                [210.0, 20.0],
+                                egui::Label::new(
+                                    RichText::new(address(&s))
+                                        .monospace()
+                                        .size(th.host_size)
+                                        .color(weak),
+                                )
+                                .truncate(),
+                            );
+                        }
+                        if set.show_folder {
+                            ui.label(RichText::new(&s.folder).color(weak).size(th.host_size));
+                        }
                         tags(ui);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             // Right to left: the buttons come out reversed.
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new(tr("Edit")).strong())
-                                        .corner_radius(th.button_radius),
-                                )
-                                .clicked()
-                            {
+                            if btn(ui, &tr("Edit"), false) {
                                 actions.push(Action::Edit(i));
                             }
-                            if s.is_ssh() || s.is_ftp() {
-                                if ui
-                                    .add(
-                                        egui::Button::new(RichText::new("SFTP").strong())
-                                            .corner_radius(th.button_radius),
-                                    )
-                                    .clicked()
-                                {
-                                    actions.push(Action::Files(s.clone()));
-                                }
+                            if sftp && btn(ui, "SFTP", false) {
+                                actions.push(Action::Files(s.clone()));
                             }
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new(tr("Connect")).strong())
-                                        .stroke(Stroke::new(1.0, accent))
-                                        .fill(accent.gamma_multiply(0.15))
-                                        .corner_radius(th.button_radius),
-                                )
-                                .clicked()
-                            {
+                            if btn(ui, &tr("Connect"), true) {
                                 actions.push(Action::Connect(vec![s.clone()]));
                             }
                         });
@@ -595,8 +621,14 @@ impl App {
                 red,
             );
         }
-        // Double click on the empty part of a card connects.
-        if resp.response.interact(Sense::click()).double_clicked() {
+        // Double click on the empty part of a card connects. Not through
+        // `interact`: a click area made after the buttons would sit on top of
+        // them and take their clicks.
+        let r = resp.response.rect;
+        if ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary))
+            && ui.rect_contains_pointer(r)
+            && !hover.get()
+        {
             actions.push(Action::Connect(vec![s]));
         }
     }

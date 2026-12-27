@@ -1552,6 +1552,7 @@ impl App {
         s.keepass_tag = old.keepass_tag;
         s.plugins_enabled = old.plugins_enabled;
         s.sessions_enabled = old.sessions_enabled;
+        s.hub = old.hub;
         s.quick_history = old.quick_history;
         s.last_connected = old.last_connected;
         s.language = old.language;
@@ -2478,6 +2479,59 @@ impl App {
         });
     }
 
+    /// The Modern Hub module, listed with the plugins: on/off and its settings.
+    fn builtin_hub_module(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::lang::tr;
+        let theme = crate::plugin::dir_of(&self.path)
+            .parent()
+            .map(|p| p.join(crate::sessions::theme::FILE))
+            .unwrap_or_else(|| std::path::PathBuf::from(crate::sessions::theme::FILE));
+        let before = self.settings.hub.clone();
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let h = &mut self.settings.hub;
+            ui.horizontal(|ui| {
+                switch(ui, &mut h.enabled, "");
+                ui.label(RichText::new(tr("Modern Hub")).strong());
+                helper(ui, tr("built-in module"));
+            });
+            helper(
+                ui,
+                tr("The Sessions as cards or rows in a tab. Opened with the toolbar button."),
+            );
+            ui.add_enabled_ui(h.enabled, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tr("Opens as"));
+                    ui.selectable_value(&mut h.default_grid, true, tr("Grid"));
+                    ui.selectable_value(&mut h.default_grid, false, tr("List"));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(tr("Card width"));
+                    ui.add(egui::Slider::new(&mut h.card_min_width, 200.0..=480.0).suffix(" px"));
+                });
+                ui.checkbox(&mut h.panel_open, tr("Keep the Sessions panel open beside the Hub"));
+                ui.checkbox(&mut h.show_groups, tr("Group tree at the left"));
+                ui.label(tr("Shown on a card:"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut h.show_badge, tr("Protocol"));
+                    ui.checkbox(&mut h.show_address, tr("Address"));
+                    ui.checkbox(&mut h.show_folder, tr("Group"));
+                    ui.checkbox(&mut h.show_tags, tr("Tags"));
+                    ui.checkbox(&mut h.show_sftp, "SFTP");
+                });
+            });
+            ui.horizontal(|ui| {
+                if ui.button(tr("Open theme file")).clicked() {
+                    let _ = crate::sftp_view::open_default(&theme);
+                }
+                helper(ui, tr("[hub] part: sizes, radius, colours"));
+            });
+        });
+        if self.settings.hub != before {
+            self.save_settings();
+        }
+    }
+
     fn page_plugins(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Plugins"));
         let dir = crate::plugin::dir_of(&self.path);
@@ -2562,6 +2616,8 @@ impl App {
         }
         ui.add_space(4.0);
         self.builtin_sessions_module(ui);
+        ui.add_space(4.0);
+        self.builtin_hub_module(ui);
         ui.add_space(4.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {

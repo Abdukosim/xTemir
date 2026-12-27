@@ -273,11 +273,13 @@ impl App {
                     self.save_settings();
                 }
                 // Opens the Sessions as cards, in a tab.
-                let hub = ui
-                    .add(egui::Button::new("▦").frame(false).min_size(egui::vec2(22.0, 22.0)))
-                    .on_hover_text(crate::lang::tr("Open the Modern Hub"));
-                if hub.clicked() {
-                    actions.push(Action::Hub);
+                if self.settings.hub.enabled {
+                    let hub = ui
+                        .add(egui::Button::new("▦").frame(false).min_size(egui::vec2(22.0, 22.0)))
+                        .on_hover_text(crate::lang::tr("Open the Modern Hub"));
+                    if hub.clicked() {
+                        actions.push(Action::Hub);
+                    }
                 }
             });
         });

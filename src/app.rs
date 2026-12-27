@@ -1898,6 +1898,7 @@ impl App {
             protocol: "hub".into(),
             ..Default::default()
         };
+        self.hub.grid = self.settings.hub.default_grid;
         self.add_tab(session, Content::Hub);
         self.focus_terminal = false;
     }
@@ -2165,7 +2166,11 @@ impl App {
             Action::LocalTerminal => self.connect(local_session(), ctx),
             Action::Pane(cmd) => self.pane_command(cmd, ctx),
             Action::Dashboard => self.open_dashboard(),
-            Action::Hub => self.open_hub(),
+            Action::Hub => {
+                if self.settings.hub.enabled {
+                    self.open_hub();
+                }
+            }
             Action::QuickConnect => {
                 self.dialog = Some(Dialog::QuickConnect {
                     target: String::new(),
@@ -3093,7 +3098,7 @@ impl App {
             {
                 actions.push(Action::Files(session));
             }
-            if tool(ui, "▦", sky, size, "Modern Hub", true) {
+            if tool(ui, "▦", sky, size, "Modern Hub", self.settings.hub.enabled) {
                 actions.push(Action::Hub);
             }
             if tool(ui, "🔑", gray, size, "Key generator", true) {
@@ -5441,11 +5446,12 @@ impl eframe::App for App {
         if rdp_full {
         } else if !self.settings.sessions_enabled {
         } else if self.show_manager
-            && self.settings.sidebar_pinned
-            && !self
-                .tabs
-                .get(self.active)
-                .is_some_and(|t| matches!(t.content, Content::Hub))
+            && (self.settings.sidebar_pinned
+                || (self.settings.hub.panel_open
+                    && self
+                        .tabs
+                        .get(self.active)
+                        .is_some_and(|t| matches!(t.content, Content::Hub))))
         {
             self.sessions_panel(ui, &mut actions);
         } else if self.show_manager {
