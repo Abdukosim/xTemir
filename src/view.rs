@@ -65,6 +65,8 @@ pub enum Menu {
     Rename,
     Settings,
     Paste,
+    /// Type the sudo password from KeePass.
+    Sudo,
     Reconnect,
     Log,
     ClosePane,
@@ -167,6 +169,10 @@ fn context_menu(
         // The terminal loses the keyboard when the menu closes; the main
         // window gives it back and asks for the text.
         output.menu = Some(Menu::Paste);
+        ui.close();
+    }
+    if item(ui, "Lock KeePass", "Enter sudo password", true) {
+        output.menu = Some(Menu::Sudo);
         ui.close();
     }
     crate::menu::separator(ui);

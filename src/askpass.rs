@@ -13,6 +13,9 @@ struct Prompt {
     text: String,
     input: Zeroizing<String>,
     secret: bool,
+    /// Whether the window offers to save the password.
+    can_save: bool,
+    save: bool,
     /// A host key question: buttons instead of typing "yes".
     confirm: bool,
     answer: Answer,
@@ -77,10 +80,16 @@ impl eframe::App for Prompt {
             if ui.memory(|m| m.focused().is_none()) && !enter {
                 field.request_focus();
             }
+            if self.can_save {
+                ui.checkbox(&mut self.save, crate::lang::tr("Save password"));
+            }
             ui.horizontal(|ui| {
                 let ok = crate::ui::primary(ui, crate::lang::tr("OK")).clicked() || enter;
                 let cancel = crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked();
                 if ok {
+                    if self.can_save && self.save && !self.input.is_empty() {
+                        crate::offer::save(&self.text, &self.input);
+                    }
                     *self.answer.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(self.input.clone());
                 }
@@ -111,10 +120,20 @@ pub fn run(text: String) -> i32 {
     // Host key questions expect a visible "yes" or a fingerprint.
     let confirm = text.contains("(yes/no");
     let secret = !confirm;
+    let can_save = !confirm && crate::offer::can_save(&text);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("xTemir: SSH")
-            .with_inner_size([520.0, if confirm { 240.0 } else { 220.0 }])
+            .with_inner_size([
+                520.0,
+                if confirm {
+                    240.0
+                } else if can_save {
+                    235.0
+                } else {
+                    220.0
+                },
+            ])
             .with_always_on_top(),
         ..Default::default()
     };
@@ -132,6 +151,8 @@ pub fn run(text: String) -> i32 {
                 text,
                 input: Zeroizing::default(),
                 secret,
+                can_save,
+                save: true,
                 confirm,
                 answer,
             }))
@@ -144,6 +165,27 @@ pub fn run(text: String) -> i32 {
             let written = writeln!(out, "{}", answer.as_str()).and_then(|_| out.flush());
             i32::from(written.is_err())
         }
-        _ => 1,
+        _ => {
+            // Cancelled: stop `ssh` itself, or it asks again (3 tries).
+            stop_parent();
+            1
+        }
+    }
+}
+
+/// Ends the `ssh` that started this helper.
+fn stop_parent() {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+    let Ok(mut system) = System::new() else {
+        return;
+    };
+    let me = Pid::from_u32(std::process::id());
+    system.refresh_processes(ProcessesToUpdate::Some(&[me]), true);
+    let Some(parent) = system.process(me).and_then(|p| p.parent()) else {
+        return;
+    };
+    system.refresh_processes(ProcessesToUpdate::Some(&[parent]), true);
+    if let Some(p) = system.process(parent) {
+        p.kill();
     }
 }

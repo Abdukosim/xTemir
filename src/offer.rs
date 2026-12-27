@@ -20,6 +20,10 @@ use crate::config::Session;
 pub const ASKPASS_ENV: &str = "XTEMIR_ASKPASS";
 const PORT_ENV: &str = "XTEMIR_ASKPASS_PORT";
 const TOKEN_ENV: &str = "XTEMIR_ASKPASS_TOKEN";
+/// Set when the prompt window may offer to save the password.
+const SAVE_ENV: &str = "XTEMIR_ASKPASS_SAVE";
+/// Starts a request to save the typed password instead of asking for one.
+const SAVE_MARK: char = '\u{2}';
 
 /// How long `ssh` may take to reach the password prompt.
 const LIFETIME: Duration = Duration::from_secs(180);
@@ -106,6 +110,21 @@ fn is_code_prompt(prompt: &str, user: &str, host: &str) -> bool {
     )
 }
 
+/// A password the user typed in the prompt window and asked to save.
+pub struct Saved {
+    pub name: String,
+    pub host: String,
+    pub user: String,
+    pub password: Zeroizing<String>,
+}
+
+static SAVED: std::sync::Mutex<Vec<Saved>> = std::sync::Mutex::new(Vec::new());
+
+/// Passwords to be saved, handed to the program once.
+pub fn take_saved() -> Vec<Saved> {
+    std::mem::take(&mut *SAVED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// A password waiting for one `ssh` to ask for it. Dropping it withdraws it.
 pub struct Offer {
     /// The login password, for programs that are not `ssh` (FTP).
@@ -121,6 +140,7 @@ impl Offer {
         password: Option<Zeroizing<String>>,
         proxy_password: Option<Zeroizing<String>>,
         otp: Option<crate::totp::Totp>,
+        can_save: bool,
     ) -> Result<Self> {
         let listener =
             TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("cannot open a local port")?;
@@ -132,11 +152,15 @@ impl Offer {
         let mut envs = window_prompts();
         envs.push((PORT_ENV.into(), listener.local_addr()?.port().to_string()));
         envs.push((TOKEN_ENV.into(), token.clone()));
+        if can_save {
+            envs.push((SAVE_ENV.into(), "1".into()));
+        }
 
         let plain = password.clone().map(Box::new);
         let withdrawn = Arc::new(AtomicBool::new(false));
         let stop = withdrawn.clone();
         let (user, host) = (session.user.clone(), session.host.clone());
+        let name = session.name.clone();
         let (mut password, mut proxy_password) = (password, proxy_password);
         // A wrong code is asked again: the code may be given out a few times.
         let mut otp = otp.map(|t| (t, 3u8));
@@ -144,7 +168,7 @@ impl Offer {
             let started = Instant::now();
             while !stop.load(Ordering::Relaxed)
                 && started.elapsed() < LIFETIME
-                && (password.is_some() || proxy_password.is_some() || otp.is_some())
+                && (password.is_some() || proxy_password.is_some() || otp.is_some() || can_save)
             {
                 match listener.accept() {
                     Ok((stream, _)) => {
@@ -156,6 +180,7 @@ impl Offer {
                             &mut password,
                             &mut proxy_password,
                             &mut otp,
+                            can_save.then_some(&name),
                         );
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(50)),
@@ -193,6 +218,7 @@ fn serve(
     password: &mut Option<Zeroizing<String>>,
     proxy_password: &mut Option<Zeroizing<String>>,
     otp: &mut Option<(crate::totp::Totp, u8)>,
+    save_as: Option<&String>,
 ) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -202,6 +228,26 @@ fn serve(
     let Some((given, prompt)) = request.split_once('\n') else {
         return Ok(());
     };
+    if let Some(save) = prompt.strip_prefix(SAVE_MARK) {
+        // "prompt\npassword": only the own password prompt may be saved.
+        if given == token
+            && let Some(name) = save_as
+            && let Some((asked, typed)) = save.split_once('\n')
+            && !typed.is_empty()
+            && is_password_prompt(asked, user, host)
+        {
+            SAVED.lock().unwrap_or_else(|e| e.into_inner()).push(Saved {
+                name: name.clone(),
+                host: host.to_string(),
+                user: user.to_string(),
+                password: Zeroizing::new(typed.to_string()),
+            });
+            stream.write_all(b"P")?;
+        } else {
+            stream.write_all(b"N")?;
+        }
+        return Ok(());
+    }
     if given == token
         && is_code_prompt(prompt, user, host)
         && let Some((totp, left)) = otp
@@ -246,6 +292,25 @@ fn request(port: u16, token: &str, prompt: &str) -> Option<Zeroizing<String>> {
         .read_to_string(&mut reply)
         .ok()?;
     reply.strip_prefix('P').map(|p| Zeroizing::new(p.into()))
+}
+
+/// Used by the prompt window: whether it may offer "Save password".
+pub fn can_save(prompt: &str) -> bool {
+    std::env::var_os(SAVE_ENV).is_some()
+        && std::env::var_os(PORT_ENV).is_some()
+        && prompt.to_ascii_lowercase().contains("password")
+        && !prompt.to_ascii_lowercase().contains("passphrase")
+}
+
+/// Used by the prompt window: asks the program to save a typed password.
+pub fn save(prompt: &str, password: &str) {
+    let (Some(port), Some(token)) = (
+        std::env::var(PORT_ENV).ok().and_then(|p| p.parse().ok()),
+        std::env::var(TOKEN_ENV).ok(),
+    ) else {
+        return;
+    };
+    let _ = request(port, &token, &format!("{SAVE_MARK}{prompt}\n{password}"));
 }
 
 /// Used by the proxy helper: the saved password of the proxy.
@@ -319,7 +384,7 @@ mod tests {
             ..Default::default()
         };
         let totp = crate::totp::Totp::new("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "", "", "");
-        let offer = Offer::new(&session, None, None, totp).unwrap();
+        let offer = Offer::new(&session, None, None, totp, false).unwrap();
         let var = |name: &str| {
             let (_, value) = offer.envs().iter().find(|(n, _)| n == name).unwrap();
             value.clone()
@@ -346,6 +411,7 @@ mod tests {
             Some(Zeroizing::new("secret".into())),
             Some(Zeroizing::new("proxy secret".into())),
             None,
+            false,
         )
         .unwrap();
         let var = |name: &str| {
