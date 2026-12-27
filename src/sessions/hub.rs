@@ -367,7 +367,7 @@ impl App {
                 let gap = th.card_gap;
                 ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
                 if self.hub.grid {
-                    let width = ui.available_width();
+                    let width = (ui.available_width() - 2.0).max(th.card_min_width);
                     let cols =
                         (((width + gap) / (th.card_min_width + gap)).floor() as usize).max(1);
                     let card_w = (width - gap * (cols as f32 - 1.0)) / cols as f32;
@@ -476,26 +476,57 @@ impl App {
                     }
                 };
                 if grid {
+                    // Everything stays inside the card's fixed width: long
+                    // text is cut with "…", the buttons wrap to the next line.
                     ui.horizontal(|ui| {
-                        dot(ui);
-                        name(ui);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             chip(ui, &label, badge_color(ui, &label), 4.0);
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    dot(ui);
+                                    if s.favorite {
+                                        ui.label(
+                                            RichText::new("★")
+                                                .color(Color32::from_rgb(0xe8, 0xa3, 0x17)),
+                                        );
+                                    }
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&s.name).size(th.name_size).strong(),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
+                            );
                         });
                     });
-                    ui.label(
-                        RichText::new(address(&s))
-                            .monospace()
-                            .size(th.host_size)
-                            .color(weak),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(address(&s))
+                                .monospace()
+                                .size(th.host_size)
+                                .color(weak),
+                        )
+                        .truncate(),
                     );
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&s.folder).color(weak).size(th.host_size));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             tags(ui);
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&s.folder).color(weak).size(th.host_size),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
+                            );
                         });
                     });
-                    ui.horizontal(|ui| buttons(self, ui, actions));
+                    ui.horizontal_wrapped(|ui| buttons(self, ui, actions));
                 } else {
                     ui.horizontal(|ui| {
                         dot(ui);
