@@ -318,23 +318,54 @@ impl App {
         let mut quit = false;
         let folders = self.store.all_folders();
         // The default modal frame uses the narrow menu margin; dialogs need air.
-        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(14));
+        let margin = if matches!(dialog, Dialog::Options(_) | Dialog::About) {
+            0
+        } else {
+            14
+        };
+        let mut frame =
+            egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(margin));
+        if matches!(dialog, Dialog::CloseTab(_)) {
+            // Soft Nord card for the close-tab confirmation.
+            frame = frame
+                .fill(egui::Color32::from_rgb(0x3b, 0x42, 0x52))
+                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x4c, 0x56, 0x6a)))
+                .corner_radius(egui::CornerRadius::same(20))
+                .inner_margin(egui::Margin::same(28))
+                .shadow(egui::Shadow {
+                    offset: [0, 18],
+                    blur: 52,
+                    spread: 0,
+                    color: egui::Color32::from_black_alpha(150),
+                });
+        }
         // A stable id keeps the window's size memory, and the area is kept on screen
         // (a dialog taller than the window used to slide up above the top edge).
         let modal = egui::Modal::new(egui::Id::unique("dialog"))
             .frame(frame)
-            .area(
+            .area(if let Dialog::Options(state) = &dialog {
+                // Options can be dragged by its title bar.
+                egui::Area::new(egui::Id::unique("options dialog"))
+                    .kind(egui::UiKind::Modal)
+                    .order(egui::Order::Foreground)
+                    .pivot(egui::Align2::CENTER_CENTER)
+                    .fixed_pos(ctx.content_rect().center() + state.offset)
+                    .constrain(true)
+                    .constrain_to(ctx.content_rect())
+            } else {
                 egui::Modal::default_area(egui::Id::unique("dialog"))
                     .constrain(true)
-                    .constrain_to(ctx.content_rect()),
-            )
+                    .constrain_to(ctx.content_rect())
+            })
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Options(_)) {
-                    930.0
+                    (ctx.content_rect().width() - 40.0).clamp(760.0, 1040.0)
                 } else if matches!(dialog, Dialog::Edit { .. }) {
                     (ctx.content_rect().width() - 60.0).clamp(520.0, 900.0)
                 } else if matches!(dialog, Dialog::Color { .. }) {
                     540.0
+                } else if matches!(dialog, Dialog::CloseTab(_)) {
+                    524.0
                 } else {
                     390.0
                 });
@@ -774,6 +805,40 @@ let (ssh, serial, local) =
                                 }
                             }
 
+                            if draft.is_ssh() {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized([110.0, 18.0], egui::Label::new(crate::lang::tr("Escalation")));
+                                    egui::ComboBox::from_id_salt("escalation")
+                                        .selected_text(crate::lang::tr(
+                                            crate::escalate::KINDS
+                                                .iter()
+                                                .find(|(k, _)| *k == draft.escalation)
+                                                .map_or("sudo", |(_, n)| n),
+                                        ))
+                                        .show_ui(ui, |ui| {
+                                            for (key, name) in crate::escalate::KINDS {
+                                                ui.selectable_value(
+                                                    &mut draft.escalation,
+                                                    key.to_string(),
+                                                    crate::lang::tr(name),
+                                                );
+                                            }
+                                        });
+                                    if draft.escalation == "custom" {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut draft.escalation_prompt)
+                                                .desired_width(f32::INFINITY)
+                                                .hint_text(crate::lang::tr("text of its password prompt")),
+                                        );
+                                    }
+                                })
+                                .response
+                                .on_hover_text(crate::lang::tr(
+                                    "The tool that asks for a password after login. A banner offers the \
+                                     KeePass password: the custom field \"sudo\" (\"root\" for su) of the \
+                                     entry, else its login password. Sent only when you press the button.",
+                                ));
+                            }
                             if draft.is_ssh() || draft.is_serial() {
                                 crate::menu::check(ui,
                                     &mut draft.anti_idle,
@@ -1426,13 +1491,70 @@ let (ssh, serial, local) =
                         });
                     }
                     Dialog::CloseTab(id) => {
-                        ui.label(crate::lang::tr("The tab is still connected or transferring. Close it?"));
-                        ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Close Tab")).clicked() {
+                        let yellow = egui::Color32::from_rgb(0xeb, 0xcb, 0x8b);
+                        let red = egui::Color32::from_rgb(0xbf, 0x61, 0x6a);
+                        ui.horizontal_top(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(80.0, 80.0), egui::Sense::hover());
+                            let c = rect.center();
+                            let p = ui.painter();
+                            p.circle_filled(c, 40.0, egui::Color32::from_rgb(0x43, 0x4a, 0x55));
+                            p.circle_filled(c, 31.0, egui::Color32::from_rgb(0x52, 0x50, 0x3f));
+                            p.add(egui::Shape::convex_polygon(
+                                vec![
+                                    c + egui::vec2(0.0, -17.0),
+                                    c + egui::vec2(17.0, 13.0),
+                                    c + egui::vec2(-17.0, 13.0),
+                                ],
+                                yellow,
+                                egui::Stroke::NONE,
+                            ));
+                            let dark = egui::Color32::from_rgb(0x52, 0x50, 0x3f);
+                            p.rect_filled(
+                                egui::Rect::from_center_size(c + egui::vec2(0.0, -1.5), egui::vec2(3.6, 11.0)),
+                                1.0,
+                                dark,
+                            );
+                            p.circle_filled(c + egui::vec2(0.0, 8.2), 2.0, dark);
+                            ui.add_space(10.0);
+                            ui.vertical(|ui| {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    egui::RichText::new(crate::lang::tr("Close this tab?"))
+                                        .size(20.0)
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(0xec, 0xef, 0xf4)),
+                                );
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(crate::lang::tr(
+                                        "The tab is still connected or transferring.\nClosing it ends the session and stops any running transfers.",
+                                    ))
+                                    .color(egui::Color32::from_rgb(0xaa, 0xb3, 0xc5)),
+                                );
+                            });
+                        });
+                        ui.add_space(14.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let close = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new(crate::lang::tr("Close Tab")).strong().color(egui::Color32::WHITE),
+                                )
+                                .fill(red)
+                                .corner_radius(12.0)
+                                .min_size(egui::vec2(150.0, 44.0)),
+                            );
+                            if close.clicked() {
                                 self.close_tab(*id);
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            let cancel = ui.add(
+                                egui::Button::new(crate::lang::tr("Cancel"))
+                                    .fill(egui::Color32::from_rgb(0x43, 0x4c, 0x5e))
+                                    .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x5b, 0x66, 0x7c)))
+                                    .corner_radius(12.0)
+                                    .min_size(egui::vec2(150.0, 44.0)),
+                            );
+                            if cancel.clicked() {
                                 keep = false;
                             }
                         });
@@ -2013,15 +2135,7 @@ let (ssh, serial, local) =
                         keep = self.options_ui(ui, state);
                     }
                     Dialog::About => {
-                        ui.heading(concat!("xTemir ", env!("CARGO_PKG_VERSION")));
-                        ui.label(crate::lang::tr("Tabbed SSH session manager. PolyForm Noncommercial 1.0.0."));
-                        ui.label(
-                            crate::lang::tr("No telemetry. Passwords are saved only in your KeePass database."),
-                        );
-                        ui.label(format!("Sessions file: {}", self.path.display()));
-                        if ui.button(crate::lang::tr("OK")).clicked() {
-                            keep = false;
-                        }
+                        keep = self.about_ui(ui);
                     }
                 }
             });
@@ -2070,7 +2184,11 @@ let (ssh, serial, local) =
     }
 
     /// Saves a newly typed password and links the session to it.
-    fn save_password(&mut self, session: &mut Session, password: &str) -> anyhow::Result<()> {
+    pub(crate) fn save_password(
+        &mut self,
+        session: &mut Session,
+        password: &str,
+    ) -> anyhow::Result<()> {
         if password.is_empty() {
             return Ok(());
         }
@@ -2079,7 +2197,11 @@ let (ssh, serial, local) =
             .keepass
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("Unlock the KeePass database first."))?;
-        let scheme = if session.is_ssh() { "ssh" } else { &session.protocol };
+        let scheme = if session.is_ssh() {
+            "ssh"
+        } else {
+            &session.protocol
+        };
         let url = format!("{scheme}://{}:{}", session.host, session.port);
         session.keepass_entry = keepass.store(
             &session.keepass_entry,

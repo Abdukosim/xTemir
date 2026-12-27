@@ -64,9 +64,18 @@ pub fn profile_env(profile: &RdpProfile) -> Vec<(String, String)> {
     vec![
         ("XTEMIR_RDP_SPEED".into(), spec.speed.to_string()),
         ("XTEMIR_RDP_FX".into(), spec.bits.to_string()),
-        ("XTEMIR_RDP_CLIP".into(), u8::from(profile.clipboard).to_string()),
-        ("XTEMIR_RDP_DRIVE".into(), profile.shared_folder().unwrap_or_default()),
-        ("XTEMIR_RDP_PRINTER".into(), u8::from(profile.printer).to_string()),
+        (
+            "XTEMIR_RDP_CLIP".into(),
+            u8::from(profile.clipboard).to_string(),
+        ),
+        (
+            "XTEMIR_RDP_DRIVE".into(),
+            profile.shared_folder().unwrap_or_default(),
+        ),
+        (
+            "XTEMIR_RDP_PRINTER".into(),
+            u8::from(profile.printer).to_string(),
+        ),
     ]
 }
 
@@ -252,7 +261,10 @@ pub fn get(pid: u32) -> Option<Arc<Frames>> {
 }
 
 pub fn register(pid: u32, frames: Arc<Frames>) {
-    log(&format!("pid {pid}: registered, waiting for {}", frames.addr));
+    log(&format!(
+        "pid {pid}: registered, waiting for {}",
+        frames.addr
+    ));
     lock(registry()).insert(pid, frames);
 }
 
@@ -318,7 +330,12 @@ impl Frames {
     /// What the tool bar shows: the host label (`name (address)`), its
     /// environment tag and the speed profile saved for it.
     pub fn configure(&self, host: String, env: Option<Env>, profile: RdpProfile, rdp: bool) {
-        *lock(&self.cfg) = Some(BarCfg { host, env, profile, rdp });
+        *lock(&self.cfg) = Some(BarCfg {
+            host,
+            env,
+            profile,
+            rdp,
+        });
     }
 
     pub fn env(&self) -> String {
@@ -406,7 +423,8 @@ impl Frames {
                     }
                     for row in 0..h {
                         let dst = ((y + row) * fw + x) * 4;
-                        s.fb[dst..dst + w * 4].copy_from_slice(&data[row * w * 4..(row + 1) * w * 4]);
+                        s.fb[dst..dst + w * 4]
+                            .copy_from_slice(&data[row * w * 4..(row + 1) * w * 4]);
                     }
                     s.dirty.add((x, y, x + w, y + h));
                     px = w * h;
@@ -508,7 +526,13 @@ impl Frames {
         let mut view = lock(&self.view);
         let (status, ended, need_password, size, connected) = {
             let s = lock(&self.shared);
-            (s.status.clone(), s.ended.clone(), s.need_password, s.size, s.connected)
+            (
+                s.status.clone(),
+                s.ended.clone(),
+                s.need_password,
+                s.size,
+                s.connected,
+            )
         };
         // Full Screen only lasts while the picture (with its tool bar, the way
         // out) is shown: after the connection ends the panels come back.
@@ -578,7 +602,11 @@ impl Frames {
         let (mut up_px, up_rects) = (0usize, parts.len() + usize::from(full.is_some()));
         if let Some(img) = full {
             up_px += img.pixels().len();
-            view.texture = Some(ui.ctx().load_texture("remote-desktop", img, TextureOptions::LINEAR));
+            view.texture = Some(ui.ctx().load_texture(
+                "remote-desktop",
+                img,
+                TextureOptions::LINEAR,
+            ));
         }
         for (pos, img) in parts {
             up_px += img.pixels().len();
@@ -619,7 +647,9 @@ impl Frames {
         // A VNC picture larger than the tab (a fixed zoom, or the server kept
         // its size) is shrunk to fit instead of cropped to its middle: the
         // cursor must be able to reach every edge, the taskbar included.
-        let scale = bar_scale.percent().map_or(fit, |f| if is_rdp { f / ppp } else { (f / ppp).min(fit) });
+        let scale = bar_scale
+            .percent()
+            .map_or(fit, |f| if is_rdp { f / ppp } else { (f / ppp).min(fit) });
         // Fit to Window without "Keep Aspect Ratio" fills the tab.
         let stretch = bar_scale == Scale::Fit && !keep_aspect;
         // The remote desktop follows the size of the tab (Fit and Full Screen):
@@ -634,7 +664,9 @@ impl Frames {
                 view.want_since = Some(now);
             }
             if want != view.asked {
-                let settled = view.want_since.is_some_and(|t| now.duration_since(t) >= Duration::from_millis(350));
+                let settled = view
+                    .want_since
+                    .is_some_and(|t| now.duration_since(t) >= Duration::from_millis(350));
                 if settled {
                     view.asked = want;
                     if want != (size.0 as u16, size.1 as u16) {
@@ -652,7 +684,10 @@ impl Frames {
         let shown = if stretch {
             avail.size()
         } else {
-            vec2((w * scale).min(avail.width()), (h * scale).min(avail.height()))
+            vec2(
+                (w * scale).min(avail.width()),
+                (h * scale).min(avail.height()),
+            )
         };
         let rect = egui::Rect::from_center_size(avail.center(), shown);
         let uv = egui::Rect::from_center_size(
@@ -660,7 +695,10 @@ impl Frames {
             if stretch {
                 vec2(1.0, 1.0)
             } else {
-                vec2((shown.x / (w * scale)).min(1.0), (shown.y / (h * scale)).min(1.0))
+                vec2(
+                    (shown.x / (w * scale)).min(1.0),
+                    (shown.y / (h * scale)).min(1.0),
+                )
             },
         );
         view.uv = Some(uv);
@@ -723,7 +761,14 @@ impl Frames {
                     },
                 );
             });
-            self.forward(ui, rect, uv, size, &mut view, covered.as_deref().unwrap_or(&[]));
+            self.forward(
+                ui,
+                rect,
+                uv,
+                size,
+                &mut view,
+                covered.as_deref().unwrap_or(&[]),
+            );
         } else if view.had_focus {
             self.send(18, &[]);
             view.mods = 0;
@@ -752,7 +797,10 @@ impl Frames {
         let dir = directories::UserDirs::new()
             .and_then(|d| d.picture_dir().map(|p| p.to_path_buf()))
             .unwrap_or_else(std::env::temp_dir);
-        let name = format!("xTemir-rdp-{}.png", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+        let name = format!(
+            "xTemir-rdp-{}.png",
+            chrono::Local::now().format("%Y%m%d-%H%M%S")
+        );
         let path = dir.join(name);
         image::save_buffer(&path, &fb, w, h, image::ColorType::Rgba8).map_err(|e| e.to_string())?;
         Ok(path.display().to_string())
@@ -797,16 +845,27 @@ impl Frames {
             .collect();
         let mut text_sent = false;
         // Many moves in one frame: only the last one matters.
-        let last_move = events.iter().rposition(|e| matches!(e, Event::PointerMoved(_)));
+        let last_move = events
+            .iter()
+            .rposition(|e| matches!(e, Event::PointerMoved(_)));
         for (n, ev) in events.into_iter().enumerate() {
             match ev {
                 Event::PointerMoved(_) if Some(n) != last_move => {}
-                Event::Key { key, physical_key, pressed, repeat, .. } => {
+                Event::Key {
+                    key,
+                    physical_key,
+                    pressed,
+                    repeat,
+                    ..
+                } => {
                     if repeat && !pressed {
                         continue;
                     }
                     let name = physical_key.unwrap_or(key).name();
-                    if !typed.is_empty() && !mods.command && (name.chars().count() == 1 || name == "Space") {
+                    if !typed.is_empty()
+                        && !mods.command
+                        && (name.chars().count() == 1 || name == "Space")
+                    {
                         // A character key: the text says what was typed.
                         if pressed && !text_sent {
                             text_sent = true;
@@ -820,7 +879,12 @@ impl Frames {
                 Event::Cut => self.send_key(20, None, egui::Key::X.name()),
                 Event::Paste(_) => self.send_key(20, None, egui::Key::V.name()),
                 Event::PointerMoved(p) if rect.contains(p) && !over(p) => self.send(12, &remote(p)),
-                Event::PointerButton { pos, button, pressed, .. } if (rect.contains(pos) && !over(pos)) || !pressed => {
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    ..
+                } if (rect.contains(pos) && !over(pos)) || !pressed => {
                     let b = match button {
                         PointerButton::Primary => 0,
                         PointerButton::Secondary => 1,
@@ -831,7 +895,9 @@ impl Frames {
                     self.send(12, &remote(pos));
                     self.send(13, &[u8::from(pressed), b]);
                 }
-                Event::MouseWheel { delta, .. } if !ui.input(|i| i.pointer.hover_pos()).is_some_and(over) => {
+                Event::MouseWheel { delta, .. }
+                    if !ui.input(|i| i.pointer.hover_pos()).is_some_and(over) =>
+                {
                     for (vertical, d) in [(1u8, delta.y), (0u8, delta.x)] {
                         if d != 0.0 {
                             let units = (d.signum() * 120.0) as i16;
