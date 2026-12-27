@@ -341,6 +341,49 @@ impl Default for TagSettings {
     }
 }
 
+/// The Modern Hub module: on/off and what its tab shows.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HubSettings {
+    /// The Hub module is on (toolbar button and tab).
+    pub enabled: bool,
+    /// The Hub opens as cards (true) or as rows.
+    pub default_grid: bool,
+    /// The narrowest a card may get, in points (more cards per row when smaller).
+    pub card_min_width: f32,
+    /// The Sessions panel stays open beside the Hub tab.
+    pub panel_open: bool,
+    /// Cards and rows show the `user@host:port` line.
+    pub show_address: bool,
+    /// Cards and rows show the group (folder) of a session.
+    pub show_folder: bool,
+    /// Cards and rows show the tags.
+    pub show_tags: bool,
+    /// The protocol badge (SSH, RDP, ...).
+    pub show_badge: bool,
+    /// The SFTP button of cards and rows.
+    pub show_sftp: bool,
+    /// The group tree at the left of the Hub.
+    pub show_groups: bool,
+}
+
+impl Default for HubSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_grid: true,
+            card_min_width: 280.0,
+            panel_open: true,
+            show_address: true,
+            show_folder: true,
+            show_tags: true,
+            show_badge: true,
+            show_sftp: true,
+            show_groups: true,
+        }
+    }
+}
+
 /// How the Sessions panel lists the hosts.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -606,6 +649,7 @@ pub struct Settings {
     pub rekey_minutes: u32,
     pub tag_cfg: TagSettings,
     pub sessions_look: SessionsLook,
+    pub hub: HubSettings,
     /// Session name to the time (seconds since 1970) it was last opened.
     pub last_connected: std::collections::BTreeMap<String, u64>,
     /// Groups that were closed in the Sessions panel (when remembered).
@@ -763,6 +807,7 @@ impl Default for Settings {
             rekey_minutes: 60,
             tag_cfg: TagSettings::default(),
             sessions_look: SessionsLook::default(),
+            hub: HubSettings::default(),
             last_connected: Default::default(),
             closed_groups: Vec::new(),
             keepalive: 30,
