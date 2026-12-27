@@ -1551,6 +1551,7 @@ impl App {
         s.keepass_key_file = old.keepass_key_file;
         s.keepass_tag = old.keepass_tag;
         s.plugins_enabled = old.plugins_enabled;
+        s.sessions_enabled = old.sessions_enabled;
         s.quick_history = old.quick_history;
         s.last_connected = old.last_connected;
         s.language = old.language;
@@ -2444,6 +2445,39 @@ impl App {
         }
     }
 
+    /// The Sessions module, listed with the plugins: on/off, its theme file.
+    fn builtin_sessions_module(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::lang::tr;
+        let theme = crate::plugin::dir_of(&self.path)
+            .parent()
+            .map(|p| p.join(crate::sessions::theme::FILE))
+            .unwrap_or_else(|| std::path::PathBuf::from(crate::sessions::theme::FILE));
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                switch(ui, &mut self.settings.sessions_enabled, "");
+                ui.label(RichText::new(tr("Sessions")).strong());
+                helper(ui, tr("built-in module"));
+            });
+            helper(
+                ui,
+                tr("The hosts panel and the Hub tab. Its look is in sessions_theme.toml."),
+            );
+            ui.horizontal(|ui| {
+                if ui.button(tr("Open theme file")).clicked() {
+                    let _ = crate::sftp_view::open_default(&theme);
+                }
+                if ui.button(tr("Reset theme")).clicked() {
+                    let _ = std::fs::write(
+                        &theme,
+                        include_str!("sessions/default_theme.toml"),
+                    );
+                }
+                helper(ui, &theme.display().to_string());
+            });
+        });
+    }
+
     fn page_plugins(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Plugins"));
         let dir = crate::plugin::dir_of(&self.path);
@@ -2526,6 +2560,8 @@ impl App {
         for problem in &self.plugin_problems {
             ui.colored_label(ui.visuals().error_fg_color, problem);
         }
+        ui.add_space(4.0);
+        self.builtin_sessions_module(ui);
         ui.add_space(4.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {

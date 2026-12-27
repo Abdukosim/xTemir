@@ -641,6 +641,8 @@ pub struct Settings {
     pub snippets: Vec<Snippet>,
     /// Protocols of the plugins that are switched on.
     pub plugins_enabled: Vec<String>,
+    /// The built-in Sessions module (panel and hub); on by default.
+    pub sessions_enabled: bool,
     /// Program of local terminals; empty = cmd.exe on Windows, `$SHELL` elsewhere.
     pub local_shell: String,
     /// Key that starts a pane command, like tmux: `ctrl+b`, `ctrl+a`, `ctrl+space` or `off`.
@@ -780,6 +782,7 @@ impl Default for Settings {
             gateways: Vec::new(),
             snippets: Vec::new(),
             plugins_enabled: Vec::new(),
+            sessions_enabled: true,
             local_shell: String::new(),
             pane_prefix: "ctrl+b".into(),
             keepass_tag: "xTemir".into(),
