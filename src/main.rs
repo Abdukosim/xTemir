@@ -40,6 +40,7 @@ mod sftp_view;
 mod ssh;
 mod sshconfig;
 mod tabcolor;
+mod tabstyle;
 mod terminal;
 mod theme;
 mod totp;

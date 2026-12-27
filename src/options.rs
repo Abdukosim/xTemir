@@ -35,6 +35,8 @@ pub enum Page {
     Appearance,
     /// Where the tab bar and the Session Manager are.
     Layout,
+    /// Looks of the tab bar module.
+    TabBar,
     Tags,
     SessionsPanel,
     Logging,
@@ -73,6 +75,7 @@ const TREE: [Group; 8] = [
         &[
             (Page::Appearance, "Theme and colors"),
             (Page::Layout, "Tabs and panels"),
+            (Page::TabBar, "Tab bar"),
             (Page::Icons, "Icons"),
         ],
     ),
@@ -1419,6 +1422,7 @@ impl App {
                                         Page::General => self.page_general(ui),
                                         Page::Audit => self.page_audit(ui),
                                         Page::Layout => self.page_layout(ui),
+                                        Page::TabBar => self.page_tabbar(ui),
                                         Page::Logging => self.page_logging(ui),
                                         Page::SshOptions => self.page_ssh(ui),
                                         Page::SshKex => self.page_kex(ui),
@@ -2480,6 +2484,22 @@ impl App {
     }
 
     /// The Modern Hub module, listed with the plugins: on/off and its settings.
+    fn builtin_tabbar_module(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::lang::tr;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                switch(ui, &mut self.settings.tabbar.enabled, "");
+                ui.label(RichText::new(tr("Tab bar")).strong());
+                helper(ui, tr("built-in module"));
+            });
+            helper(
+                ui,
+                tr("Five tab looks, protocol labels and own colours (tabs_theme.toml). Settings: Window > Tab bar."),
+            );
+        });
+    }
+
     fn builtin_hub_module(&mut self, ui: &mut egui::Ui) {
         let tr = crate::lang::tr;
         let theme = crate::plugin::dir_of(&self.path)
@@ -2618,6 +2638,8 @@ impl App {
         self.builtin_sessions_module(ui);
         ui.add_space(4.0);
         self.builtin_hub_module(ui);
+        ui.add_space(4.0);
+        self.builtin_tabbar_module(ui);
         ui.add_space(4.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
@@ -3668,6 +3690,122 @@ impl App {
             });
         }
         card_end(card, outer);
+    }
+
+    /// The tab bar module: looks, and the colours file beside them.
+    fn page_tabbar(&mut self, ui: &mut egui::Ui) {
+        use crate::tabstyle::*;
+        page_title(ui, &crate::lang::tr("Tab bar"));
+        crate::menu::check(
+            ui,
+            &mut self.settings.tabbar.enabled,
+            crate::lang::tr("Switch the tab bar module on (also in Plugins)"),
+        );
+        if !self.settings.tabbar.enabled {
+            ui.weak(crate::lang::tr("Off: tabs have the plain look."));
+            return;
+        }
+        ui.add_space(6.0);
+        fn pick<T: Copy + PartialEq + 'static>(
+            ui: &mut egui::Ui,
+            label: &str,
+            value: &mut T,
+            all: &'static [T],
+            name: fn(T) -> &'static str,
+        ) {
+            ui.horizontal(|ui| {
+                ui.add_sized([150.0, 20.0], egui::Label::new(crate::lang::tr(label)));
+                egui::ComboBox::from_id_salt(label)
+                    .width(210.0)
+                    .selected_text(crate::lang::tr(name(*value)))
+                    .show_ui(ui, |ui| {
+                        for v in all {
+                            ui.selectable_value(value, *v, crate::lang::tr(name(*v)));
+                        }
+                    });
+            });
+        }
+        ui.label(RichText::new(crate::lang::tr("Look")).strong());
+        let t = &mut self.settings.tabbar;
+        pick(ui, "Style", &mut t.look, Look::ALL, Look::name);
+        pick(ui, "Height", &mut t.height, Height::ALL, Height::name);
+        pick(ui, "Protocol label", &mut t.proto, Proto::ALL, Proto::name);
+        pick(ui, "PROD mark", &mut t.prod, Prod::ALL, Prod::name);
+        pick(ui, "Close button", &mut t.close, Close::ALL, Close::name);
+        pick(ui, "Tab width", &mut t.width, Width::ALL, Width::name);
+        match t.width {
+            Width::Fixed => {
+                ui.horizontal(|ui| {
+                    ui.label(crate::lang::tr("Width"));
+                    ui.add(egui::Slider::new(&mut t.fixed_width, 100.0..=400.0).suffix(" px"));
+                });
+            }
+            Width::Range => {
+                ui.horizontal(|ui| {
+                    ui.label(crate::lang::tr("Minimum"));
+                    ui.add(egui::Slider::new(&mut t.min_width, 60.0..=300.0).suffix(" px"));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(crate::lang::tr("Maximum"));
+                    ui.add(egui::Slider::new(&mut t.max_width, 120.0..=600.0).suffix(" px"));
+                });
+                t.max_width = t.max_width.max(t.min_width + 20.0);
+            }
+            Width::Auto => {}
+        }
+        crate::menu::check(
+            ui,
+            &mut t.host_dot,
+            crate::lang::tr("Status dot on tabs (a colour dot of the protocol replaces it)"),
+        );
+        {
+            let mut own = crate::tabcolor::parse(&t.accent).is_some();
+            let mut color = crate::tabcolor::parse(&t.accent).unwrap_or(self.tab_theme.accent);
+            ui.horizontal(|ui| {
+                ui.label(crate::lang::tr("Accent"));
+                let was = own;
+                crate::menu::check(ui, &mut own, crate::lang::tr("Own"));
+                let changed = ui.color_edit_button_srgba(&mut color).changed();
+                if changed || own != was {
+                    t.accent = if own {
+                        crate::tabcolor::hex(color)
+                    } else {
+                        String::new()
+                    };
+                }
+                ui.weak(crate::lang::tr("Off: the accent of tabs_theme.toml"));
+            });
+        }
+        if ui.small_button(crate::lang::tr("Reset the look")).clicked() {
+            let enabled = t.enabled;
+            *t = TabBarSettings::default();
+            t.enabled = enabled;
+        }
+        ui.add_space(10.0);
+        ui.label(RichText::new(crate::lang::tr("Colours (tabs_theme.toml)")).strong());
+        ui.label(crate::lang::tr(
+            "The colours of the tabs are in their own file. Edit it in any editor, then press Reload.",
+        ));
+        let file = theme_path(&self.path);
+        ui.weak(file.display().to_string());
+        ui.horizontal(|ui| {
+            if ui.button(crate::lang::tr("Reload")).clicked() {
+                self.reload_tab_theme();
+            }
+            if ui.button(crate::lang::tr("Open the file")).clicked() {
+                if !file.exists() {
+                    let _ = std::fs::write(&file, template());
+                }
+                let _ = crate::sftp_view::open_default(&file);
+            }
+            if ui.button(crate::lang::tr("Reset the colours")).clicked() {
+                let _ = std::fs::write(&file, template());
+                self.reload_tab_theme();
+            }
+        });
+        if let Some(problem) = &self.tab_theme_problem {
+            ui.colored_label(ui.visuals().error_fg_color, problem);
+        }
     }
 
     /// The icon in the Windows tray (the choices only matter there).
