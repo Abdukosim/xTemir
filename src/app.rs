@@ -3967,6 +3967,17 @@ impl App {
                                         {
                                             continue;
                                         }
+                                        // With the tab bar module on, the alert tag
+                                        // (PROD) is drawn once, by its own setting.
+                                        if on
+                                            && alerts[i].is_some()
+                                            && tab
+                                                .session
+                                                .alert_tag()
+                                                .is_some_and(|a| a.name.eq_ignore_ascii_case(&tag))
+                                        {
+                                            continue;
+                                        }
                                         let look = crate::config::tag_look(&tag, true);
                                         let c = look.border.gamma_multiply(look.opacity);
                                         let stroke = if self.settings.tag_cfg.tab_border {
