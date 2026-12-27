@@ -5434,6 +5434,7 @@ impl eframe::App for App {
             }
         };
         if rdp_full {
+        } else if !self.settings.sessions_enabled {
         } else if self.show_manager && self.settings.sidebar_pinned {
             self.sessions_panel(ui, &mut actions);
         } else if self.show_manager {
