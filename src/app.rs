@@ -2938,6 +2938,7 @@ impl App {
                     "Disconnect" => "Stop",
                     "Open SFTP" => "Folder",
                     "Lock (Ctrl+Shift+L)" => "Lock",
+                    "Modern Hub" => "Hub",
                     "Global Options" => "Settings",
                     "Key generator" => "Key",
                     _ => "",
@@ -3092,6 +3093,15 @@ impl App {
             {
                 actions.push(Action::Files(session));
             }
+            if tool(ui, "▦", sky, size, "Modern Hub", true) {
+                actions.push(Action::Hub);
+            }
+            if tool(ui, "🔑", gray, size, "Key generator", true) {
+                actions.push(Action::Options(Page::Tools));
+            }
+            if tool(ui, "⚙", gray, size, "Global Options", true) {
+                actions.push(Action::Options(Page::Credentials));
+            }
             // The drawn padlock is the line icon; other styles have a picture.
             let lock_tip = "Lock (Ctrl+Shift+L)";
             let locked = if !crate::iconset::is_plain(&icons.style)
@@ -3103,12 +3113,6 @@ impl App {
             };
             if locked {
                 actions.push(Action::Lock);
-            }
-            if tool(ui, "🔑", gray, size, "Key generator", true) {
-                actions.push(Action::Options(Page::Tools));
-            }
-            if tool(ui, "⚙", gray, size, "Global Options", true) {
-                actions.push(Action::Options(Page::Credentials));
             }
             ui.add_space(8.0);
             self.host_box(ui, actions);
@@ -5569,6 +5573,11 @@ fn outline_icon(p: &egui::Painter, c: egui::Pos2, tip: &str, color: Color32) {
         "Lock (Ctrl+Shift+L)" => {
             boxr(-6.0, -1.0, 6.0, 7.0, 2.0);
             p.circle_stroke(pt(0.0, -3.5), 3.5, st);
+        }
+        "Modern Hub" => {
+            for (x, y) in [(-7.0, -7.0), (1.0, -7.0), (-7.0, 1.0), (1.0, 1.0)] {
+                boxr(x, y, x + 6.0, y + 6.0, 1.5);
+            }
         }
         "Key generator" => {
             p.circle_stroke(pt(-4.5, 2.5), 3.5, st);
