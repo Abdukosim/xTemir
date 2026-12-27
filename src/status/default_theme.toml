@@ -13,7 +13,7 @@
 # Built in: cpu, memory, disk, net, temp, load, uptime
 # Your own commands go in [[custom]] below and are added after these.
 metrics = ["cpu", "memory", "disk", "net", "temp", "load", "uptime"]
-visible = 5           # how many show at once; the rest sit behind "+N more"
+visible = 6           # how many show at once; the rest sit behind "+N more"
 graphs = true         # small history graphs under CPU and Net
 history = 60          # points kept for the graphs (about history x interval seconds)
 network_disks = true  # list NFS/SMB/sshfs mounts in the "more" part (never in Disk)

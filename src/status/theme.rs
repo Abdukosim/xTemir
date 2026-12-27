@@ -56,7 +56,7 @@ impl Default for General {
     fn default() -> Self {
         Self {
             metrics: BUILTIN.iter().map(|s| s.to_string()).collect(),
-            visible: 5,
+            visible: 6,
             graphs: true,
             history: 60,
             network_disks: true,
