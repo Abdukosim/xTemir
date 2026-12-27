@@ -28,13 +28,13 @@ pub fn field_bg(ui: &Ui) -> Color32 {
     } else {
         Color32::WHITE
     };
-    v.faint_bg_color.lerp_to_gamma(towards, 0.45)
+    v.faint_bg_color.lerp_to_gamma(towards, 0.35)
 }
 
 /// A border you can see on every theme (a share of the text colour).
 pub fn field_stroke(ui: &Ui) -> Color32 {
     let v = ui.visuals();
-    v.faint_bg_color.lerp_to_gamma(v.text_color(), 0.42)
+    v.faint_bg_color.lerp_to_gamma(v.text_color(), 0.2)
 }
 
 /// A flat ON/OFF switch (56 x 22) followed by its text, like the mockup;
@@ -77,7 +77,7 @@ pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Respons
     let p = ui.painter();
     p.rect(
         track,
-        CornerRadius::same(4),
+        CornerRadius::same(6),
         fill.gamma_multiply(fade),
         Stroke::new(1.0, line.gamma_multiply(fade)),
         egui::StrokeKind::Inside,
@@ -87,10 +87,17 @@ pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Respons
         egui::pos2(track.left() + 3.0 + 32.0 * t, track.top() + 3.0),
         vec2(18.0, 16.0),
     );
+    // White on the accent; a soft tone of the text when off, so it does not glare.
+    let thumb_fill = if *value {
+        Color32::WHITE
+    } else {
+        ui.visuals().weak_text_color().lerp_to_gamma(Color32::WHITE, 0.55)
+    };
+    let p = ui.painter();
     p.rect(
         thumb,
-        CornerRadius::same(2),
-        Color32::WHITE.gamma_multiply(fade),
+        CornerRadius::same(4),
+        thumb_fill.gamma_multiply(fade),
         Stroke::new(1.0, Color32::from_black_alpha(26)),
         egui::StrokeKind::Inside,
     );
@@ -165,9 +172,9 @@ pub fn seg<T: PartialEq>(
     }
     let p = ui.painter();
     if on {
-        p.rect_filled(rect, 4.0, acc);
+        p.rect_filled(rect, 5.0, acc);
     } else if response.hovered() {
-        p.rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+        p.rect_filled(rect, 5.0, ui.visuals().widgets.hovered.weak_bg_fill);
     }
     let color = if on {
         on_acc
