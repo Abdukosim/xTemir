@@ -11,7 +11,7 @@ const ON_ACCENT: Color32 = Color32::from_rgb(0x1f, 0x1c, 0x19);
 
 /// The logo as a texture, made once.
 fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let id = egui::Id::new("about logo");
+    let id = egui::Id::unique("about logo");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(t);
     }
@@ -34,7 +34,7 @@ impl App {
         let (accent, line) = (skin.accent, skin.line);
         let weak = ui.visuals().weak_text_color();
         let strong = ui.visuals().strong_text_color();
-        let license_id = egui::Id::new("about license");
+        let license_id = egui::Id::unique("about license");
         let mut license: bool = ui.data(|d| d.get_temp(license_id)).unwrap_or(false);
 
         let (rect, _) = ui.allocate_exact_size(SIZE, Sense::hover());

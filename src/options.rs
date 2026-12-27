@@ -1542,27 +1542,6 @@ impl App {
         keep
     }
 
-    /// Puts the program settings back to the defaults. The lists you made
-    /// (proxies, servers, snippets, bookmarks) and the KeePass paths stay.
-    fn reset_settings(&mut self) {
-        let old = std::mem::take(&mut self.settings);
-        let s = &mut self.settings;
-        s.proxies = old.proxies;
-        s.gateways = old.gateways;
-        s.snippets = old.snippets;
-        s.sftp_bookmarks = old.sftp_bookmarks;
-        s.keepass_database = old.keepass_database;
-        s.keepass_key_file = old.keepass_key_file;
-        s.keepass_tag = old.keepass_tag;
-        s.plugins_enabled = old.plugins_enabled;
-        s.sessions_enabled = old.sessions_enabled;
-        s.hub = old.hub;
-        s.quick_history = old.quick_history;
-        s.last_connected = old.last_connected;
-        s.language = old.language;
-        self.save_settings();
-    }
-
     fn page_paths(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Configuration Paths"));
         let sessions = self.path.display().to_string();
