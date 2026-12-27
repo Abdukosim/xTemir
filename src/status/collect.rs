@@ -1,6 +1,6 @@
 //! Reads the state of a server: what the data looks like, how the SSH reader
 //! turns the output of a small shell loop into it, and the shared box the
-//! banner reads from. The Zabbix reader fills the same box (see `zabbix`).
+//! banner reads from.
 
 use eframe::egui;
 use std::collections::VecDeque;
@@ -45,6 +45,8 @@ impl Mount {
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Snapshot {
     pub cpu: Option<f32>,
+    /// Load of every core, in percent (empty when the server does not tell).
+    pub cores: Vec<f32>,
     pub cpus: Option<u32>,
     pub mem: Option<(u64, u64)>,
     pub swap: Option<(u64, u64)>,
@@ -95,6 +97,7 @@ impl Snapshot {
 pub struct Shared {
     pub snap: Option<Snapshot>,
     pub cpu_hist: VecDeque<f32>,
+    pub mem_hist: VecDeque<f32>,
     pub rx_hist: VecDeque<f32>,
     pub tx_hist: VecDeque<f32>,
     pub error: Option<String>,
@@ -121,6 +124,9 @@ pub fn publish(b: &Box_, snap: Snapshot, keep: usize) {
     let mut s = lock(b);
     if let Some(c) = snap.cpu {
         push(&mut s.cpu_hist, c, keep);
+    }
+    if let Some((u, t)) = snap.mem {
+        push(&mut s.mem_hist, u as f32 * 100.0 / t.max(1) as f32, keep);
     }
     if let Some((rx, tx)) = snap.net {
         push(&mut s.rx_hist, rx as f32, keep);
@@ -165,6 +171,7 @@ pub fn script(interval: u32, custom: &[String], virtual_disks: bool) -> String {
         r#"xt_sample() {{
 echo "@@B"
 echo "cpu=$(head -n1 /proc/stat)"
+grep '^cpu[0-9]' /proc/stat | sed 's/^cpu\([0-9]*\) /core\1=/'
 echo "up=$(cut -d' ' -f1 /proc/uptime)"
 echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"
 echo "ncpu=$(grep -c '^processor' /proc/cpuinfo)"
@@ -196,6 +203,7 @@ done
 #[derive(Default, Clone)]
 pub struct Prev {
     cpu: Option<(u64, u64)>,
+    cores: Vec<Option<(u64, u64)>>,
     net: Option<(u64, u64, f64)>,
 }
 
@@ -207,6 +215,7 @@ fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
 pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snapshot {
     let mut snap = Snapshot::default();
     let mut up_secs: Option<f64> = None;
+    let mut core_seen = false;
     let (mut mem_total, mut mem_avail, mut sw_total, mut sw_free) = (None, None, None, None);
     let mut net_now: Option<(u64, u64)> = None;
     for line in lines {
@@ -226,6 +235,36 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
                         snap.cpu = Some((busy as f64 * 100.0 / (total - pt) as f64) as f32);
                     }
                     prev.cpu = Some((total, idle));
+                }
+            }
+            _ if k.starts_with("core")
+                && k[4..].chars().all(|c| c.is_ascii_digit())
+                && k.len() > 4 =>
+            {
+                let Ok(i) = k[4..].parse::<usize>() else {
+                    continue;
+                };
+                if i >= 512 {
+                    continue;
+                }
+                let f: Vec<u64> = v.split_whitespace().filter_map(num).collect();
+                if f.len() >= 4 {
+                    let total: u64 = f.iter().take(8).sum();
+                    let idle = f[3] + f.get(4).copied().unwrap_or(0);
+                    if prev.cores.len() <= i {
+                        prev.cores.resize(i + 1, None);
+                    }
+                    if snap.cores.len() <= i {
+                        snap.cores.resize(i + 1, 0.0);
+                    }
+                    if let Some((pt, pi)) = prev.cores[i]
+                        && total > pt
+                    {
+                        let busy = (total - pt).saturating_sub(idle.saturating_sub(pi));
+                        snap.cores[i] = (busy as f64 * 100.0 / (total - pt) as f64) as f32;
+                        core_seen = true;
+                    }
+                    prev.cores[i] = Some((total, idle));
                 }
             }
             "up" => {
@@ -307,6 +346,10 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
             _ => {}
         }
     }
+    if !core_seen {
+        // The first reading has no rates yet.
+        snap.cores.clear();
+    }
     if let (Some(t), Some(a)) = (mem_total, mem_avail) {
         snap.mem = Some((t.saturating_sub(a) * 1024, t * 1024));
     }
@@ -360,10 +403,6 @@ impl Collector {
             key,
             _offer: offer,
         }
-    }
-
-    pub fn stop_flag(&self) -> Arc<AtomicBool> {
-        self.stop.clone()
     }
 
     /// Opens its own `ssh` connection (a second channel to the host, never
@@ -498,6 +537,8 @@ mod tests {
     fn block(cpu: &str, rx: u64, up: &str) -> Vec<String> {
         [
             format!("cpu={cpu}"),
+            format!("core0={cpu}"),
+            format!("core1={cpu}"),
             format!("up={up}"),
             "load=0.84 0.71 0.66".into(),
             "ncpu=8".into(),
@@ -531,6 +572,9 @@ mod tests {
             &mut prev,
         );
         assert!((b.cpu.unwrap() - 50.0).abs() < 0.1);
+        assert_eq!(b.cores.len(), 2);
+        assert!((b.cores[1] - 50.0).abs() < 0.1);
+        assert!(a.cores.is_empty());
         assert!((b.net.unwrap().0 - 1000.0).abs() < 0.1);
         assert_eq!(b.mem.unwrap().0, 24_000_000 * 1024);
         assert_eq!(b.load.unwrap()[0], 0.84);
@@ -595,6 +639,7 @@ mod tests {
             s.cpu.is_some() && s.net.is_some(),
             "second reading must have rates"
         );
+        assert!(!s.cores.is_empty(), "per-core load missing");
         assert!(!s.mounts.is_empty(), "no mounts read");
         assert_eq!(s.custom, vec![("Hi".to_string(), "hello x".to_string())]);
         eprintln!("{s:#?}");

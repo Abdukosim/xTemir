@@ -1,7 +1,6 @@
 //! Server status: a banner above the terminal of an SSH tab with CPU, memory,
 //! disk, network, temperature, load and uptime. It reads over its own `ssh`
-//! connection (a small shell loop that only reads /proc) or from the Zabbix
-//! API. What it shows and how it looks is in `status_theme.toml`.
+//! connection (a small shell loop that only reads /proc). What it shows and how it looks is in `status_theme.toml`.
 
 use std::collections::{HashSet, VecDeque};
 
@@ -15,35 +14,24 @@ use theme::{Level, StatusTheme};
 
 pub mod collect;
 pub mod theme;
-pub mod zabbix;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StatusSettings {
     /// The module is on (toolbar button and banner).
     pub enabled: bool,
-    /// `ssh` or `zabbix`.
-    pub source: String,
     /// Seconds between readings.
     pub interval: u32,
     /// The banner stays open on every SSH tab.
     pub pinned: bool,
-    pub zabbix_url: String,
-    pub zabbix_token: String,
-    /// Accept a self-signed certificate of the Zabbix server.
-    pub zabbix_insecure: bool,
 }
 
 impl Default for StatusSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            source: "ssh".into(),
             interval: 5,
             pinned: false,
-            zabbix_url: String::new(),
-            zabbix_token: String::new(),
-            zabbix_insecure: false,
         }
     }
 }
@@ -190,16 +178,8 @@ impl App {
             .map(|c| (c.label.clone(), c.command.clone()))
             .collect();
         let key = format!(
-            "{tab}|{}|{}|{}|{}|{}|{}|{}|{:?}|{}",
-            cfg.source,
-            cfg.interval,
-            theme.general.history,
-            cfg.zabbix_url,
-            cfg.zabbix_token.len(),
-            cfg.zabbix_insecure,
-            session.host,
-            custom,
-            theme.general.virtual_disks
+            "{tab}|{}|{}|{}|{:?}|{}",
+            cfg.interval, theme.general.history, session.host, custom, theme.general.virtual_disks
         );
         if let Some(run) = &self.status.run
             && run.tab == tab
@@ -212,29 +192,6 @@ impl App {
         let keep = theme.general.history;
         let virt = theme.general.virtual_disks;
         let interval = cfg.interval.clamp(2, 300);
-        if cfg.source == "zabbix" {
-            let col = Collector::new(key, shared.clone(), None);
-            if zabbix::endpoint(&cfg.zabbix_url).is_none() || cfg.zabbix_token.trim().is_empty() {
-                collect::lock(&shared).error =
-                    Some("Set the Zabbix address and token in Options".into());
-            } else {
-                zabbix::start(
-                    zabbix::Config {
-                        url: cfg.zabbix_url.clone(),
-                        token: cfg.zabbix_token.clone(),
-                        insecure: cfg.zabbix_insecure,
-                    },
-                    vec![session.name.clone(), session.host.clone()],
-                    interval,
-                    shared,
-                    col.stop_flag(),
-                    keep,
-                    ctx.clone(),
-                );
-            }
-            self.status.run = Some(Run { tab, col });
-            return;
-        }
         let routed = self.routed(&session);
         let Ok(eff) = self.effective(&routed) else {
             return;
@@ -362,9 +319,34 @@ fn arrow(ui: &mut egui::Ui, down: bool, color: Color32) {
     ));
 }
 
+/// One thin bar per core: 32+ cores get thinner bars, 64+ two rows.
+fn core_bars(ui: &mut egui::Ui, w: f32, h: f32, cores: &[f32], t: &StatusTheme) {
+    let (area, _) = ui.allocate_exact_size(egui::vec2(w, h), Sense::hover());
+    let rows = if cores.len() >= 64 { 2 } else { 1 };
+    let per_row = cores.len().div_ceil(rows);
+    let gap = if per_row > 32 { 1.0 } else { 2.0 };
+    let bw = ((w - gap * (per_row as f32 - 1.0)) / per_row as f32).clamp(1.5, 16.0);
+    let rh = (h - 3.0 * (rows as f32 - 1.0)) / rows as f32;
+    let track = ui.visuals().extreme_bg_color.gamma_multiply(0.6);
+    for (i, load) in cores.iter().enumerate() {
+        let (row, col) = (i / per_row, i % per_row);
+        let x = area.left() + col as f32 * (bw + gap);
+        let y = area.top() + row as f32 * (rh + 3.0);
+        let r = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(bw, rh));
+        ui.painter().rect_filled(r, 2.0, track);
+        let fh = (rh * load.clamp(0.0, 100.0) / 100.0).max(2.0);
+        let fill = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - fh), r.max);
+        ui.painter()
+            .rect_filled(fill, 2.0, t.color("cpu", t.level(*load)));
+        ui.interact(r, ui.make_persistent_id("cores").with(("core", i)), Sense::hover())
+            .on_hover_text(format!("core {i}: {load:.0}%"));
+    }
+}
+
 struct Data {
     snap: Option<Snapshot>,
     cpu: VecDeque<f32>,
+    mem: VecDeque<f32>,
     rx: VecDeque<f32>,
     tx: VecDeque<f32>,
     error: Option<String>,
@@ -393,8 +375,8 @@ fn metric(ui: &mut egui::Ui, key: &str, d: &Data, t: &StatusTheme, w: f32) {
         "cpu" => {
             small(
                 ui,
-                &match s.cpus {
-                    Some(n) => format!("CPU · {n}"),
+                &match s.cpus.or(Some(s.cores.len() as u32).filter(|n| *n > 0)) {
+                    Some(n) => format!("CPU · {n} core"),
                     None => "CPU".into(),
                 },
             );
@@ -402,13 +384,17 @@ fn metric(ui: &mut egui::Ui, key: &str, d: &Data, t: &StatusTheme, w: f32) {
                 Some(c) => {
                     value(ui, format!("{c:.0}%"), vs, t.color("cpu", t.level(c)));
                     if t.general.graphs {
-                        graph(
-                            ui,
-                            w,
-                            gh,
-                            &[(&d.cpu, t.color("cpu", t.level(c)))],
-                            Some(100.0),
-                        );
+                        if s.cores.len() > 1 {
+                            core_bars(ui, w, gh, &s.cores, t);
+                        } else {
+                            graph(
+                                ui,
+                                w,
+                                gh,
+                                &[(&d.cpu, t.color("cpu", t.level(c)))],
+                                Some(100.0),
+                            );
+                        }
                     }
                 }
                 None => {
@@ -423,18 +409,23 @@ fn metric(ui: &mut egui::Ui, key: &str, d: &Data, t: &StatusTheme, w: f32) {
             small(ui, &tr("Memory"));
             if let Some((u, tot)) = s.mem {
                 let p = u as f32 * 100.0 / tot.max(1) as f32;
-                value(
-                    ui,
-                    format!("{} / {}", bytes(u), bytes(tot)),
-                    vs * 0.85,
-                    ui.visuals().text_color(),
-                );
-                bar(ui, w, bh, p, t.color("mem", t.level(p)));
-                let swap = s
-                    .swap
-                    .map(|(su, st)| format!(" · Swap {} / {}", bytes(su), bytes(st)))
-                    .unwrap_or_default();
-                small(ui, &format!("{p:.0}%{swap}"));
+                let col = t.color("mem", t.level(p));
+                ui.horizontal(|ui| {
+                    value(ui, format!("{p:.0}%"), vs, col);
+                    ui.label(
+                        RichText::new(format!("{} / {}", bytes(u), bytes(tot)))
+                            .size(12.0)
+                            .color(ui.visuals().text_color()),
+                    );
+                });
+                if t.general.graphs {
+                    graph(ui, w, gh, &[(&d.mem, col)], Some(100.0));
+                } else {
+                    bar(ui, w, bh, p, col);
+                }
+                if let Some((su, st)) = s.swap {
+                    small(ui, &format!("Swap {} / {}", bytes(su), bytes(st)));
+                }
             }
         }
         "disk" => {
@@ -609,6 +600,7 @@ pub fn banner(
         Data {
             snap: s.snap.clone(),
             cpu: s.cpu_hist.clone(),
+            mem: s.mem_hist.clone(),
             rx: s.rx_hist.clone(),
             tx: s.tx_hist.clone(),
             error: s.error.clone(),
@@ -681,24 +673,6 @@ pub fn banner(
                                 }
                             }
                         });
-                    egui::ComboBox::from_id_salt("status source")
-                        .width(80.0)
-                        .selected_text(if cfg.source == "zabbix" {
-                            "Zabbix"
-                        } else {
-                            "SSH"
-                        })
-                        .show_ui(ui, |ui| {
-                            for (v, n) in [("ssh", "SSH"), ("zabbix", "Zabbix")] {
-                                if ui
-                                    .selectable_value(&mut cfg.source, v.to_string(), n)
-                                    .changed()
-                                {
-                                    out.changed = true;
-                                }
-                            }
-                        });
-                    ui.label(RichText::new(tr("Source")).size(11.0).color(weak));
                 });
             });
             let Some(d) = data else {
@@ -747,9 +721,11 @@ pub fn banner(
             };
             let hidden = total - shown;
             let show_net = st.more && t.general.network_disks && !net_disks.is_empty();
+            let cpu_wide = keys.iter().take(shown).any(|k| k == "cpu") && !s.cores.is_empty();
             let n = (shown + usize::from(show_net) * 2).max(1);
+            let units = n as f32 + if cpu_wide { 0.6 } else { 0.0 };
             let gap = 18.0;
-            let w = ((ui.available_width() - gap * (n as f32 - 1.0) - 40.0) / n as f32)
+            let w = ((ui.available_width() - gap * (n as f32 - 1.0) - 40.0) / units)
                 .clamp(110.0, 260.0);
             // One height for every card, so the row is flat.
             let h = t.look.value_size * 1.3 + t.look.graph_height + 34.0;
@@ -759,7 +735,8 @@ pub fn banner(
                 |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(gap, 10.0);
                     for key in keys.iter().take(shown) {
-                        card(ui, w, h, |ui| {
+                        let cw = if key == "cpu" && cpu_wide { w * 1.6 } else { w };
+                        card(ui, cw, h, |ui| {
                             if let Some(label) = key.strip_prefix("custom:") {
                                 small(ui, label);
                                 let v = s
@@ -778,7 +755,7 @@ pub fn banner(
                                     ui.visuals().text_color(),
                                 );
                             } else {
-                                metric(ui, key, &d, &t, w);
+                                metric(ui, key, &d, &t, cw);
                             }
                         });
                     }
@@ -923,11 +900,6 @@ pub fn page(ui: &mut egui::Ui, cfg: &mut StatusSettings, live: &mut theme::Live)
     ui.add_space(6.0);
     ui.label(RichText::new(tr("Reading")).strong());
     ui.horizontal(|ui| {
-        ui.label(tr("Source"));
-        ui.selectable_value(&mut cfg.source, "ssh".into(), "SSH");
-        ui.selectable_value(&mut cfg.source, "zabbix".into(), "Zabbix");
-    });
-    ui.horizontal(|ui| {
         ui.label(tr("Update every"));
         egui::ComboBox::from_id_salt("status page interval")
             .selected_text(format!("{} s", cfg.interval))
@@ -938,29 +910,6 @@ pub fn page(ui: &mut egui::Ui, cfg: &mut StatusSettings, live: &mut theme::Live)
             });
     });
     ui.weak(tr("SSH: a second connection to the host reads /proc and the mounts. Saved passwords are used; without one only keys work."));
-    ui.add_space(6.0);
-    ui.label(RichText::new("Zabbix").strong());
-    ui.horizontal(|ui| {
-        ui.label(tr("Address"));
-        ui.add(
-            egui::TextEdit::singleline(&mut cfg.zabbix_url)
-                .desired_width(300.0)
-                .hint_text("https://zabbix.example.com/zabbix"),
-        );
-    });
-    ui.horizontal(|ui| {
-        ui.label(tr("API token"));
-        ui.add(
-            egui::TextEdit::singleline(&mut cfg.zabbix_token)
-                .password(true)
-                .desired_width(300.0),
-        );
-    });
-    ui.checkbox(
-        &mut cfg.zabbix_insecure,
-        tr("Accept a self-signed certificate"),
-    );
-    ui.weak(tr("Zabbix 6.4 or newer. The host is found by the session name, then by its address. The token is kept in the settings file."));
     ui.add_space(6.0);
     crate::menu::check(
         ui,
