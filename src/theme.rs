@@ -51,6 +51,7 @@ const fn scheme(
 }
 
 pub const SCHEMES: &[Scheme] = &[
+    scheme("xTemir", 0x1f1c19, 0xe9e2d6, 0xc8803a, 0x4a3a2b, STANDARD),
     scheme("Dark", 0x101216, 0xd0d4da, 0xd0d4da, 0x2d4f7c, STANDARD),
     scheme(
         "Desert",

@@ -1,6 +1,7 @@
 # xTemir
 
-A tabbed SSH session manager for Windows and Linux, written in Rust.
+Terminal and sessions in one place: a tabbed SSH/SFTP session manager for Windows and Linux, written in Rust.
+No telemetry. Passwords stay strictly in your KeePass database.
 Sessions are kept in a folder tree on the left, connections open in tabs.
 
 ![xTemir: session manager on the left, htop in a tab](docs/screenshot.png)

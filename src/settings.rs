@@ -783,7 +783,7 @@ impl Default for Settings {
         Self {
             font: String::new(),
             font_size: 14.0,
-            scheme: "Dark".into(),
+            scheme: "xTemir".into(),
             tab_size: 1.0,
             toolbar_labels: false,
             toolbar_own_icons: true,
@@ -947,7 +947,7 @@ impl Settings {
         }
         if settings.ui_theme.is_empty() {
             settings.ui_theme = if !path.exists() {
-                "refined_dark".into()
+                "warm_dark".into()
             } else if settings.dark_interface {
                 "dark".into()
             } else {
