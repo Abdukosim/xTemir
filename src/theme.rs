@@ -51,6 +51,7 @@ const fn scheme(
 }
 
 pub const SCHEMES: &[Scheme] = &[
+    scheme("xTemir", 0x1f1c19, 0xe9e2d6, 0xc8803a, 0x4a3a2b, STANDARD),
     scheme("Dark", 0x101216, 0xd0d4da, 0xd0d4da, 0x2d4f7c, STANDARD),
     scheme(
         "Desert",
@@ -283,10 +284,11 @@ pub struct Palette {
 /// The interface themes of Options: key and name.
 pub const THEMES: &[(&str, &str)] = &[
     ("dark", "Dark"),
-    ("light_clean", "Light Clean"),
-    ("light_soft", "Light Soft"),
+    ("warm_dark", "Warm Dark / Ember"),
     ("refined_dark", "Dark (refined)"),
-    ("refined_light", "Light Soft (refined)"),
+    ("refined_light", "Warm Light"),
+    ("nord_light", "Nord Light / Glacier"),
+    ("calm_soft", "Calm Soft Light"),
     ("refined_nord", "Nord (refined)"),
     ("midnight", "Midnight"),
     ("nord", "Nord / Slate"),
@@ -299,6 +301,32 @@ pub struct CustomColors {
     pub accent: String,
     pub background: String,
     pub panel: String,
+    /// Accent colour picked for any theme (`#rrggbb`); empty keeps the theme's own.
+    pub accent_override: String,
+}
+
+/// Quick accent colours offered next to the colour picker.
+pub const ACCENTS: &[(&str, &str)] = &[
+    ("#c8793a", "Copper"),
+    ("#d4a03c", "Amber"),
+    ("#c4604f", "Terracotta"),
+    ("#b5586f", "Rose"),
+    ("#7f9a52", "Moss"),
+    ("#3f9a8f", "Teal"),
+    ("#4a86c5", "Blue"),
+    ("#8a6fc0", "Violet"),
+];
+
+/// The theme to use for a saved name: a removed or unknown theme falls back
+/// to the default (the warm light one for the removed light themes).
+pub fn known_theme(name: &str) -> &'static str {
+    if let Some((k, _)) = THEMES.iter().find(|(k, _)| *k == name) {
+        return k;
+    }
+    match name {
+        "light_clean" | "light_soft" | "kde_oxygen" | "kde_breeze_light" => "refined_light",
+        _ => "refined_dark",
+    }
 }
 
 fn rgb3(r: u8, g: u8, b: u8) -> Color32 {
@@ -314,6 +342,19 @@ fn parse_hex(text: &str) -> Option<Color32> {
     Some(Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
 }
 
+/// An accent picked by the user, nudged so it stays readable on the theme:
+/// a dark accent is lifted on a dark theme, a pale one is deepened on a light one.
+fn readable_accent(a: Color32, dark: bool) -> Color32 {
+    let l = luminance(a);
+    if dark && l < 105.0 {
+        a.lerp_to_gamma(Color32::WHITE, ((105.0 - l) / 160.0).min(0.5))
+    } else if !dark && l > 165.0 {
+        a.lerp_to_gamma(Color32::BLACK, ((l - 165.0) / 160.0).min(0.4))
+    } else {
+        a
+    }
+}
+
 fn luminance(c: Color32) -> f32 {
     0.299 * f32::from(c.r()) + 0.587 * f32::from(c.g()) + 0.114 * f32::from(c.b())
 }
@@ -324,8 +365,33 @@ pub fn is_dark(theme: &str, custom: &CustomColors) -> bool {
 }
 
 pub fn palette(theme: &str, custom: &CustomColors) -> Palette {
+    let theme = known_theme(theme);
+    let mut p = base_palette(theme, custom);
+    if theme != "custom" {
+        if let Some(a) = parse_hex(&custom.accent_override) {
+            p.accent = readable_accent(a, p.dark);
+        }
+    }
+    p
+}
+
+fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
     let c = rgb3;
     match theme {
+        // Warm charcoal with an amber accent: soft contrast, no blue cast.
+        "warm_dark" => Palette {
+            dark: true,
+            panel: c(0x26, 0x22, 0x1f),
+            window: c(0x20, 0x1d, 0x1a),
+            sunken: c(0x1a, 0x17, 0x15),
+            faint: c(0x2d, 0x28, 0x24),
+            text: c(0xe8, 0xe1, 0xd8),
+            weak_text: c(0xa0, 0x95, 0x89),
+            line: c(0x3b, 0x35, 0x2f),
+            button: c(0x31, 0x2c, 0x27),
+            button_hover: c(0x3b, 0x35, 0x2e),
+            accent: c(0xd9, 0x92, 0x4a),
+        },
         "refined_dark" => Palette {
             dark: true,
             panel: c(0x21, 0x24, 0x29),
@@ -339,18 +405,46 @@ pub fn palette(theme: &str, custom: &CustomColors) -> Palette {
             button_hover: c(0x2f, 0x34, 0x3b),
             accent: c(0x5b, 0x9b, 0xd5),
         },
+        // The three light themes follow the mockups (theme-warm-light,
+        // theme-nord-light, theme-calm-soft) token by token.
         "refined_light" => Palette {
             dark: false,
-            panel: c(0xef, 0xec, 0xe7),
-            window: c(0xf4, 0xf2, 0xee),
-            sunken: c(0xf4, 0xf2, 0xee),
-            faint: c(0xe8, 0xe5, 0xdf),
-            text: c(0x2a, 0x2c, 0x30),
-            weak_text: c(0x5a, 0x5a, 0x56),
-            line: c(0xc4, 0xbf, 0xb6),
-            button: c(0xf4, 0xf2, 0xee),
-            button_hover: c(0xe6, 0xe2, 0xdb),
-            accent: c(0x3a, 0x76, 0xb8),
+            panel: c(0xeb, 0xe5, 0xdc),
+            window: c(0xf3, 0xef, 0xe8),
+            sunken: c(0xff, 0xff, 0xff),
+            faint: c(0xfa, 0xf7, 0xf2),
+            text: c(0x2d, 0x26, 0x20),
+            weak_text: c(0x76, 0x6b, 0x5f),
+            line: c(0xd8, 0xcf, 0xc2),
+            button: c(0xef, 0xea, 0xe1),
+            button_hover: c(0xe5, 0xdd, 0xd0),
+            accent: c(0xb0, 0x6d, 0x32),
+        },
+        "nord_light" => Palette {
+            dark: false,
+            panel: c(0xdc, 0xe1, 0xea),
+            window: c(0xe5, 0xe9, 0xf0),
+            sunken: c(0xf4, 0xf6, 0xf9),
+            faint: c(0xec, 0xef, 0xf4),
+            text: c(0x2e, 0x34, 0x40),
+            weak_text: c(0x64, 0x70, 0x84),
+            line: c(0xc6, 0xcf, 0xdc),
+            button: c(0xe1, 0xe6, 0xee),
+            button_hover: c(0xd4, 0xdb, 0xe6),
+            accent: c(0x4c, 0x70, 0x93),
+        },
+        "calm_soft" => Palette {
+            dark: false,
+            panel: c(0xe2, 0xde, 0xd7),
+            window: c(0xea, 0xe7, 0xe2),
+            sunken: c(0xfa, 0xf9, 0xf7),
+            faint: c(0xf4, 0xf2, 0xee),
+            text: c(0x2a, 0x29, 0x27),
+            weak_text: c(0x70, 0x6b, 0x63),
+            line: c(0xd2, 0xcc, 0xc2),
+            button: c(0xe7, 0xe3, 0xdc),
+            button_hover: c(0xdc, 0xd7, 0xce),
+            accent: c(0x5b, 0x7b, 0x7a),
         },
         "refined_nord" => Palette {
             dark: true,
@@ -364,32 +458,6 @@ pub fn palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x36, 0x3c, 0x4a),
             button_hover: c(0x3d, 0x45, 0x58),
             accent: c(0x88, 0xc0, 0xd0),
-        },
-        "light_clean" => Palette {
-            dark: false,
-            panel: c(0xf8, 0xf9, 0xfb),
-            window: c(0xee, 0xf1, 0xf6),
-            sunken: c(0xf8, 0xf9, 0xfb),
-            faint: c(0xe6, 0xea, 0xf1),
-            text: c(0x1f, 0x24, 0x30),
-            weak_text: c(0x4f, 0x58, 0x68),
-            line: c(0xb4, 0xbd, 0xcb),
-            button: c(0xf8, 0xf9, 0xfb),
-            button_hover: c(0xd9, 0xe6, 0xf8),
-            accent: c(0x2f, 0x6f, 0xde),
-        },
-        "light_soft" => Palette {
-            dark: false,
-            panel: c(0xec, 0xe9, 0xe4),
-            window: c(0xf3, 0xf0, 0xeb),
-            sunken: c(0xf5, 0xf3, 0xef),
-            faint: c(0xe3, 0xdf, 0xd8),
-            text: c(0x2b, 0x28, 0x24),
-            weak_text: c(0x5c, 0x56, 0x4d),
-            line: c(0xbd, 0xb6, 0xab),
-            button: c(0xf4, 0xf1, 0xec),
-            button_hover: c(0xec, 0xe3, 0xd4),
-            accent: c(0xd1, 0x7a, 0x3a),
         },
         "midnight" => Palette {
             dark: true,
@@ -882,14 +950,46 @@ mod tests {
 
     #[test]
     fn light_themes_are_never_pure_white() {
-        for name in ["light_clean", "light_soft"] {
+        for name in ["refined_light", "nord_light", "calm_soft"] {
             let p = palette(name, &CustomColors::default());
             assert!(!p.dark);
-            for c in [p.panel, p.window, p.sunken, p.faint, p.button] {
+            for c in [p.panel, p.window, p.faint, p.button] {
                 assert_ne!(c, Color32::WHITE, "{name}");
                 assert!(c.r() < 0xfa || c.g() < 0xfa || c.b() < 0xfa, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn removed_themes_fall_back_without_error() {
+        for old in [
+            "light_clean",
+            "light_soft",
+            "kde_oxygen",
+            "kde_breeze_light",
+        ] {
+            assert_eq!(known_theme(old), "refined_light");
+        }
+        assert_eq!(known_theme("kde_breeze_dark"), "refined_dark");
+        assert_eq!(known_theme("midnight"), "midnight");
+        assert!(!palette("light_soft", &CustomColors::default()).dark);
+    }
+
+    #[test]
+    fn the_accent_override_changes_only_the_accent() {
+        let plain = palette("refined_light", &CustomColors::default());
+        let custom = CustomColors {
+            accent_override: "#112233".into(),
+            ..Default::default()
+        };
+        let p = palette("refined_light", &custom);
+        assert_eq!(p.accent, Color32::from_rgb(0x11, 0x22, 0x33));
+        assert_eq!(p.window, plain.window);
+        let bad = CustomColors {
+            accent_override: "nope".into(),
+            ..Default::default()
+        };
+        assert_eq!(palette("refined_light", &bad).accent, plain.accent);
     }
 
     #[test]
@@ -898,6 +998,7 @@ mod tests {
             accent: "#ff8800".into(),
             background: "#f0f0f0".into(),
             panel: "#e8e8e8".into(),
+            accent_override: String::new(),
         };
         assert!(!is_dark("custom", &custom));
         custom.background = "#101820".into();

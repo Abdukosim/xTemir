@@ -420,6 +420,24 @@ impl Field {
     }
 }
 
+/// Plugin folders that hold a file `.autoenable` (put there by the installer)
+/// are switched on once: the protocol is added to `enabled` and the marker is
+/// removed, so the user can switch the plugin off later. True if `enabled` changed.
+pub fn take_autoenable(dir: &Path, enabled: &mut Vec<String>) -> bool {
+    let (plugins, _) = load(dir);
+    let mut changed = false;
+    for p in plugins {
+        let marker = p.dir.join(".autoenable");
+        if marker.is_file() && std::fs::remove_file(&marker).is_ok() {
+            if !enabled.contains(&p.manifest.protocol) {
+                enabled.push(p.manifest.protocol.clone());
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 /// Reads every plugin folder; broken ones are returned as messages.
 pub fn load(dir: &Path) -> (Vec<Plugin>, Vec<String>) {
     let mut plugins: Vec<Plugin> = Vec::new();
@@ -714,6 +732,20 @@ send = "{target}"
             s.host = bad.into();
             assert!(command_for(&plugin(), &s).is_err());
         }
+    }
+
+    #[test]
+    fn autoenable_marker_is_used_once() {
+        let base = std::env::temp_dir().join(format!("xtemir-autoen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("plugins");
+        install_bundled(&dir).unwrap();
+        std::fs::write(dir.join("telnet").join(".autoenable"), "").unwrap();
+        let mut on = Vec::new();
+        assert!(take_autoenable(&dir, &mut on));
+        assert_eq!(on, vec!["telnet".to_string()]);
+        assert!(!take_autoenable(&dir, &mut on));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

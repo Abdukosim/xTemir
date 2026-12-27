@@ -1,10 +1,9 @@
 [package]
 name = "xTemir"
-version = "0.6.72"
+version = "0.6.73"
 edition = "2024"
 rust-version = "1.95"
 description = "Tabbed SSH session manager for Windows and Linux"
-license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
 license-file = "LICENSE"
 
 [dependencies]

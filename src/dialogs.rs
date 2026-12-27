@@ -318,7 +318,13 @@ impl App {
         let mut quit = false;
         let folders = self.store.all_folders();
         // The default modal frame uses the narrow menu margin; dialogs need air.
-        let mut frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(14));
+        let margin = if matches!(dialog, Dialog::Options(_) | Dialog::About) {
+            0
+        } else {
+            14
+        };
+        let mut frame =
+            egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(margin));
         if matches!(dialog, Dialog::CloseTab(_)) {
             // Soft Nord card for the close-tab confirmation.
             frame = frame
@@ -337,14 +343,23 @@ impl App {
         // (a dialog taller than the window used to slide up above the top edge).
         let modal = egui::Modal::new(egui::Id::unique("dialog"))
             .frame(frame)
-            .area(
+            .area(if let Dialog::Options(state) = &dialog {
+                // Options can be dragged by its title bar.
+                egui::Area::new(egui::Id::unique("options dialog"))
+                    .kind(egui::UiKind::Modal)
+                    .order(egui::Order::Foreground)
+                    .pivot(egui::Align2::CENTER_CENTER)
+                    .fixed_pos(ctx.content_rect().center() + state.offset)
+                    .constrain(true)
+                    .constrain_to(ctx.content_rect())
+            } else {
                 egui::Modal::default_area(egui::Id::unique("dialog"))
                     .constrain(true)
-                    .constrain_to(ctx.content_rect()),
-            )
+                    .constrain_to(ctx.content_rect())
+            })
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Options(_)) {
-                    930.0
+                    (ctx.content_rect().width() - 40.0).clamp(760.0, 1040.0)
                 } else if matches!(dialog, Dialog::Edit { .. }) {
                     (ctx.content_rect().width() - 60.0).clamp(520.0, 900.0)
                 } else if matches!(dialog, Dialog::Color { .. }) {
@@ -790,6 +805,40 @@ let (ssh, serial, local) =
                                 }
                             }
 
+                            if draft.is_ssh() {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized([110.0, 18.0], egui::Label::new(crate::lang::tr("Escalation")));
+                                    egui::ComboBox::from_id_salt("escalation")
+                                        .selected_text(crate::lang::tr(
+                                            crate::escalate::KINDS
+                                                .iter()
+                                                .find(|(k, _)| *k == draft.escalation)
+                                                .map_or("sudo", |(_, n)| n),
+                                        ))
+                                        .show_ui(ui, |ui| {
+                                            for (key, name) in crate::escalate::KINDS {
+                                                ui.selectable_value(
+                                                    &mut draft.escalation,
+                                                    key.to_string(),
+                                                    crate::lang::tr(name),
+                                                );
+                                            }
+                                        });
+                                    if draft.escalation == "custom" {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut draft.escalation_prompt)
+                                                .desired_width(f32::INFINITY)
+                                                .hint_text(crate::lang::tr("text of its password prompt")),
+                                        );
+                                    }
+                                })
+                                .response
+                                .on_hover_text(crate::lang::tr(
+                                    "The tool that asks for a password after login. A banner offers the \
+                                     KeePass password: the custom field \"sudo\" (\"root\" for su) of the \
+                                     entry, else its login password. Sent only when you press the button.",
+                                ));
+                            }
                             if draft.is_ssh() || draft.is_serial() {
                                 crate::menu::check(ui,
                                     &mut draft.anti_idle,
@@ -2086,15 +2135,7 @@ let (ssh, serial, local) =
                         keep = self.options_ui(ui, state);
                     }
                     Dialog::About => {
-                        ui.heading(concat!("xTemir ", env!("CARGO_PKG_VERSION")));
-                        ui.label(crate::lang::tr("Tabbed SSH session manager. PolyForm Noncommercial 1.0.0."));
-                        ui.label(
-                            crate::lang::tr("No telemetry. Passwords are saved only in your KeePass database."),
-                        );
-                        ui.label(format!("Sessions file: {}", self.path.display()));
-                        if ui.button(crate::lang::tr("OK")).clicked() {
-                            keep = false;
-                        }
+                        keep = self.about_ui(ui);
                     }
                 }
             });
@@ -2143,7 +2184,11 @@ let (ssh, serial, local) =
     }
 
     /// Saves a newly typed password and links the session to it.
-    fn save_password(&mut self, session: &mut Session, password: &str) -> anyhow::Result<()> {
+    pub(crate) fn save_password(
+        &mut self,
+        session: &mut Session,
+        password: &str,
+    ) -> anyhow::Result<()> {
         if password.is_empty() {
             return Ok(());
         }
@@ -2152,7 +2197,11 @@ let (ssh, serial, local) =
             .keepass
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("Unlock the KeePass database first."))?;
-        let scheme = if session.is_ssh() { "ssh" } else { &session.protocol };
+        let scheme = if session.is_ssh() {
+            "ssh"
+        } else {
+            &session.protocol
+        };
         let url = format!("{scheme}://{}:{}", session.host, session.port);
         session.keepass_entry = keepass.store(
             &session.keepass_entry,

@@ -15,6 +15,10 @@ use crate::theme;
 use crate::vault::Vault;
 
 mod extra;
+mod widgets;
+use widgets::{
+    card_begin, card_end, helper, path_field, primary, row, seg, seg_group, slider, switch,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -31,6 +35,10 @@ pub enum Page {
     Appearance,
     /// Where the tab bar and the Session Manager are.
     Layout,
+    /// Looks of the tab bar module.
+    TabBar,
+    /// The server status banner.
+    Status,
     Tags,
     SessionsPanel,
     Logging,
@@ -69,6 +77,8 @@ const TREE: [Group; 8] = [
         &[
             (Page::Appearance, "Theme and colors"),
             (Page::Layout, "Tabs and panels"),
+            (Page::TabBar, "Tab bar"),
+            (Page::Status, "Server status"),
             (Page::Icons, "Icons"),
         ],
     ),
@@ -121,7 +131,7 @@ const TREE: [Group; 8] = [
 fn size_slider(ui: &mut egui::Ui, salt: &str, value: &mut f32) -> egui::Response {
     let id = ui.make_persistent_id(salt);
     let mut shown = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(*value);
-    let response = ui.add(egui::Slider::new(&mut shown, 9.0..=24.0).step_by(1.0));
+    let response = slider(ui, egui::Slider::new(&mut shown, 9.0..=24.0).step_by(1.0));
     if response.dragged() {
         ui.data_mut(|d| d.insert_temp(id, shown));
     } else {
@@ -131,17 +141,89 @@ fn size_slider(ui: &mut egui::Ui, salt: &str, value: &mut f32) -> egui::Response
     response
 }
 
+/// A small line drawing for each of the eight groups.
+fn nav_glyph(p: &egui::Painter, r: egui::Rect, group: usize, c: egui::Color32) {
+    use egui::{Stroke, pos2};
+    let st = Stroke::new(1.5, c);
+    let (l, t, rt, b) = (r.left(), r.top(), r.right(), r.bottom());
+    let (cx, cy) = (r.center().x, r.center().y);
+    match group {
+        // General: sliders
+        0 => {
+            for (i, k) in [0.25_f32, 0.5, 0.75].iter().enumerate() {
+                let y = t + r.height() * k;
+                p.line_segment([pos2(l, y), pos2(rt, y)], st);
+                let x = l + r.width() * [0.65_f32, 0.3, 0.55][i];
+                p.circle_filled(pos2(x, y), 2.2, c);
+            }
+        }
+        // Window: a window frame
+        1 => {
+            p.rect_stroke(r, 2.0, st, egui::StrokeKind::Inside);
+            p.line_segment([pos2(l, t + 4.0), pos2(rt, t + 4.0)], st);
+        }
+        // Sessions panel: list
+        2 => {
+            for k in [0.15_f32, 0.5, 0.85] {
+                let y = t + r.height() * k;
+                p.circle_filled(pos2(l + 1.5, y), 1.4, c);
+                p.line_segment([pos2(l + 5.0, y), pos2(rt, y)], st);
+            }
+        }
+        // Terminal: > _
+        3 => {
+            p.line_segment([pos2(l, t + 2.0), pos2(cx - 1.0, cy)], st);
+            p.line_segment([pos2(cx - 1.0, cy), pos2(l, b - 2.0)], st);
+            p.line_segment([pos2(cx + 1.0, b - 2.0), pos2(rt, b - 2.0)], st);
+        }
+        // Connection: two linked nodes
+        4 => {
+            p.circle_stroke(pos2(l + 2.5, b - 2.5), 2.5, st);
+            p.circle_stroke(pos2(rt - 2.5, t + 2.5), 2.5, st);
+            p.line_segment([pos2(l + 4.5, b - 4.5), pos2(rt - 4.5, t + 4.5)], st);
+        }
+        // Security: a padlock
+        5 => {
+            let body = egui::Rect::from_min_max(pos2(l + 1.0, cy), pos2(rt - 1.0, b));
+            p.rect_stroke(body, 2.0, st, egui::StrokeKind::Inside);
+            p.line_segment([pos2(cx - 3.0, cy), pos2(cx - 3.0, t + 3.0)], st);
+            p.line_segment([pos2(cx + 3.0, cy), pos2(cx + 3.0, t + 3.0)], st);
+            p.line_segment([pos2(cx - 3.0, t + 3.0), pos2(cx + 3.0, t + 3.0)], st);
+        }
+        // Plugins: a block
+        6 => {
+            p.rect_stroke(r.shrink(1.0), 2.0, st, egui::StrokeKind::Inside);
+            p.line_segment([pos2(cx, t + 1.0), pos2(cx, b - 1.0)], st);
+            p.line_segment([pos2(l + 1.0, cy), pos2(rt - 1.0, cy)], st);
+        }
+        // About: i in a circle
+        _ => {
+            p.circle_stroke(r.center(), r.width() / 2.0, st);
+            p.line_segment([pos2(cx, cy), pos2(cx, b - 3.5)], st);
+            p.circle_filled(pos2(cx, t + 3.5), 1.1, c);
+        }
+    }
+}
+
 /// One row of the group list: a filled row with an accent bar on the left when chosen.
-fn nav_item(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
+fn nav_item(ui: &mut egui::Ui, selected: bool, text: &str, group: usize) -> egui::Response {
     let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
     let v = ui.visuals();
     let accent = v.selection.bg_fill;
     if selected {
-        ui.painter()
-            .rect_filled(rect, 6.0, accent.gamma_multiply(0.22));
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: 6,
+                se: 6,
+            },
+            accent.gamma_multiply(0.18),
+        );
         let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
-        ui.painter().rect_filled(bar, 2.0, accent);
+        ui.painter().rect_filled(bar, 0.0, accent);
     } else if resp.hovered() {
         ui.painter()
             .rect_filled(rect, 6.0, v.widgets.hovered.weak_bg_fill);
@@ -151,11 +233,25 @@ fn nav_item(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
     } else {
         v.text_color()
     };
+    let icon_color = if selected {
+        accent
+    } else {
+        v.weak_text_color()
+    };
+    nav_glyph(
+        ui.painter(),
+        egui::Rect::from_center_size(
+            rect.left_center() + egui::vec2(20.0, 0.0),
+            egui::Vec2::splat(14.0),
+        ),
+        group,
+        icon_color,
+    );
     ui.painter().text(
-        rect.left_center() + egui::vec2(16.0, 0.0),
+        rect.left_center() + egui::vec2(38.0, 0.0),
         egui::Align2::LEFT_CENTER,
         text,
-        egui::FontId::proportional(14.5),
+        egui::FontId::proportional(13.0),
         color,
     );
     resp
@@ -171,130 +267,109 @@ fn group_of(page: Page) -> usize {
         .unwrap_or(0)
 }
 
-/// True when the group, or one of its pages, matches the search text.
-fn group_matches(group: &Group, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return true;
-    }
-    let has = |t: &str| {
-        t.to_lowercase().contains(&query) || crate::lang::tr(t).to_lowercase().contains(&query)
-    };
-    has(group.0) || group.1.iter().any(|(_, name)| has(name))
-}
-
-/// The search box and the eight groups on the left: never scrolls, never moves.
+/// The eight groups on the left: never scrolls, never moves.
 fn category_tree(ui: &mut egui::Ui, page: &mut Page, search: &mut String) {
+    let current = group_of(*page);
     ui.add(
         egui::TextEdit::singleline(search)
             .hint_text(crate::lang::tr("Search settings..."))
-            .desired_width(f32::INFINITY),
+            .desired_width(ui.available_width())
+            .margin(egui::Margin::symmetric(10, 7)),
     );
-    ui.add_space(6.0);
-    let current = group_of(*page);
+    ui.add_space(4.0);
+    ui.spacing_mut().item_spacing.y = 3.0;
+    let q = search.trim().to_lowercase();
     let mut shown = 0;
-    for (i, group) in TREE.iter().enumerate() {
-        if !group_matches(group, search) {
-            continue;
+    for (i, (group, pages)) in TREE.iter().enumerate() {
+        if !q.is_empty() {
+            let hit = crate::lang::tr(group).to_lowercase().contains(&q)
+                || pages
+                    .iter()
+                    .any(|(_, n)| crate::lang::tr(n).to_lowercase().contains(&q));
+            if !hit {
+                continue;
+            }
         }
         shown += 1;
-        if nav_item(ui, i == current, &crate::lang::tr(group.0)).clicked() && i != current {
-            *page = group.1[0].0;
+        if nav_item(ui, i == current, &crate::lang::tr(group), i).clicked() && i != current {
+            *page = pages[0].0;
         }
     }
     if shown == 0 {
-        ui.weak(crate::lang::tr("No matching sections."));
+        helper(ui, crate::lang::tr("No matching sections."));
     }
 }
 
-/// The pages of the chosen group as tabs above the page.
+/// The pages of the chosen group as tabs above the page: 44 px high, the
+/// chosen one with an accent line under it.
 fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
     let (_, pages) = TREE[group_of(*page)];
     let extra = gateways.filter(|_| group_of(*page) == 4);
-    if pages.len() < 2 && extra.is_none() {
-        return;
+    let mut items: Vec<(Page, String)> = pages
+        .iter()
+        .map(|&(p, n)| (p, crate::lang::tr(n).to_string()))
+        .collect();
+    if let Some(name) = extra {
+        items.push((Page::Gateways, name.to_string()));
     }
-    ui.horizontal_wrapped(|ui| {
-        for &(p, name) in pages {
-            if sub_tab(ui, *page == p, &crate::lang::tr(name)) {
-                *page = p;
-            }
-        }
-        if let Some(name) = extra
-            && sub_tab(ui, *page == Page::Gateways, name)
-        {
-            *page = Page::Gateways;
-        }
-    });
     let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
-    let y = ui.cursor().top();
-    ui.painter().hline(
-        ui.max_rect().x_range(),
-        y,
+    let width = ui.available_width();
+    let (bar, _) = ui.allocate_exact_size(egui::vec2(width, 44.0), egui::Sense::hover());
+    ui.painter().line_segment(
+        [bar.left_bottom(), bar.right_bottom()],
         egui::Stroke::new(1.0, line),
     );
-    ui.add_space(8.0);
-}
-
-/// One tab above the page: the chosen one is bold with an accent line under it.
-fn sub_tab(ui: &mut egui::Ui, selected: bool, text: &str) -> bool {
-    let font = egui::FontId::proportional(14.0);
-    let color = if selected {
-        ui.visuals().strong_text_color()
-    } else {
-        ui.visuals().weak_text_color()
-    };
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-    let size = egui::vec2(galley.size().x + 20.0, 28.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let color = if resp.hovered() && !selected {
-        ui.visuals().text_color()
-    } else {
-        color
-    };
-    ui.painter().galley(
-        rect.center() - galley.size() / 2.0,
-        galley.clone(),
-        color,
-    );
-    if selected {
-        let line = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 6.0, rect.bottom() - 2.0),
-            egui::pos2(rect.right() - 6.0, rect.bottom()),
+    let mut x = bar.left() + 24.0;
+    for (p, name) in items {
+        let sel = *page == p;
+        let color = if sel {
+            ui.visuals().strong_text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        let font = egui::FontId::proportional(13.0);
+        let galley = ui.painter().layout_no_wrap(name, font, color);
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(x, bar.top()),
+            egui::vec2(galley.size().x + 24.0, 44.0),
         );
-        ui.painter().rect_filled(line, 1.0, crate::menu::ACCENT);
+        let r = ui.interact(
+            rect,
+            ui.make_persistent_id(("page tab", p as u8)),
+            egui::Sense::click(),
+        );
+        let color = if sel {
+            color
+        } else if r.hovered() {
+            ui.visuals().text_color()
+        } else {
+            color
+        };
+        ui.painter().galley(
+            egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            color,
+        );
+        if sel {
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + 6.0, rect.bottom() - 2.0),
+                    egui::pos2(rect.right() - 6.0, rect.bottom()),
+                ),
+                egui::CornerRadius {
+                    nw: 2,
+                    ne: 2,
+                    sw: 0,
+                    se: 0,
+                },
+                ui.visuals().selection.bg_fill,
+            );
+        }
+        if r.clicked() {
+            *page = p;
+        }
+        x = rect.right() + 6.0;
     }
-    resp.clicked()
-}
-
-/// Title of a card: an accent bar and bold text.
-fn card_title(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.add_space(2.0);
-    ui.horizontal(|ui| {
-        let (bar, _) = ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
-        ui.painter()
-            .rect_filled(bar, egui::CornerRadius::same(2), crate::menu::ACCENT);
-        ui.label(RichText::new(text.into()).strong().size(14.0));
-    });
-    ui.add_space(4.0);
-}
-
-/// A bordered card around a page (or part of one).
-fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let v = ui.visuals().clone();
-    egui::Frame::new()
-        .fill(v.faint_bg_color)
-        .stroke(egui::Stroke::new(
-            1.0,
-            v.widgets.noninteractive.bg_stroke.color,
-        ))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(16, 12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
-    ui.add_space(6.0);
 }
 
 #[derive(Default)]
@@ -353,6 +428,8 @@ struct ProxyEdit {
 
 pub struct OptionsState {
     page: Page,
+    /// Text typed in the search box above the groups.
+    search: String,
     keepass: KeePassForm,
     master: MasterForm,
     keygen: KeygenForm,
@@ -362,14 +439,12 @@ pub struct OptionsState {
     proxy_selected: Option<usize>,
     gateway: Option<GatewayEdit>,
     gateway_selected: Option<usize>,
-    /// Text of the search box above the category list.
-    search: String,
     /// The settings as they were when the window opened (for Cancel).
-    snapshot: crate::settings::Settings,
+    original: crate::settings::Settings,
     /// "Reset to Defaults" waits for a second click.
     confirm_reset: bool,
-    /// Short note beside the status dot after Save & Apply or a reset.
-    status: String,
+    /// Where the window was dragged to, from the centre of the app.
+    pub offset: egui::Vec2,
 }
 
 struct KeygenForm {
@@ -521,7 +596,10 @@ fn page_tools(ui: &mut egui::Ui, form: &mut KeygenForm) {
         }
         if busy {
             ui.spinner();
-            ui.weak(crate::lang::tr("Making the key (RSA can take a while)…"));
+            helper(
+                ui,
+                crate::lang::tr("Making the key (RSA can take a while)…"),
+            );
         } else if mismatch {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
@@ -542,12 +620,11 @@ fn page_tools(ui: &mut egui::Ui, form: &mut KeygenForm) {
         return;
     };
     ui.add_space(8.0);
-    card_title(ui, crate::lang::tr("Public key"));
-    ui.weak(format!(
-        "{}  {}",
-        crate::lang::tr("Fingerprint"),
-        made.fingerprint
-    ));
+    crate::menu::title(ui, crate::lang::tr("Public key"));
+    helper(
+        ui,
+        format!("{}  {}", crate::lang::tr("Fingerprint"), made.fingerprint),
+    );
     let mut shown = made.public.clone();
     ui.add(
         egui::TextEdit::multiline(&mut shown)
@@ -618,6 +695,7 @@ impl OptionsState {
         }
         Self {
             page,
+            search: String::new(),
             keepass: KeePassForm {
                 database,
                 key_file: app.settings.keepass_key_file.clone(),
@@ -641,25 +719,11 @@ impl OptionsState {
             proxy_selected: None,
             gateway: None,
             gateway_selected: None,
-            search: String::new(),
-            snapshot: app.settings.clone(),
+            original: app.settings.clone(),
             confirm_reset: false,
-            status: String::new(),
+            offset: egui::Vec2::ZERO,
         }
     }
-}
-
-fn path_row(ui: &mut egui::Ui, label: &str, value: &str) {
-    ui.label(label);
-    ui.add(
-        egui::Label::new(RichText::new(value).monospace())
-            .wrap()
-            .selectable(true),
-    );
-    if ui.small_button(crate::lang::tr("Copy path")).clicked() {
-        ui.ctx().copy_text(value.to_owned());
-    }
-    ui.end_row();
 }
 
 fn note(ui: &mut egui::Ui, text: &str, failed: bool) {
@@ -675,24 +739,20 @@ fn note(ui: &mut egui::Ui, text: &str, failed: bool) {
 
 fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
     page_title(ui, &crate::lang::tr("Keybindings"));
-    ui.label(crate::lang::tr(
-        "Panes work like tmux: press the prefix key, release it, then press one key. \
-         Press the prefix twice to send it to the program (also for a tmux on the server).",
-    ));
-    ui.add_space(6.0);
-    card_title(ui, crate::lang::tr("Terminal keys"));
-    crate::menu::check(
+    let mut card = card_begin(ui, "Terminal Keys");
+    let outer = ui;
+    let ui = &mut card.content_ui;
+    switch(
         ui,
         &mut settings.keyboard.backspace_ctrl_h,
         crate::lang::tr("Backspace sends Ctrl-H (8) instead of 127"),
     );
-    crate::menu::check(
+    switch(
         ui,
         &mut settings.keyboard.rxvt_home_end,
         crate::lang::tr("Home and End send ESC [ 1 ~ and ESC [ 4 ~ (rxvt)"),
     );
-    ui.horizontal(|ui| {
-        ui.label(crate::lang::tr("Function keys"));
+    row(ui, &crate::lang::tr("Function keys"), |ui| {
         let current = crate::keys::FunctionKeys::ALL
             .iter()
             .find(|(f, _)| *f == settings.keyboard.function)
@@ -705,15 +765,25 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
                 }
             });
     });
-    ui.weak(crate::lang::tr(
-        "Change these only if a server or device sends the wrong characters (for example \
+    helper(
+        ui,
+        crate::lang::tr(
+            "Change these only if a server or device sends the wrong characters (for example \
          Backspace showing ^H, or Home and End not working). The defaults are what most \
          systems expect. Keys pressed with Shift, Ctrl or Alt keep the xterm form.",
-    ));
-    ui.add_space(8.0);
-    card_title(ui, crate::lang::tr("Panes"));
-    ui.horizontal(|ui| {
-        ui.label(crate::lang::tr("Prefix"));
+        ),
+    );
+    card_end(card, outer);
+    let mut card = card_begin(outer, "Panes & Editable Shortcuts");
+    let ui = &mut card.content_ui;
+    helper(
+        ui,
+        crate::lang::tr(
+            "Panes work like tmux: press the prefix key, release it, then press one key. \
+             Press the prefix twice to send it to the program (also for a tmux on the server).",
+        ),
+    );
+    row(ui, &crate::lang::tr("Prefix"), |ui| {
         let name = |p: &str| match p {
             "ctrl+b" => "Ctrl+B",
             "ctrl+a" => "Ctrl+A",
@@ -728,8 +798,6 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
                 }
             });
     });
-    ui.add_space(8.0);
-    ui.label(RichText::new("Shortcuts you can change").strong());
     let capture_id = ui.make_persistent_id("key capture");
     let note_id = ui.make_persistent_id("key note");
     let mut capturing: Option<String> = ui.data(|d| d.get_temp(capture_id));
@@ -840,8 +908,9 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
     if !note.is_empty() {
         ui.colored_label(ui.visuals().warn_fg_color, &note);
     }
-    ui.add_space(10.0);
-    ui.label(RichText::new("Fixed").strong());
+    card_end(card, outer);
+    let mut card = card_begin(outer, "Fixed Shortcuts");
+    let ui = &mut card.content_ui;
     egui::Grid::new("fixed keys")
         .num_columns(2)
         .spacing([24.0, 4.0])
@@ -863,10 +932,16 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
                 ("Save in the editor", "Ctrl+S"),
             ] {
                 ui.label(action);
-                ui.label(RichText::new(keys).monospace());
+                ui.label(
+                    RichText::new(keys)
+                        .monospace()
+                        .color(ui.visuals().selection.bg_fill),
+                );
                 ui.end_row();
             }
         });
+    card_end(card, outer);
+    let ui = outer;
     ui.data_mut(|d| {
         match capturing {
             Some(id) => {
@@ -878,17 +953,103 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
     });
 }
 
-fn page_about(ui: &mut egui::Ui) {
-    page_title(ui, &crate::lang::tr("xTemir"));
-    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-    ui.add_space(4.0);
-    ui.label(crate::lang::tr(
-        "A tabbed SSH and serial session manager for Windows and Linux. \
-         Written by Claude (Anthropic) for a user who wanted tabs in PuTTY.",
-    ));
-    ui.add_space(4.0);
-    ui.hyperlink("https://github.com/Abdukosim/xTemir");
-    ui.label(crate::lang::tr("License: PolyForm Noncommercial 1.0.0"));
+fn page_about(ui: &mut egui::Ui, sessions: &str) {
+    let v = ui.visuals().clone();
+    egui::Frame::new()
+        .fill(v.faint_bg_color)
+        .stroke(egui::Stroke::new(
+            1.0,
+            v.widgets.noninteractive.bg_stroke.color,
+        ))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(24, 28))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                let (icon, _) =
+                    ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::hover());
+                if let Some(texture) = crate::about::logo(ui.ctx()) {
+                    ui.put(icon, egui::Image::new(&texture).fit_to_exact_size(icon.size()));
+                }
+                ui.label(RichText::new("xTemir").size(22.0).strong());
+                let text = format!(
+                    "{} {}",
+                    crate::lang::tr("Version"),
+                    env!("CARGO_PKG_VERSION")
+                );
+                let galley = ui.painter().layout_no_wrap(
+                    text,
+                    egui::FontId::proportional(11.0),
+                    ui.visuals().selection.bg_fill,
+                );
+                let (pill, _) = ui.allocate_exact_size(
+                    galley.size() + egui::vec2(18.0, 6.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter().rect(
+                    pill,
+                    255,
+                    ui.visuals().selection.bg_fill.gamma_multiply(0.12),
+                    egui::Stroke::new(1.0, ui.visuals().selection.bg_fill.gamma_multiply(0.4)),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().galley(
+                    pill.center() - galley.size() / 2.0,
+                    galley,
+                    ui.visuals().selection.bg_fill,
+                );
+                ui.scope(|ui| {
+                    ui.set_max_width(460.0);
+                    helper(
+                        ui,
+                        crate::lang::tr(
+                            "A tabbed SSH and serial session manager for Windows and Linux. \
+                             Written for users who wanted tabs in PuTTY.",
+                        ),
+                    );
+                    helper(
+                        ui,
+                        crate::lang::tr(
+                            "No telemetry. Passwords are saved only in your KeePass database.",
+                        ),
+                    );
+                });
+                ui.add_space(4.0);
+                let (line, _) =
+                    ui.allocate_exact_size(egui::vec2(420.0, 1.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(line, 0.0, v.widgets.noninteractive.bg_stroke.color);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 330.0).max(0.0) / 2.0);
+                    helper(ui, crate::lang::tr("Source repository:"));
+                    ui.hyperlink_to(
+                        RichText::new("Abdukosim / xTemir").strong(),
+                        "https://github.com/Abdukosim/xTemir",
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 330.0).max(0.0) / 2.0);
+                    helper(ui, crate::lang::tr("License:"));
+                    ui.label(RichText::new("PolyForm Noncommercial 1.0.0").strong());
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 520.0).max(0.0) / 2.0);
+                    let mut text = sessions.to_string();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(400.0)
+                            .margin(egui::Margin::symmetric(10, 6)),
+                    );
+                    if ui.button(crate::lang::tr("Copy Path")).clicked() {
+                        ui.ctx().copy_text(sessions.to_string());
+                    }
+                });
+            });
+        });
 }
 
 /// A drop-down with the entries of the KeePass database.
@@ -929,16 +1090,39 @@ fn entry_picker(
 
 /// A titled card of an options page.
 fn options_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
-    card(ui, |ui| {
-        card_title(ui, crate::lang::tr(title));
-        add(ui);
-    });
+    let v = ui.visuals().clone();
+    egui::Frame::new()
+        .fill(v.faint_bg_color)
+        .stroke(egui::Stroke::new(
+            1.0,
+            v.widgets.noninteractive.bg_stroke.color,
+        ))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(20, 16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.horizontal(|ui| {
+                let (bar, _) = ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    bar,
+                    egui::CornerRadius::same(2),
+                    ui.visuals().selection.bg_fill,
+                );
+                ui.label(
+                    RichText::new(crate::lang::tr(title))
+                        .size(13.0)
+                        .strong()
+                        .color(ui.visuals().strong_text_color()),
+                );
+            });
+            add(ui);
+        });
+    ui.add_space(16.0);
 }
 
-fn page_title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(18.0).strong());
-    ui.add_space(8.0);
-}
+/// The tab above the page already names it.
+fn page_title(_ui: &mut egui::Ui, _text: &str) {}
 
 impl App {
     /// Save / Cancel of an open proxy or gateway form, in a fixed row above the
@@ -979,7 +1163,7 @@ impl App {
                         egui::Button::new(
                             RichText::new(crate::lang::tr("Save")).color(egui::Color32::WHITE),
                         )
-                        .fill(crate::menu::ACCENT),
+                        .fill(ui.visuals().selection.bg_fill),
                     )
                     .clicked();
                 note(ui, &error, true);
@@ -1018,170 +1202,332 @@ impl App {
     pub fn options_ui(&mut self, ui: &mut egui::Ui, state: &mut OptionsState) -> bool {
         let mut keep = true;
         let gateway_label = self.gateway_label();
-        // As tall as the window allows, and wider than before.
-        let height = (ui.ctx().content_rect().height() - 230.0).clamp(400.0, 760.0);
-        ui.horizontal_top(|ui| {
-            egui::Frame::new()
-                .fill(ui.visuals().panel_fill)
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    ui.visuals().widgets.noninteractive.bg_stroke.color,
-                ))
-                .corner_radius(8)
-                .inner_margin(8)
-                .show(ui, |ui| {
-                    ui.set_width(200.0);
-                    ui.set_min_height(height - 16.0);
-                    ui.vertical(|ui| {
-                        category_tree(ui, &mut state.page, &mut state.search)
-                    });
-                });
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
-                ui.set_width(700.0);
-                page_tabs(ui, &mut state.page, gateway_label.as_deref());
-                self.edit_bar(ui, state);
-                egui::ScrollArea::vertical()
-                    .id_salt(("options page", state.page as u8))
-                    .max_height(height - 70.0)
-                    .min_scrolled_height(height - 70.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width(684.0);
-                        let own_cards = matches!(
-                            state.page,
-                            Page::Sftp
-                                | Page::General
-                                | Page::SshKex
-                                | Page::SshHostKeys
-                                | Page::Tags
-                                | Page::SessionsPanel
-                        );
-                        let mut draw = |ui: &mut egui::Ui| {
-                                match state.page {
-                                    Page::Paths => self.page_paths(ui),
-                                    Page::MasterPassword => self.page_master(ui, &mut state.master),
-                                    Page::Lock => self.page_lock(ui),
-                                    Page::Credentials => {
-                                        self.page_credentials(ui, &mut state.keepass)
-                                    }
-                                    Page::Backup => {
-                                        self.page_backup(ui, &mut state.export, &mut state.import)
-                                    }
-                                    Page::Icons => self.page_icons(ui),
-                                    Page::Snippets => self.page_snippets(ui),
-                                    Page::Appearance => self.page_appearance(ui, false),
-                                    Page::FontColors => self.page_appearance(ui, true),
-                                    Page::General => self.page_general(ui),
-                                    Page::Audit => self.page_audit(ui),
-                                    Page::Layout => self.page_layout(ui),
-                                    Page::Logging => self.page_logging(ui),
-                                    Page::SshOptions => self.page_ssh(ui),
-                                    Page::SshKex => self.page_kex(ui),
-                                    Page::SshHostKeys => self.page_host_keys(ui),
-                                    Page::SshCiphers => self.page_ciphers(ui),
-                                    Page::Tags => self.page_tags(ui),
-                                    Page::SessionsPanel => self.page_sessions_panel(ui),
-                                    Page::Sftp => self.page_files(ui),
-                                    Page::Tools => page_tools(ui, &mut state.keygen),
-                                    Page::Proxies => self.page_proxies(
-                                        ui,
-                                        &mut state.proxy,
-                                        &mut state.proxy_selected,
-                                    ),
-                                    Page::Gateways => self.page_gateways(
-                                        ui,
-                                        &mut state.gateway,
-                                        &mut state.gateway_selected,
-                                    ),
-                                    Page::Updates => self.page_updates(ui),
-                                    Page::Plugins => self.page_plugins(ui),
-                                    Page::About => page_about(ui),
-                                    Page::Command => self.page_command(ui),
-                                    Page::Scrolling => self.page_scrolling(ui),
-                                    Page::Keys => page_keys(ui, &mut self.settings),
-                                }
-                        };
-                        if own_cards {
-                            draw(ui);
-                        } else {
-                            card(ui, draw);
-                        }
-                    });
-            });
-        });
-        ui.separator();
-        let (mut ok, mut cancel, mut apply, mut reset) = (false, false, false, false);
-        ui.horizontal(|ui| {
-            let busy = state.gateway.is_some() || state.proxy.is_some();
-            if state.confirm_reset {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(crate::lang::tr("Click again to reset everything"))
-                                .color(egui::Color32::WHITE),
-                        )
-                        .fill(egui::Color32::from_rgb(0xbf, 0x61, 0x6a)),
-                    )
-                    .clicked()
-                {
-                    reset = true;
-                }
-            } else if ui.button(crate::lang::tr("Reset to Defaults")).clicked() {
-                state.confirm_reset = true;
-            }
-            let dot = if state.status.is_empty() {
-                crate::lang::tr("All changes saved automatically")
+        let total_w = ui.available_width();
+        let body_h = (ui.ctx().content_rect().height() - 190.0).clamp(380.0, 700.0);
+        let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
+        let panel = ui.visuals().panel_fill;
+        widgets::style_window(ui);
+        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+
+        // Title bar: logo, name and version, a close button.
+        let (bar, bar_resp) =
+            ui.allocate_exact_size(egui::vec2(total_w, 36.0), egui::Sense::click_and_drag());
+        if bar_resp.dragged() {
+            state.offset += bar_resp.drag_delta();
+        }
+        ui.painter().rect_filled(
+            bar,
+            egui::CornerRadius {
+                nw: 8,
+                ne: 8,
+                sw: 0,
+                se: 0,
+            },
+            ui.visuals().extreme_bg_color,
+        );
+        ui.painter().line_segment(
+            [bar.left_bottom(), bar.right_bottom()],
+            egui::Stroke::new(1.0, line),
+        );
+        let logo = egui::Rect::from_center_size(
+            bar.left_center() + egui::vec2(21.0, 0.0),
+            egui::Vec2::splat(18.0),
+        );
+        if let Some(texture) = crate::about::logo(ui.ctx()) {
+            ui.put(logo, egui::Image::new(&texture).fit_to_exact_size(logo.size()));
+        }
+        ui.painter().text(
+            bar.left_center() + egui::vec2(38.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            format!("xTemir Settings — v{}", env!("CARGO_PKG_VERSION")),
+            egui::FontId::proportional(12.5),
+            ui.visuals().text_color(),
+        );
+        let close = egui::Rect::from_center_size(
+            bar.right_center() - egui::vec2(26.0, 0.0),
+            egui::vec2(28.0, 22.0),
+        );
+        let close_resp = ui.interact(
+            close,
+            ui.make_persistent_id("options close"),
+            egui::Sense::click(),
+        );
+        if close_resp.hovered() {
+            ui.painter()
+                .rect_filled(close, 4.0, egui::Color32::from_rgb(0xef, 0x44, 0x44));
+        }
+        ui.painter().text(
+            close.center(),
+            egui::Align2::CENTER_CENTER,
+            "×",
+            egui::FontId::proportional(15.0),
+            if close_resp.hovered() {
+                egui::Color32::WHITE
             } else {
-                state.status.clone()
-            };
-            let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-            ui.painter().circle_filled(
-                r.center(),
-                4.0,
-                egui::Color32::from_rgb(0xa3, 0xbe, 0x8c),
+                ui.visuals().weak_text_color()
+            },
+        );
+        let mut cancel = false;
+        if close_resp.clicked() {
+            keep = false;
+        }
+
+        let side_w = 220.0;
+        let main_w = (total_w - side_w - 1.0).max(300.0);
+        {
+            // Fixed rects: the left panel is exactly side_w wide and the right
+            // column starts at its right edge, so they can never overlap.
+            let (body, _) =
+                ui.allocate_exact_size(egui::vec2(total_w, body_h), egui::Sense::hover());
+            let side = egui::Rect::from_min_size(body.min, egui::vec2(side_w, body_h));
+            let main_rect = egui::Rect::from_min_max(
+                egui::pos2(side.right() + 1.0, body.top()),
+                body.right_bottom(),
             );
-            ui.weak(dot);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ok = ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(crate::lang::tr("  OK  ")).color(egui::Color32::WHITE),
+            // Left: search and the eight groups.
+            ui.painter().rect_filled(side, 0.0, panel);
+            ui.painter().line_segment(
+                [side.right_top(), side.right_bottom()],
+                egui::Stroke::new(1.0, line),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(side.shrink2(egui::vec2(10.0, 12.0)))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(side.intersect(ui.clip_rect()));
+                    category_tree(ui, &mut state.page, &mut state.search)
+                },
+            );
+            // Reset lives at the bottom of the side list, far from OK, and asks first.
+            let reset_area = egui::Rect::from_min_max(
+                egui::pos2(side.left() + 10.0, side.bottom() - 74.0),
+                egui::pos2(side.right() - 10.0, side.bottom() - 8.0),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(reset_area)
+                    .layout(egui::Layout::bottom_up(egui::Align::Min)),
+                |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    if state.confirm_reset {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(egui::Button::new(
+                                    RichText::new(crate::lang::tr("Yes, reset"))
+                                        .color(egui::Color32::from_rgb(0xfc, 0xa5, 0xa5)),
+                                ))
+                                .clicked()
+                            {
+                                let kept = &self.settings;
+                                let mut fresh = crate::settings::Settings::default();
+                                fresh.keepass_database = kept.keepass_database.clone();
+                                fresh.keepass_key_file = kept.keepass_key_file.clone();
+                                fresh.language = kept.language.clone();
+                                self.settings = fresh;
+                                state.confirm_reset = false;
+                            }
+                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                                state.confirm_reset = false;
+                            }
+                        });
+                        ui.label(
+                            RichText::new(crate::lang::tr("Reset ALL settings to defaults?"))
+                                .size(12.0)
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    } else if ui
+                        .add(egui::Button::new(
+                            RichText::new(crate::lang::tr("Reset to Defaults"))
+                                .size(12.0)
+                                .color(ui.visuals().weak_text_color()),
+                        ))
+                        .clicked()
+                    {
+                        state.confirm_reset = true;
+                    }
+                },
+            );
+            // Right: tabs of the group, then the page.
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(main_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(main_rect.intersect(ui.clip_rect()));
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    ui.set_width(main_w);
+                    ui.set_height(body_h);
+                    page_tabs(ui, &mut state.page, gateway_label.as_deref());
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(24, 0))
+                        .show(ui, |ui| {
+                            ui.set_width(main_w - 48.0);
+                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                            self.edit_bar(ui, state);
+                        });
+                    egui::ScrollArea::vertical()
+                        .id_salt(("options page", state.page as u8))
+                        .max_height(body_h - 44.0)
+                        .min_scrolled_height(body_h - 44.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin {
+                                    left: 24,
+                                    right: 24,
+                                    top: 20,
+                                    bottom: 28,
+                                })
+                                .show(ui, |ui| {
+                                    ui.set_width((main_w - 48.0 - 8.0).min(880.0));
+                                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                                    let outer = &mut *ui;
+                                    let mut card = flat_card_title(state.page)
+                                        .map(|title| card_begin(outer, title));
+                                    let ui: &mut egui::Ui = match card.as_mut() {
+                                        Some(c) => &mut c.content_ui,
+                                        None => &mut *outer,
+                                    };
+                                    match state.page {
+                                        Page::Paths => self.page_paths(ui),
+                                        Page::MasterPassword => {
+                                            self.page_master(ui, &mut state.master)
+                                        }
+                                        Page::Lock => self.page_lock(ui),
+                                        Page::Credentials => {
+                                            self.page_credentials(ui, &mut state.keepass)
+                                        }
+                                        Page::Backup => self.page_backup(
+                                            ui,
+                                            &mut state.export,
+                                            &mut state.import,
+                                        ),
+                                        Page::Icons => self.page_icons(ui),
+                                        Page::Snippets => self.page_snippets(ui),
+                                        Page::Appearance => self.page_appearance(ui, false),
+                                        Page::FontColors => self.page_appearance(ui, true),
+                                        Page::General => self.page_general(ui),
+                                        Page::Audit => self.page_audit(ui),
+                                        Page::Layout => self.page_layout(ui),
+                                        Page::TabBar => self.page_tabbar(ui),
+                                        Page::Status => crate::status::page(
+                                            ui,
+                                            &mut self.settings.status,
+                                            &mut self.status.live,
+                                        ),
+                                        Page::Logging => self.page_logging(ui),
+                                        Page::SshOptions => self.page_ssh(ui),
+                                        Page::SshKex => self.page_kex(ui),
+                                        Page::SshHostKeys => self.page_host_keys(ui),
+                                        Page::SshCiphers => self.page_ciphers(ui),
+                                        Page::Tags => self.page_tags(ui),
+                                        Page::SessionsPanel => self.page_sessions_panel(ui),
+                                        Page::Sftp => self.page_files(ui),
+                                        Page::Tools => page_tools(ui, &mut state.keygen),
+                                        Page::Proxies => self.page_proxies(
+                                            ui,
+                                            &mut state.proxy,
+                                            &mut state.proxy_selected,
+                                        ),
+                                        Page::Gateways => self.page_gateways(
+                                            ui,
+                                            &mut state.gateway,
+                                            &mut state.gateway_selected,
+                                        ),
+                                        Page::Updates => self.page_updates(ui),
+                                        Page::Plugins => self.page_plugins(ui),
+                                        Page::About => {
+                                            page_about(ui, &self.path.display().to_string())
+                                        }
+                                        Page::Command => self.page_command(ui),
+                                        Page::Scrolling => self.page_scrolling(ui),
+                                        Page::Keys => page_keys(ui, &mut self.settings),
+                                    }
+                                    if let Some(card) = card {
+                                        card_end(card, outer);
+                                    }
+                                });
+                        });
+                },
+            );
+        }
+
+        // Bottom bar: status, Cancel, Save & Apply, OK.
+        let (foot, _) = ui.allocate_exact_size(egui::vec2(total_w, 54.0), egui::Sense::hover());
+        ui.painter().rect_filled(
+            foot,
+            egui::CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: 8,
+                se: 8,
+            },
+            panel,
+        );
+        ui.painter().line_segment(
+            [foot.left_top(), foot.right_top()],
+            egui::Stroke::new(1.0, line),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(foot.shrink2(egui::vec2(20.0, 0.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(10.0, 0.0);
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
+                ui.painter().circle_filled(
+                    dot.center(),
+                    3.5,
+                    egui::Color32::from_rgb(0x14, 0xb8, 0xa6),
+                );
+                ui.label(
+                    RichText::new(if state.gateway.is_some() || state.proxy.is_some() {
+                        crate::lang::tr("An edit is open: OK saves it.")
+                    } else {
+                        crate::lang::tr("All changes saved automatically")
+                    })
+                    .size(12.0)
+                    .color(ui.visuals().weak_text_color()),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(10.0, 0.0);
+                    if primary(ui, &crate::lang::tr("OK")).clicked() && self.save_open_edit(state) {
+                        keep = false;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(crate::lang::tr("Save & Apply"))
+                                .min_size(egui::vec2(0.0, 28.0)),
                         )
-                        .fill(crate::menu::ACCENT),
-                    )
-                    .clicked();
-                apply = ui.button(crate::lang::tr("Save & Apply")).clicked();
-                cancel = ui.button(crate::lang::tr("Cancel")).clicked();
-                if busy {
-                    ui.weak(crate::lang::tr("An edit is open: OK saves it."));
-                }
-            });
-        });
-        if ok && self.save_open_edit(state) {
-            keep = false;
-        }
-        if apply && self.save_open_edit(state) {
-            self.save_settings();
-            state.status = crate::lang::tr("Saved and applied");
-            state.snapshot = self.settings.clone();
-        }
-        if reset {
-            self.reset_settings();
-            state.confirm_reset = false;
-            state.status = crate::lang::tr("Settings are back to the defaults");
-        }
-        if cancel {
-            self.settings = state.snapshot.clone();
-            let dir = crate::lang::dir_of(&self.path);
-            crate::lang::select(&self.settings.language, &dir);
-            keep = false;
-        }
+                        .clicked()
+                        && self.save_open_edit(state)
+                    {
+                        self.save_settings();
+                        state.original = self.settings.clone();
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(crate::lang::tr("Cancel"))
+                                .min_size(egui::vec2(0.0, 28.0)),
+                        )
+                        .clicked()
+                    {
+                        cancel = true;
+                    }
+                });
+            },
+        );
         if ui.input(|i| i.key_pressed(Key::Escape))
             && state.proxy.is_none()
             && state.gateway.is_none()
         {
             keep = false;
+        }
+        if cancel {
+            self.settings = state.original.clone();
+            self.save_settings();
+            return false;
         }
         if !keep {
             self.save_settings();
@@ -1189,55 +1535,40 @@ impl App {
         keep
     }
 
-    /// Puts the program settings back to the defaults. The lists you made
-    /// (proxies, servers, snippets, bookmarks) and the KeePass paths stay.
-    fn reset_settings(&mut self) {
-        let old = std::mem::take(&mut self.settings);
-        let s = &mut self.settings;
-        s.proxies = old.proxies;
-        s.gateways = old.gateways;
-        s.snippets = old.snippets;
-        s.sftp_bookmarks = old.sftp_bookmarks;
-        s.keepass_database = old.keepass_database;
-        s.keepass_key_file = old.keepass_key_file;
-        s.keepass_tag = old.keepass_tag;
-        s.plugins_enabled = old.plugins_enabled;
-        s.quick_history = old.quick_history;
-        s.last_connected = old.last_connected;
-        s.language = old.language;
-        self.save_settings();
-    }
-
     fn page_paths(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Configuration Paths"));
         let sessions = self.path.display().to_string();
         let settings = self.settings_path.display().to_string();
-        egui::Grid::new("paths")
-            .num_columns(3)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                path_row(ui, "Sessions", &sessions);
-                path_row(ui, "Settings", &settings);
-                let database = &self.settings.keepass_database;
-                path_row(
-                    ui,
-                    "Passwords",
-                    if database.is_empty() {
-                        "(none)"
-                    } else {
-                        database
-                    },
-                );
-            });
-        ui.add_space(6.0);
-        ui.weak(crate::lang::tr(
-            "Set the XTEMIR_CONFIG environment variable to keep the sessions \
-             file somewhere else.",
-        ));
-        ui.weak(if self.vault.is_some() {
-            "The sessions file is encrypted with the master password."
-        } else {
-            "The sessions file is not encrypted. Set a master password to encrypt it."
+        let copy = crate::lang::tr("Copy Path");
+        options_card(ui, "Configuration paths", |ui| {
+            path_field(ui, &crate::lang::tr("Sessions"), &sessions, &copy);
+            path_field(ui, &crate::lang::tr("Settings"), &settings, &copy);
+            let database = &self.settings.keepass_database;
+            path_field(
+                ui,
+                &crate::lang::tr("Passwords"),
+                if database.is_empty() {
+                    "(none)"
+                } else {
+                    database
+                },
+                &copy,
+            );
+            helper(
+                ui,
+                crate::lang::tr(
+                    "Set the XTEMIR_CONFIG environment variable to keep the sessions \
+                     file somewhere else.",
+                ),
+            );
+            helper(
+                ui,
+                if self.vault.is_some() {
+                    "The sessions file is encrypted with the master password."
+                } else {
+                    "The sessions file is not encrypted. Set a master password to encrypt it."
+                },
+            );
         });
     }
 
@@ -1308,9 +1639,10 @@ impl App {
         });
         if self.vault.is_some() && self.settings.master_opens_keepass {
             ui.add_space(6.0);
-            ui.weak(crate::lang::tr(
-                "This password is also tried on the KeePass database.",
-            ));
+            helper(
+                ui,
+                crate::lang::tr("This password is also tried on the KeePass database."),
+            );
         }
     }
 
@@ -1371,13 +1703,16 @@ impl App {
                     }
                 }
             });
-        ui.weak(if open {
-            "Unlocked."
-        } else if exists {
-            "Locked."
-        } else {
-            "This file does not exist yet: it will be created."
-        });
+        helper(
+            ui,
+            if open {
+                "Unlocked."
+            } else if exists {
+                "Locked."
+            } else {
+                "This file does not exist yet: it will be created."
+            },
+        );
         note(ui, &form.error, true);
         ui.horizontal(|ui| {
             if !open {
@@ -1435,7 +1770,7 @@ impl App {
         ui.add_space(8.0);
         ui.separator();
         if self.vault.is_some()
-            && crate::menu::check(
+            && switch(
                 ui,
                 &mut self.settings.master_opens_keepass,
                 crate::lang::tr("Unlock this database together with the master password"),
@@ -1450,22 +1785,24 @@ impl App {
             let on = self.settings.master_opens_keepass;
             self.remember_keepass_password(on);
         }
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Tag for hosts"));
+        row(ui, &crate::lang::tr("Tag for hosts"), |ui| {
             let tag = ui.add(
                 egui::TextEdit::singleline(&mut self.settings.keepass_tag)
                     .desired_width(120.0)
-                    .hint_text("tabterm"),
+                    .hint_text("xTemir"),
             );
             if tag.lost_focus() {
                 self.settings.keepass_tag = self.settings.keepass_tag.trim().to_string();
                 self.save_settings();
             }
         });
-        ui.weak(crate::lang::tr(
-            "Entries with this tag are suggested when you type in \"Enter host\". \
+        helper(
+            ui,
+            crate::lang::tr(
+                "Entries with this tag are suggested when you type in \"Enter host\". \
              New passwords saved by xTemir get it automatically.",
-        ));
+            ),
+        );
         self.entry_table(ui, form);
     }
 
@@ -1485,14 +1822,15 @@ impl App {
             );
         });
         if tag.is_empty() {
-            ui.weak(crate::lang::tr("Enter a tag above to mark entries."));
+            helper(ui, crate::lang::tr("Enter a tag above to mark entries."));
             return;
         }
         let writable = keepass.writable();
         if !writable {
-            ui.weak(crate::lang::tr(
-                "KDBX 3 databases are read only: tags cannot be changed here.",
-            ));
+            helper(
+                ui,
+                crate::lang::tr("KDBX 3 databases are read only: tags cannot be changed here."),
+            );
         }
         let wanted = form.filter.to_lowercase();
         let entries = keepass.entries();
@@ -1508,10 +1846,10 @@ impl App {
                         .striped(true)
                         .spacing([14.0, 4.0])
                         .show(ui, |ui| {
-                            ui.weak(crate::lang::tr("Title"));
-                            ui.weak(crate::lang::tr("User"));
-                            ui.weak(crate::lang::tr("Host"));
-                            ui.weak(format!("Tag \"{tag}\""));
+                            helper(ui, crate::lang::tr("Title"));
+                            helper(ui, crate::lang::tr("User"));
+                            helper(ui, crate::lang::tr("Host"));
+                            helper(ui, format!("Tag \"{tag}\""));
                             ui.end_row();
                             for entry in &entries {
                                 let host = entry
@@ -1528,7 +1866,8 @@ impl App {
                                 ui.label(host);
                                 let mut on = entry.has_tag(&tag);
                                 if ui
-                                    .add_enabled(writable, egui::Checkbox::without_text(&mut on))
+                                    .add_enabled_ui(writable, |ui| switch(ui, &mut on, ""))
+                                    .inner
                                     .changed()
                                 {
                                     toggle = Some((entry.id.clone(), on));
@@ -1547,20 +1886,24 @@ impl App {
 
     fn page_backup(&mut self, ui: &mut egui::Ui, export: &mut FileForm, import: &mut FileForm) {
         page_title(ui, &crate::lang::tr("Export / Import"));
-        ui.label(crate::lang::tr(
-            "Saves the sessions, groups, proxies and settings, and the KeePass database with \
-             the passwords, in one file, to move them to another computer.",
-        ));
-        ui.add_space(8.0);
-        ui.label(RichText::new("Export").strong());
-        crate::menu::check(
+        helper(
+            ui,
+            crate::lang::tr(
+                "Saves the sessions, groups, proxies and settings, and the KeePass database with \
+                 the passwords, in one file, to move them to another computer.",
+            ),
+        );
+        let mut card = card_begin(ui, "Export");
+        let ui_outer = ui;
+        let ui = &mut card.content_ui;
+        switch(
             ui,
             &mut export.with_config,
             crate::lang::tr("Sessions, groups, proxies and settings"),
         );
         let has_db = !self.settings.keepass_database.trim().is_empty();
         ui.add_enabled_ui(has_db, |ui| {
-            crate::menu::check(
+            switch(
                 ui,
                 &mut export.with_db,
                 crate::lang::tr("KeePass database (the passwords)"),
@@ -1569,11 +1912,14 @@ impl App {
         });
         let with_db = has_db && export.with_db;
         if with_db {
-            ui.weak(crate::lang::tr(
-                "The database stays locked by its own master password. The export is \
+            helper(
+                ui,
+                crate::lang::tr(
+                    "The database stays locked by its own master password. The export is \
                  encrypted too, so it needs a password below. The KeePass key file, if you \
                  use one, is not included: copy it yourself.",
-            ));
+                ),
+            );
         }
         ui.add_space(4.0);
         egui::Grid::new("export")
@@ -1582,7 +1928,11 @@ impl App {
             .show(ui, |ui| {
                 ui.label(crate::lang::tr("File"));
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut export.path).desired_width(330.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut export.path)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(330.0),
+                    );
                     if ui.button(crate::lang::tr("Browse…")).clicked() {
                         let start = PathBuf::from(export.path.trim());
                         let mut dialog = rfd::FileDialog::new()
@@ -1605,11 +1955,14 @@ impl App {
                     secret(ui, &crate::lang::tr("Repeat"), &mut export.repeat);
                 }
             });
-        ui.weak(if with_db {
-            "The password is required: it encrypts the whole file."
-        } else {
-            "A password is optional; with it the file is encrypted."
-        });
+        helper(
+            ui,
+            if with_db {
+                "The password is required: it encrypts the whole file."
+            } else {
+                "A password is optional; with it the file is encrypted."
+            },
+        );
         ui.horizontal(|ui| {
             if ui.button(crate::lang::tr("Export")).clicked() {
                 let path = PathBuf::from(export.path.trim());
@@ -1653,17 +2006,22 @@ impl App {
             }
         });
         note(ui, &export.message, export.failed);
-
-        ui.add_space(10.0);
-        ui.separator();
-        ui.label(RichText::new("Import").strong());
+        card_end(card, ui_outer);
+        let ui = ui_outer;
+        let mut card = card_begin(ui, "Import");
+        let ui_outer = ui;
+        let ui = &mut card.content_ui;
         egui::Grid::new("import")
             .num_columns(2)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 ui.label(crate::lang::tr("File"));
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut import.path).desired_width(330.0));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut import.path)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(330.0),
+                    );
                     if ui.button(crate::lang::tr("Browse…")).clicked() {
                         let start = PathBuf::from(import.path.trim());
                         let mut dialog = rfd::FileDialog::new().set_title("Choose the export file");
@@ -1678,21 +2036,24 @@ impl App {
                 ui.end_row();
                 secret(ui, &crate::lang::tr("Password"), &mut import.password);
             });
-        crate::menu::check(
+        switch(
             ui,
             &mut import.with_settings,
             crate::lang::tr("Also take over the program settings"),
         );
-        crate::menu::check(
+        switch(
             ui,
             &mut import.with_db,
             crate::lang::tr("Restore the KeePass database, if the file has one"),
         );
-        ui.weak(crate::lang::tr(
-            "Only sessions that are missing are added; nothing is deleted. A restored \
+        helper(
+            ui,
+            crate::lang::tr(
+                "Only sessions that are missing are added; nothing is deleted. A restored \
              database is saved as a new file next to the sessions file; it is used only \
              when none is set up yet.",
-        ));
+            ),
+        );
         if ui.button(crate::lang::tr("Import")).clicked() {
             let path = PathBuf::from(import.path.trim());
             let result = if !self.can_save() {
@@ -1754,6 +2115,7 @@ impl App {
             }
         }
         note(ui, &import.message, import.failed);
+        card_end(card, ui_outer);
     }
 
     fn page_logging(&mut self, ui: &mut egui::Ui) {
@@ -1765,7 +2127,7 @@ impl App {
         ui.add_space(8.0);
         let before = self.settings.clone();
         let default_dir = self.log_dir().display().to_string();
-        crate::menu::check(
+        switch(
             ui,
             &mut self.settings.log_sessions,
             crate::lang::tr("Write a log file for every session"),
@@ -1797,10 +2159,13 @@ impl App {
                 );
                 ui.end_row();
             });
-        ui.weak(crate::lang::tr(
-            "A file that reaches the largest size continues in a new part. Older files \
+        helper(
+            ui,
+            crate::lang::tr(
+                "A file that reaches the largest size continues in a new part. Older files \
              are deleted whenever a new log is started.",
-        ));
+            ),
+        );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui.button(crate::lang::tr("Delete old logs now")).clicked() {
@@ -1820,7 +2185,7 @@ impl App {
             }
         });
         if let Some(note) = ui.data(|d| d.get_temp::<String>(ui.make_persistent_id("log note"))) {
-            ui.weak(note);
+            helper(ui, note);
         }
         if self.settings != before {
             self.save_settings();
@@ -1830,28 +2195,36 @@ impl App {
     fn page_general(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Language and startup"));
         options_card(ui, "Language", |ui| self.language_row(ui));
-        card(ui, |ui| self.tray_row(ui));
-        card(ui, |ui| self.quick_history_card(ui));
+        if cfg!(windows) {
+            options_card(ui, "System Tray", |ui| self.tray_row(ui));
+        }
+        options_card(ui, "Quick Connect History", |ui| {
+            self.quick_history_card(ui)
+        });
     }
 
     fn page_audit(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Audit and known hosts"));
         let before = self.settings.clone();
-        self.known_hosts_card(ui);
-        ui.add_space(14.0);
-        ui.separator();
-        card_title(ui, crate::lang::tr("Audit log"));
-        ui.weak(crate::lang::tr(
-            "One line for each start, lock, connection, file transfer and change of sessions, with the time and the user of this computer. Passwords and keys are never written.",
-        ));
-        crate::menu::check(
+        let mut card = card_begin(ui, "Known Servers (known_hosts)");
+        let outer = ui;
+        self.known_hosts_card(&mut card.content_ui);
+        card_end(card, outer);
+        let mut card = card_begin(outer, "Audit Log");
+        let ui = &mut card.content_ui;
+        helper(
+            ui,
+            crate::lang::tr(
+                "One line for each start, lock, connection, file transfer and change of sessions, with the time and the user of this computer. Passwords and keys are never written.",
+            ),
+        );
+        switch(
             ui,
             &mut self.settings.audit_on,
             crate::lang::tr("Write the audit log"),
         );
         let audit_dir = self.settings_dir();
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Largest file"));
+        row(ui, &crate::lang::tr("Largest file"), |ui| {
             ui.add(
                 egui::DragValue::new(&mut self.settings.audit_max_mb)
                     .range(1..=1024)
@@ -1876,14 +2249,21 @@ impl App {
                 crate::audit::clear(&audit_dir);
             }
         });
-        ui.weak(format!(
-            "{}: {}",
-            crate::lang::tr("File"),
-            crate::audit::file_in(&audit_dir).display()
-        ));
-        ui.weak(crate::lang::tr(
-            "When the file reaches the largest size, it continues in a new file; one older file is kept.",
-        ));
+        helper(
+            ui,
+            format!(
+                "{}: {}",
+                crate::lang::tr("File"),
+                crate::audit::file_in(&audit_dir).display()
+            ),
+        );
+        helper(
+            ui,
+            crate::lang::tr(
+                "When the file reaches the largest size, it continues in a new file; one older file is kept.",
+            ),
+        );
+        card_end(card, outer);
         if self.settings != before {
             self.save_settings();
         }
@@ -1893,16 +2273,14 @@ impl App {
         page_title(ui, &crate::lang::tr("Command"));
         ui.label(crate::lang::tr("Program of \"New Local Terminal\" (File menu, Ctrl+Shift+T). Leave empty for the default."));
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Local shell"));
+        row(ui, &crate::lang::tr("Local shell"), |ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.settings.local_shell)
                     .hint_text(if cfg!(windows) { "cmd.exe" } else { "$SHELL" })
                     .desired_width(300.0),
             );
         });
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Presets"));
+        row(ui, &crate::lang::tr("Presets"), |ui| {
             let presets: &[&str] = if cfg!(windows) {
                 &["cmd.exe", "powershell.exe", "pwsh.exe", "wsl.exe"]
             } else {
@@ -1918,10 +2296,13 @@ impl App {
             }
         });
         ui.add_space(4.0);
-        ui.weak(crate::lang::tr(
-            "Arguments may follow the program, separated by spaces (for example \
+        helper(
+            ui,
+            crate::lang::tr(
+                "Arguments may follow the program, separated by spaces (for example \
              `bash -l`). A saved session of the type \"Local shell\" can have its own command.",
-        ));
+            ),
+        );
     }
 
     fn page_lock(&mut self, ui: &mut egui::Ui) {
@@ -1941,7 +2322,8 @@ impl App {
         ui.label(crate::lang::tr("Lock after"));
         // A long slider: drag it and the minutes change.
         ui.spacing_mut().slider_width = (ui.available_width() - 150.0).clamp(200.0, 520.0);
-        ui.add(
+        slider(
+            ui,
             egui::Slider::new(&mut self.settings.lock_minutes, 0..=240)
                 .clamping(egui::SliderClamping::Never)
                 .custom_formatter(|n, _| {
@@ -1991,21 +2373,23 @@ impl App {
             );
             ui.end_row();
         });
-        ui.weak(crate::lang::tr(
-            "A new size applies to new tabs. The scroll bar is on the right of the terminal.",
-        ));
-        ui.add_space(10.0);
-        card_title(ui, crate::lang::tr("Mouse"));
-        let changed = crate::menu::check(
+        helper(
+            ui,
+            crate::lang::tr(
+                "A new size applies to new tabs. The scroll bar is on the right of the terminal.",
+            ),
+        );
+        let changed = switch(
             ui,
             &mut self.settings.right_click_paste,
             crate::lang::tr("Right click pastes (instead of opening a menu)"),
         )
         .changed();
-        ui.weak(crate::lang::tr(
-            "Middle click always pastes. Shift+Insert pastes with either setting.",
-        ));
-        let plain = crate::menu::check(
+        helper(
+            ui,
+            crate::lang::tr("Middle click always pastes. Shift+Insert pastes with either setting."),
+        );
+        let plain = switch(
             ui,
             &mut self.settings.plain_paste,
             crate::lang::tr("Plain paste: no highlight, one Enter runs it"),
@@ -2019,18 +2403,150 @@ impl App {
         let delay = ui
             .horizontal(|ui| {
                 ui.label(crate::lang::tr("Pause between pasted lines"));
-                ui.add(egui::Slider::new(&mut self.settings.paste_delay_ms, 0..=1000).suffix(" ms"))
-                    .on_hover_text(crate::lang::tr(
-                        "For switches and other devices that lose lines when many arrive at \
+                slider(
+                    ui,
+                    egui::Slider::new(&mut self.settings.paste_delay_ms, 0..=1000).suffix(" ms"),
+                )
+                .on_hover_text(crate::lang::tr(
+                    "For switches and other devices that lose lines when many arrive at \
                          once. 0: paste everything at once.",
-                    ))
-                    .drag_stopped()
+                ))
+                .drag_stopped()
             })
             .inner;
         if plain || delay {
             self.save_settings();
         }
         if changed {
+            self.save_settings();
+        }
+    }
+
+    /// The Sessions module, listed with the plugins: on/off, its theme file.
+    fn builtin_sessions_module(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::lang::tr;
+        let theme = crate::plugin::dir_of(&self.path)
+            .parent()
+            .map(|p| p.join(crate::sessions::theme::FILE))
+            .unwrap_or_else(|| std::path::PathBuf::from(crate::sessions::theme::FILE));
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                switch(ui, &mut self.settings.sessions_enabled, "");
+                ui.label(RichText::new(tr("Sessions")).strong());
+                helper(ui, tr("built-in module"));
+            });
+            helper(
+                ui,
+                tr("The hosts panel and the Hub tab. Its look is in sessions_theme.toml."),
+            );
+            ui.horizontal(|ui| {
+                if ui.button(tr("Open theme file")).clicked() {
+                    let _ = crate::sftp_view::open_default(&theme);
+                }
+                if ui.button(tr("Reset theme")).clicked() {
+                    let _ = std::fs::write(&theme, include_str!("sessions/default_theme.toml"));
+                }
+                helper(ui, &theme.display().to_string());
+            });
+        });
+    }
+
+    /// The Modern Hub module, listed with the plugins: on/off and its settings.
+    fn builtin_tabbar_module(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::lang::tr;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                switch(ui, &mut self.settings.tabbar.enabled, "");
+                ui.label(RichText::new(tr("Tab bar")).strong());
+                helper(ui, tr("built-in module"));
+            });
+            helper(
+                ui,
+                tr("Five tab looks, protocol labels and own colours (tabs_theme.toml). Settings: Window > Tab bar."),
+            );
+        });
+    }
+
+    /// The server status module, listed with the plugins: on/off, its theme file.
+    fn builtin_status_module(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::lang::tr;
+        let before = self.settings.status.enabled;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                switch(ui, &mut self.settings.status.enabled, "");
+                ui.label(RichText::new(tr("Server status")).strong());
+                helper(ui, tr("built-in module"));
+            });
+            helper(
+                ui,
+                tr("CPU, memory, disks, network and more above the terminal of an SSH tab, read over SSH. Settings: Window > Server status. Look: status_theme.toml."),
+            );
+            ui.horizontal(|ui| {
+                if ui.button(tr("Open theme file")).clicked() {
+                    let _ = crate::sftp_view::open_default(self.status.live.path());
+                }
+                helper(ui, &self.status.live.path().display().to_string());
+            });
+        });
+        if self.settings.status.enabled != before {
+            self.save_settings();
+        }
+    }
+
+    fn builtin_hub_module(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::lang::tr;
+        let theme = crate::plugin::dir_of(&self.path)
+            .parent()
+            .map(|p| p.join(crate::sessions::theme::FILE))
+            .unwrap_or_else(|| std::path::PathBuf::from(crate::sessions::theme::FILE));
+        let before = self.settings.hub.clone();
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let h = &mut self.settings.hub;
+            ui.horizontal(|ui| {
+                switch(ui, &mut h.enabled, "");
+                ui.label(RichText::new(tr("Modern Hub")).strong());
+                helper(ui, tr("built-in module"));
+            });
+            helper(
+                ui,
+                tr("The Sessions as cards or rows in a tab. Opened with the toolbar button."),
+            );
+            ui.add_enabled_ui(h.enabled, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tr("Look"));
+                    ui.selectable_value(&mut h.style, 1, tr("Table"));
+                    ui.selectable_value(&mut h.style, 0, tr("Tree"));
+                    ui.selectable_value(&mut h.style, 2, tr("Chips"));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(tr("Card width"));
+                    ui.add(egui::Slider::new(&mut h.card_min_width, 200.0..=480.0).suffix(" px"));
+                });
+                ui.checkbox(
+                    &mut h.panel_open,
+                    tr("Keep the Sessions panel open beside the Hub"),
+                );
+                ui.label(tr("Shown on a card:"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut h.show_badge, tr("Protocol"));
+                    ui.checkbox(&mut h.show_address, tr("Address"));
+                    ui.checkbox(&mut h.show_folder, tr("Group"));
+                    ui.checkbox(&mut h.show_tags, tr("Tags"));
+                    ui.checkbox(&mut h.show_sftp, "SFTP");
+                });
+            });
+            ui.horizontal(|ui| {
+                if ui.button(tr("Open theme file")).clicked() {
+                    let _ = crate::sftp_view::open_default(&theme);
+                }
+                helper(ui, tr("[hub] part: sizes, radius, colours"));
+            });
+        });
+        if self.settings.hub != before {
             self.save_settings();
         }
     }
@@ -2112,11 +2628,19 @@ impl App {
             self.reload_plugins();
         }
         if !note.is_empty() {
-            ui.weak(&note);
+            helper(ui, &note);
         }
         for problem in &self.plugin_problems {
             ui.colored_label(ui.visuals().error_fg_color, problem);
         }
+        ui.add_space(4.0);
+        self.builtin_sessions_module(ui);
+        ui.add_space(4.0);
+        self.builtin_hub_module(ui);
+        ui.add_space(4.0);
+        self.builtin_tabbar_module(ui);
+        ui.add_space(4.0);
+        self.builtin_status_module(ui);
         ui.add_space(4.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
@@ -2125,13 +2649,13 @@ impl App {
                     ui.set_width(228.0);
                     ui.set_min_height(230.0);
                     if self.plugins.is_empty() {
-                        ui.weak(crate::lang::tr("No plugins installed."));
+                        helper(ui, crate::lang::tr("No plugins installed."));
                     }
                     for plugin in &self.plugins {
                         let id = plugin.manifest.protocol.clone();
                         let mut on = self.settings.plugins_enabled.contains(&id);
                         ui.horizontal(|ui| {
-                            if crate::menu::check(ui, &mut on, "").changed() {
+                            if switch(ui, &mut on, "").changed() {
                                 if on {
                                     self.settings.plugins_enabled.push(id.clone());
                                 } else {
@@ -2151,7 +2675,7 @@ impl App {
             ui.vertical(|ui| {
                 let found = self.plugins.iter().find(|p| p.manifest.protocol == picked);
                 let Some(plugin) = found else {
-                    ui.weak(crate::lang::tr("Choose a plugin to see what it does."));
+                    helper(ui, crate::lang::tr("Choose a plugin to see what it does."));
                     return;
                 };
                 let m = &plugin.manifest;
@@ -2163,20 +2687,20 @@ impl App {
                     .num_columns(2)
                     .spacing([12.0, 3.0])
                     .show(ui, |ui| {
-                        ui.weak(crate::lang::tr("Protocol"));
+                        helper(ui, crate::lang::tr("Protocol"));
                         ui.label(plugin.label());
                         ui.end_row();
                         if !m.version.is_empty() {
-                            ui.weak(crate::lang::tr("Version"));
+                            helper(ui, crate::lang::tr("Version"));
                             ui.label(&m.version);
                             ui.end_row();
                         }
                         if !m.author.is_empty() {
-                            ui.weak(crate::lang::tr("Author"));
+                            helper(ui, crate::lang::tr("Author"));
                             ui.label(&m.author);
                             ui.end_row();
                         }
-                        ui.weak(crate::lang::tr("Folder"));
+                        helper(ui, crate::lang::tr("Folder"));
                         ui.label(plugin.dir.display().to_string());
                         ui.end_row();
                     });
@@ -2230,7 +2754,7 @@ impl App {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             if snippets.is_empty() {
-                                ui.weak(crate::lang::tr("No snippets yet."));
+                                helper(ui, crate::lang::tr("No snippets yet."));
                             }
                             for (i, snippet) in snippets.iter().enumerate() {
                                 let name = if snippet.name.trim().is_empty() {
@@ -2297,7 +2821,7 @@ impl App {
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 let Some(snippet) = snippets.get_mut(sel) else {
-                    ui.weak(crate::lang::tr("Add a snippet to edit it here."));
+                    helper(ui, crate::lang::tr("Add a snippet to edit it here."));
                     return;
                 };
                 ui.label(crate::lang::tr("Name"));
@@ -2316,19 +2840,22 @@ impl App {
                         .desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.0);
-                crate::menu::check(
+                switch(
                     ui,
                     &mut snippet.enter,
                     crate::lang::tr("Press Enter after the text"),
                 );
                 let lines = snippet.text.lines().count();
-                ui.weak(match (lines, snippet.enter) {
-                    (0, _) => "Nothing is sent yet.".to_string(),
-                    (1, true) => "Sends 1 line and runs it.".to_string(),
-                    (1, false) => "Types 1 line; you press Enter.".to_string(),
-                    (n, true) => format!("Sends {n} lines and runs them."),
-                    (n, false) => format!("Types {n} lines; you press Enter."),
-                });
+                helper(
+                    ui,
+                    match (lines, snippet.enter) {
+                        (0, _) => "Nothing is sent yet.".to_string(),
+                        (1, true) => "Sends 1 line and runs it.".to_string(),
+                        (1, false) => "Types 1 line; you press Enter.".to_string(),
+                        (n, true) => format!("Sends {n} lines and runs them."),
+                        (n, false) => format!("Types {n} lines; you press Enter."),
+                    },
+                );
             });
         });
         ui.data_mut(|d| d.insert_temp(sel_id, sel));
@@ -2336,6 +2863,9 @@ impl App {
 
     fn page_icons(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Icons"));
+        let mut card = card_begin(ui, "Icon Style & Import");
+        let outer = ui;
+        let ui = &mut card.content_ui;
         ui.label(crate::lang::tr(
             "Import icons to use for groups and menus: PNG, SVG or ICO pictures, a ZIP \
              of them, or a program or library with icons (shell32.dll, imageres.dll, \
@@ -2346,33 +2876,40 @@ impl App {
             "Icon style (menus and the right-click menu)",
         ));
         let mut style_changed = false;
-        ui.horizontal(|ui| {
-            for (key, name) in crate::iconset::STYLES {
-                style_changed |= ui
-                    .radio_value(
+        row(ui, &crate::lang::tr("Icon style"), |ui| {
+            seg_group(ui, |ui| {
+                for (key, name) in crate::iconset::STYLES {
+                    style_changed |= seg(
+                        ui,
                         &mut self.settings.icon_style,
                         (*key).to_string(),
                         crate::lang::tr(name),
                     )
                     .changed();
-            }
-            for name in crate::iconset::packs(&crate::icons::dir_of(&self.path)) {
-                style_changed |= ui
-                    .radio_value(&mut self.settings.icon_style, format!("pack:{name}"), &name)
+                }
+                for name in crate::iconset::packs(&crate::icons::dir_of(&self.path)) {
+                    style_changed |= seg(
+                        ui,
+                        &mut self.settings.icon_style,
+                        format!("pack:{name}"),
+                        name.clone(),
+                    )
                     .changed();
-            }
+                }
+            });
         });
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Icon size"));
-            for (key, name) in crate::iconset::SIZES {
-                style_changed |= ui
-                    .radio_value(
+        row(ui, &crate::lang::tr("Icon size"), |ui| {
+            seg_group(ui, |ui| {
+                for (key, name) in crate::iconset::SIZES {
+                    style_changed |= seg(
+                        ui,
                         &mut self.settings.icon_size,
                         (*key).to_string(),
                         crate::lang::tr(name),
                     )
                     .changed();
-            }
+                }
+            });
         });
         let (_, preview) = crate::iconset::sizes(&self.settings.icon_size);
         ui.horizontal(|ui| {
@@ -2396,9 +2933,12 @@ impl App {
                 }
             }
         });
-        ui.weak(crate::lang::tr(
-            "Tango icons are in the public domain. Glossy icons are drawn for xTemir.",
-        ));
+        helper(
+            ui,
+            crate::lang::tr(
+                "Tango icons are in the public domain. Glossy icons are drawn for xTemir.",
+            ),
+        );
         if style_changed {
             self.save_settings();
         }
@@ -2521,14 +3061,19 @@ impl App {
             }
         });
         if !note.is_empty() {
-            ui.weak(&note);
+            helper(ui, &note);
         }
         ui.add_space(6.0);
         let icons = crate::icons::list(&dir);
-        card_title(ui, crate::lang::tr("Icon for each entry"));
-        ui.weak(crate::lang::tr(
-            "An icon picked here wins over the style above. Import icons first to pick your own.",
-        ));
+        card_end(card, outer);
+        let mut card = card_begin(outer, "Icon for each entry");
+        let ui = &mut card.content_ui;
+        helper(
+            ui,
+            crate::lang::tr(
+                "An icon picked here wins over the style above. Import icons first to pick your own.",
+            ),
+        );
         let mut changed = false;
         egui::ScrollArea::vertical()
             .id_salt("menu icons scroll")
@@ -2601,9 +3146,11 @@ impl App {
             self.save_settings();
         }
         ui.add_space(6.0);
-        card_title(ui, crate::lang::tr("Imported icons"));
+        card_end(card, outer);
+        let mut card = card_begin(outer, "Imported icons");
+        let ui = &mut card.content_ui;
         if icons.is_empty() {
-            ui.weak(crate::lang::tr("No imported icons yet."));
+            helper(ui, crate::lang::tr("No imported icons yet."));
         }
         let mut remove = None;
         egui::Grid::new("imported icons")
@@ -2632,6 +3179,7 @@ impl App {
             d.insert_temp(note_id, note);
             d.insert_temp(path_id, typed);
         });
+        card_end(card, outer);
     }
 
     fn page_appearance(&mut self, ui: &mut egui::Ui, font_page: bool) {
@@ -2647,8 +3195,28 @@ impl App {
         self.fonts
             .get_or_insert_with(|| crate::fonts::SystemFonts::load(&own));
         let before = self.settings.clone();
+        let dark = theme::is_dark(
+            &self.settings.ui_theme,
+            &theme::CustomColors {
+                accent: self.settings.custom_accent.clone(),
+                background: self.settings.custom_background.clone(),
+                panel: self.settings.custom_panel.clone(),
+                accent_override: self.settings.accent_override.clone(),
+            },
+        );
+        let mut card = card_begin(
+            ui,
+            if font_page {
+                "Appearance"
+            } else {
+                "Interface Theme"
+            },
+        );
+        let outer = ui;
+        let ui = &mut card.content_ui;
         egui::Grid::new("look")
             .num_columns(2)
+            .min_col_width(190.0)
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 if font_page {
@@ -2708,12 +3276,13 @@ impl App {
                             ui.data_mut(|d| d.insert_temp(note_id, note));
                         }
                         if let Some(note) = ui.data(|d| d.get_temp::<String>(note_id)) {
-                            ui.weak(note);
+                            helper(ui, note);
                         }
                     });
                     ui.end_row();
                     ui.label(crate::lang::tr("Size"));
-                    ui.add(
+                    slider(
+                        ui,
                         egui::Slider::new(&mut self.settings.font_size, 8.0..=32.0).step_by(1.0),
                     );
                     ui.end_row();
@@ -2726,7 +3295,8 @@ impl App {
                 }
                 if font_page {
                     ui.label(crate::lang::tr("Opacity"));
-                    ui.add(
+                    slider(
+                        ui,
                         egui::Slider::new(&mut self.settings.terminal_opacity, 20..=100)
                             .suffix(" %"),
                     )
@@ -2753,17 +3323,24 @@ impl App {
             });
         if !font_page {
             self.theme_files(ui);
-            ui.add_space(4.0);
             self.look_section(ui);
+            card_end(card, outer);
+            let mut frame_card = card_begin(
+                outer,
+                if dark {
+                    "Frame style (dark themes)"
+                } else {
+                    "Frame style (light themes)"
+                },
+            );
+            self.look_frame(&mut frame_card.content_ui);
+            card_end(frame_card, outer);
+            return self.appearance_applied(outer.ctx(), &before);
         }
-        if font_page {
-            ui.add_space(10.0);
-            self.term_type_card(ui);
-        }
+        self.term_type_card(ui);
         let scheme = theme::find(&self.settings.scheme);
         let size = self.settings.font_size;
         if font_page {
-            ui.add_space(6.0);
             egui::Frame::new()
                 .fill(scheme.background)
                 .corner_radius(6)
@@ -2779,13 +3356,20 @@ impl App {
                     });
                 });
         }
+        card_end(card, outer);
+        self.appearance_applied(outer.ctx(), &before);
+    }
+
+    /// Applies the font and the theme when the page changed them.
+    fn appearance_applied(&mut self, ctx: &egui::Context, before: &crate::settings::Settings) {
         if self.settings.font != before.font {
-            self.apply_font(ui.ctx());
+            self.apply_font(ctx);
         }
         if self.settings.ui_theme != before.ui_theme
             || self.settings.custom_accent != before.custom_accent
             || self.settings.custom_background != before.custom_background
             || self.settings.custom_panel != before.custom_panel
+            || self.settings.accent_override != before.accent_override
             || self.settings.frame_dark != before.frame_dark
             || self.settings.frame_light != before.frame_light
             || self.settings.widget_style != before.widget_style
@@ -2797,9 +3381,10 @@ impl App {
                     accent: self.settings.custom_accent.clone(),
                     background: self.settings.custom_background.clone(),
                     panel: self.settings.custom_panel.clone(),
+                    accent_override: self.settings.accent_override.clone(),
                 },
             );
-            self.apply_theme(ui.ctx());
+            self.apply_theme(ctx);
         }
     }
 
@@ -2812,8 +3397,6 @@ impl App {
                 *text = crate::tabcolor::hex(c);
             }
         };
-        ui.add_space(8.0);
-        ui.strong(crate::lang::tr("Interface theme"));
         egui::Grid::new("look theme")
             .num_columns(2)
             .spacing([12.0, 8.0])
@@ -2846,11 +3429,49 @@ impl App {
                     ui.label(crate::lang::tr("Panel color"));
                     hex_button(ui, &mut self.settings.custom_panel);
                     ui.end_row();
+                } else {
+                    ui.label(crate::lang::tr("Accent color"));
+                    ui.horizontal(|ui| {
+                        let own = theme::palette(
+                            &self.settings.ui_theme,
+                            &theme::CustomColors::default(),
+                        )
+                        .accent;
+                        let current = crate::tabcolor::parse(&self.settings.accent_override);
+                        if ui
+                            .selectable_label(current.is_none(), crate::lang::tr("Theme default"))
+                            .clicked()
+                        {
+                            self.settings.accent_override.clear();
+                        }
+                        for (hex, name) in theme::ACCENTS {
+                            let c = crate::tabcolor::parse(hex).unwrap_or(own);
+                            let (rect, resp) = ui
+                                .allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+                            ui.painter().rect_filled(rect, 10.0, c);
+                            if current == Some(c) {
+                                ui.painter().circle_stroke(
+                                    rect.center(),
+                                    10.0,
+                                    egui::Stroke::new(2.0, ui.visuals().strong_text_color()),
+                                );
+                            }
+                            if resp.on_hover_text(crate::lang::tr(name)).clicked() {
+                                self.settings.accent_override = (*hex).to_string();
+                            }
+                        }
+                        let mut c = current.unwrap_or(own);
+                        if ui.color_edit_button_srgba(&mut c).changed() {
+                            self.settings.accent_override = crate::tabcolor::hex(c);
+                        }
+                    });
+                    ui.end_row();
                 }
                 ui.label(crate::lang::tr("Widget style"));
-                ui.horizontal(|ui| {
+                seg_group(ui, |ui| {
                     for (key, name) in theme::WIDGET_STYLES {
-                        ui.radio_value(
+                        seg(
+                            ui,
                             &mut self.settings.widget_style,
                             (*key).to_string(),
                             crate::lang::tr(name),
@@ -2859,20 +3480,25 @@ impl App {
                 });
                 ui.end_row();
             });
-        ui.add_space(8.0);
+    }
+
+    /// The frame style card of the interface theme page.
+    fn look_frame(&mut self, ui: &mut egui::Ui) {
+        let hex_button = |ui: &mut egui::Ui, text: &mut String| {
+            let mut c = crate::tabcolor::parse(text).unwrap_or(egui::Color32::GRAY);
+            if ui.color_edit_button_srgba(&mut c).changed() {
+                *text = crate::tabcolor::hex(c);
+            }
+        };
         let dark = theme::is_dark(
             &self.settings.ui_theme,
             &theme::CustomColors {
                 accent: self.settings.custom_accent.clone(),
                 background: self.settings.custom_background.clone(),
                 panel: self.settings.custom_panel.clone(),
+                accent_override: self.settings.accent_override.clone(),
             },
         );
-        ui.strong(if dark {
-            crate::lang::tr("Frame style (dark themes)")
-        } else {
-            crate::lang::tr("Frame style (light themes)")
-        });
         let look = if dark {
             &mut self.settings.frame_dark
         } else {
@@ -2903,27 +3529,30 @@ impl App {
                     });
                 ui.end_row();
                 ui.label(crate::lang::tr("Thickness"));
-                ui.add(egui::Slider::new(&mut look.thickness, 0.0..=4.0).step_by(0.5));
+                slider(
+                    ui,
+                    egui::Slider::new(&mut look.thickness, 0.0..=4.0).step_by(0.5),
+                );
                 ui.end_row();
                 ui.label(crate::lang::tr("Corner radius"));
-                ui.add(egui::Slider::new(&mut look.radius, 0.0..=24.0).step_by(1.0));
+                slider(
+                    ui,
+                    egui::Slider::new(&mut look.radius, 0.0..=24.0).step_by(1.0),
+                );
                 ui.end_row();
                 ui.label(crate::lang::tr("Color"));
                 ui.horizontal(|ui| {
                     let mut auto = look.color.is_empty();
-                    if ui
-                        .radio_value(&mut auto, true, crate::lang::tr("Automatic"))
-                        .clicked()
-                    {
-                        look.color.clear();
-                    }
-                    if ui
-                        .radio_value(&mut auto, false, crate::lang::tr("Custom"))
-                        .clicked()
-                        && look.color.is_empty()
-                    {
-                        look.color = "#3daee9".into();
-                    }
+                    seg_group(ui, |ui| {
+                        if seg(ui, &mut auto, true, crate::lang::tr("Automatic")).changed() {
+                            look.color.clear();
+                        }
+                        if seg(ui, &mut auto, false, crate::lang::tr("Custom")).changed()
+                            && look.color.is_empty()
+                        {
+                            look.color = "#3daee9".into();
+                        }
+                    });
                     if !look.color.is_empty() {
                         hex_button(ui, &mut look.color);
                     }
@@ -2956,71 +3585,72 @@ impl App {
     fn page_layout(&mut self, ui: &mut egui::Ui) {
         use crate::settings::Side;
         page_title(ui, &crate::lang::tr("Tabs and panels"));
-        egui::Grid::new("layout")
-            .num_columns(2)
-            .spacing([12.0, 10.0])
-            .show(ui, |ui| {
-                ui.label(crate::lang::tr("Tab bar"));
-                ui.horizontal(|ui| {
-                    for side in Side::ALL {
-                        ui.radio_value(
-                            &mut self.settings.tab_bar,
-                            side,
-                            crate::lang::tr(side.name()),
-                        );
-                    }
-                });
-                ui.end_row();
-                ui.label("");
-                ui.weak(crate::lang::tr(
-                    "Left and right show the tabs as a list; drag its edge to make it wider.",
-                ));
-                ui.end_row();
-                ui.label(crate::lang::tr("Session Manager"));
-                ui.horizontal(|ui| {
-                    ui.radio_value(
-                        &mut self.settings.manager_right,
-                        false,
-                        crate::lang::tr("Left"),
+        let mut card = card_begin(ui, "Layout Positions");
+        let outer = ui;
+        let ui = &mut card.content_ui;
+        row(ui, &crate::lang::tr("Tab bar"), |ui| {
+            seg_group(ui, |ui| {
+                for side in Side::ALL {
+                    seg(
+                        ui,
+                        &mut self.settings.tab_bar,
+                        side,
+                        crate::lang::tr(side.name()),
                     );
-                    ui.radio_value(
-                        &mut self.settings.manager_right,
-                        true,
-                        crate::lang::tr("Right"),
-                    );
-                });
-                ui.end_row();
-                ui.label("");
-                crate::menu::check(
-                    ui,
-                    &mut self.settings.sidebar_pinned,
-                    crate::lang::tr("Pin Session Manager"),
-                );
-                ui.end_row();
-                ui.label("");
-                crate::menu::check(
-                    ui,
-                    &mut self.settings.dashboard_on_start,
-                    crate::lang::tr("Open the Dashboard tab when xTemir starts"),
-                );
-                ui.end_row();
+                }
             });
-        ui.add_space(10.0);
-        card_title(ui, crate::lang::tr("Tabs"));
-        ui.checkbox(
+        });
+        helper(
+            ui,
+            crate::lang::tr(
+                "Left and right show the tabs as a list; drag its edge to make it wider.",
+            ),
+        );
+        row(ui, &crate::lang::tr("Session Manager"), |ui| {
+            seg_group(ui, |ui| {
+                seg(
+                    ui,
+                    &mut self.settings.manager_right,
+                    false,
+                    crate::lang::tr("Left"),
+                );
+                seg(
+                    ui,
+                    &mut self.settings.manager_right,
+                    true,
+                    crate::lang::tr("Right"),
+                );
+            });
+        });
+        switch(
+            ui,
+            &mut self.settings.sidebar_pinned,
+            crate::lang::tr("Pin Session Manager"),
+        );
+        switch(
+            ui,
+            &mut self.settings.dashboard_on_start,
+            crate::lang::tr("Open the Dashboard tab when xTemir starts"),
+        );
+        card_end(card, outer);
+        let mut card = card_begin(outer, "Tabs");
+        let ui = &mut card.content_ui;
+        switch(
+            ui,
             &mut self.settings.toolbar_labels,
             crate::lang::tr("Text beside the toolbar icons"),
         );
-        ui.checkbox(
+        switch(
+            ui,
             &mut self.settings.toolbar_own_icons,
             crate::lang::tr("Toolbar uses the picked icon style (not thin outlines)"),
         );
-        ui.checkbox(
+        switch(
+            ui,
             &mut self.settings.tab_icons,
             crate::lang::tr("Kind icon and number on tabs"),
         );
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Tab size"));
+        row(ui, &crate::lang::tr("Tab size"), |ui| {
             let mut percent = (self.settings.tab_size * 100.0).round();
             ui.spacing_mut().slider_width = 260.0;
             if ui
@@ -3046,10 +3676,9 @@ impl App {
             let mut on = crate::tabcolor::parse(text).is_some();
             let mut color =
                 crate::tabcolor::parse(text).unwrap_or(egui::Color32::from_rgb(0x3b, 0x82, 0xf6));
-            ui.horizontal(|ui| {
-                ui.label(crate::lang::tr(label));
+            row(ui, &crate::lang::tr(label), |ui| {
                 let was = on;
-                crate::menu::check(ui, &mut on, crate::lang::tr("Own"));
+                switch(ui, &mut on, crate::lang::tr("Own"));
                 let changed = ui.color_edit_button_srgba(&mut color).changed();
                 if changed || on != was {
                     *text = if on {
@@ -3058,41 +3687,153 @@ impl App {
                         String::new()
                     };
                 }
-                ui.weak(crate::lang::tr(hint));
+                helper(ui, crate::lang::tr(hint));
             });
+        }
+        card_end(card, outer);
+    }
+
+    /// The tab bar module: looks, and the colours file beside them.
+    fn page_tabbar(&mut self, ui: &mut egui::Ui) {
+        use crate::tabstyle::*;
+        page_title(ui, &crate::lang::tr("Tab bar"));
+        crate::menu::check(
+            ui,
+            &mut self.settings.tabbar.enabled,
+            crate::lang::tr("Switch the tab bar module on (also in Plugins)"),
+        );
+        if !self.settings.tabbar.enabled {
+            ui.weak(crate::lang::tr("Off: tabs have the plain look."));
+            return;
+        }
+        ui.add_space(6.0);
+        fn pick<T: Copy + PartialEq + 'static>(
+            ui: &mut egui::Ui,
+            label: &str,
+            value: &mut T,
+            all: &'static [T],
+            name: fn(T) -> &'static str,
+        ) {
+            ui.horizontal(|ui| {
+                ui.add_sized([150.0, 20.0], egui::Label::new(crate::lang::tr(label)));
+                egui::ComboBox::from_id_salt(label)
+                    .width(210.0)
+                    .selected_text(crate::lang::tr(name(*value)))
+                    .show_ui(ui, |ui| {
+                        for v in all {
+                            ui.selectable_value(value, *v, crate::lang::tr(name(*v)));
+                        }
+                    });
+            });
+        }
+        ui.label(RichText::new(crate::lang::tr("Look")).strong());
+        let t = &mut self.settings.tabbar;
+        pick(ui, "Style", &mut t.look, Look::ALL, Look::name);
+        pick(ui, "Height", &mut t.height, Height::ALL, Height::name);
+        pick(ui, "Protocol label", &mut t.proto, Proto::ALL, Proto::name);
+        pick(ui, "PROD mark", &mut t.prod, Prod::ALL, Prod::name);
+        pick(ui, "Close button", &mut t.close, Close::ALL, Close::name);
+        pick(ui, "Tab width", &mut t.width, Width::ALL, Width::name);
+        match t.width {
+            Width::Fixed => {
+                ui.horizontal(|ui| {
+                    ui.label(crate::lang::tr("Width"));
+                    ui.add(egui::Slider::new(&mut t.fixed_width, 100.0..=400.0).suffix(" px"));
+                });
+            }
+            Width::Range => {
+                ui.horizontal(|ui| {
+                    ui.label(crate::lang::tr("Minimum"));
+                    ui.add(egui::Slider::new(&mut t.min_width, 60.0..=300.0).suffix(" px"));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(crate::lang::tr("Maximum"));
+                    ui.add(egui::Slider::new(&mut t.max_width, 120.0..=600.0).suffix(" px"));
+                });
+                t.max_width = t.max_width.max(t.min_width + 20.0);
+            }
+            Width::Auto => {}
+        }
+        crate::menu::check(
+            ui,
+            &mut t.host_dot,
+            crate::lang::tr("Status dot on tabs (a colour dot of the protocol replaces it)"),
+        );
+        {
+            let mut own = crate::tabcolor::parse(&t.accent).is_some();
+            let mut color = crate::tabcolor::parse(&t.accent).unwrap_or(self.tab_theme.accent);
+            ui.horizontal(|ui| {
+                ui.label(crate::lang::tr("Accent"));
+                let was = own;
+                crate::menu::check(ui, &mut own, crate::lang::tr("Own"));
+                let changed = ui.color_edit_button_srgba(&mut color).changed();
+                if changed || own != was {
+                    t.accent = if own {
+                        crate::tabcolor::hex(color)
+                    } else {
+                        String::new()
+                    };
+                }
+                ui.weak(crate::lang::tr("Off: the accent of tabs_theme.toml"));
+            });
+        }
+        if ui.small_button(crate::lang::tr("Reset the look")).clicked() {
+            let enabled = t.enabled;
+            *t = TabBarSettings::default();
+            t.enabled = enabled;
+        }
+        ui.add_space(10.0);
+        ui.label(RichText::new(crate::lang::tr("Colours (tabs_theme.toml)")).strong());
+        ui.label(crate::lang::tr(
+            "The colours of the tabs are in their own file. Edit it in any editor, then press Reload.",
+        ));
+        let file = theme_path(&self.path);
+        ui.weak(file.display().to_string());
+        ui.horizontal(|ui| {
+            if ui.button(crate::lang::tr("Reload")).clicked() {
+                self.reload_tab_theme();
+            }
+            if ui.button(crate::lang::tr("Open the file")).clicked() {
+                if !file.exists() {
+                    let _ = std::fs::write(&file, template());
+                }
+                let _ = crate::sftp_view::open_default(&file);
+            }
+            if ui.button(crate::lang::tr("Reset the colours")).clicked() {
+                let _ = std::fs::write(&file, template());
+                self.reload_tab_theme();
+            }
+        });
+        if let Some(problem) = &self.tab_theme_problem {
+            ui.colored_label(ui.visuals().error_fg_color, problem);
         }
     }
 
     /// The icon in the Windows tray (the choices only matter there).
     fn tray_row(&mut self, ui: &mut egui::Ui) {
-        if !cfg!(windows) {
-            return;
-        }
-        ui.add_space(10.0);
-        card_title(ui, crate::lang::tr("System tray"));
-        crate::menu::check(
+        switch(
             ui,
             &mut self.settings.tray_minimize,
             crate::lang::tr("Minimize to the tray (the taskbar button goes away)"),
         );
-        crate::menu::check(
+        switch(
             ui,
             &mut self.settings.tray_close,
             crate::lang::tr("The close button hides the window in the tray"),
         );
-        ui.weak(crate::lang::tr(
-            "Connections keep running while the window is hidden. Click the tray icon to show it again; Quit in its menu really closes xTemir.",
-        ));
+        helper(
+            ui,
+            crate::lang::tr(
+                "Connections keep running while the window is hidden. Click the tray icon to show it again; Quit in its menu really closes xTemir.",
+            ),
+        );
     }
 
-    /// The interface language, and the folder for language files.
     fn language_row(&mut self, ui: &mut egui::Ui) {
         let dir = crate::lang::dir_of(&self.path);
         let note_id = ui.make_persistent_id("language note");
         let languages = crate::lang::available(&dir);
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Language"));
+        row(ui, &crate::lang::tr("Language"), |ui| {
             let shown = languages
                 .iter()
                 .find(|(code, _)| *code == self.settings.language)
@@ -3117,16 +3858,12 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(note_id, problem.unwrap_or_default()));
             }
         });
-        ui.horizontal(|ui| {
-            ui.weak(format!(
-                "{}: {}",
-                crate::lang::tr("Language files"),
-                dir.display()
-            ));
-            if ui.small_button(crate::lang::tr("Copy path")).clicked() {
-                ui.ctx().copy_text(dir.display().to_string());
-            }
-        });
+        path_field(
+            ui,
+            &crate::lang::tr("Language files path"),
+            &dir.display().to_string(),
+            &crate::lang::tr("Copy Path"),
+        );
         ui.horizontal(|ui| {
             if ui
                 .button(crate::lang::tr("New language file"))
@@ -3153,7 +3890,7 @@ impl App {
             }
         });
         if let Some(note) = ui.data(|d| d.get_temp::<String>(note_id)) {
-            ui.weak(note);
+            helper(ui, note);
         }
     }
 
@@ -3162,9 +3899,8 @@ impl App {
         let dir = theme::dir_of(&self.path);
         let note_id = ui.make_persistent_id("theme note");
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Custom themes:"));
-            ui.weak(dir.display().to_string());
+        row(ui, &crate::lang::tr("Custom themes:"), |ui| {
+            helper(ui, dir.display().to_string());
             if ui.small_button(crate::lang::tr("Copy path")).clicked() {
                 ui.ctx().copy_text(dir.display().to_string());
             }
@@ -3203,7 +3939,7 @@ impl App {
             }
         });
         if let Some(note) = ui.data(|d| d.get_temp::<String>(note_id)) {
-            ui.weak(note);
+            helper(ui, note);
         }
     }
 
@@ -3215,12 +3951,15 @@ impl App {
         ui.add_space(6.0);
         let before = self.settings.clone();
         options_card(ui, "External Editor", |ui| {
-            ui.weak(crate::lang::tr(
-                "Program that opens a file when you double-click it (or press F4) in the SFTP \
+            helper(
+                ui,
+                crate::lang::tr(
+                    "Program that opens a file when you double-click it (or press F4) in the SFTP \
                  window, for example Notepad++. xTemir downloads the file to a private \
                  temporary folder, starts the program, and uploads the file again every \
                  time you save it. Leave empty to use the built-in editor.",
-            ));
+                ),
+            );
             egui::Grid::new("files editor")
                 .num_columns(2)
                 .spacing([12.0, 8.0])
@@ -3256,11 +3995,14 @@ impl App {
                     );
                     ui.end_row();
                 });
-            ui.weak(crate::lang::tr(
-                "\"Use sudo\" in the Remote menu (also offered when the server says permission \
+            helper(
+                ui,
+                crate::lang::tr(
+                    "\"Use sudo\" in the Remote menu (also offered when the server says permission \
                  denied) runs the file server of the remote side through sudo, as root. The \
                  path above is where that program is on the server; empty tries the usual ones.",
-            ));
+                ),
+            );
         });
         options_card(ui, "File Transfers & Queues", |ui| {
             let names = [
@@ -3270,8 +4012,7 @@ impl App {
                 ("resume", "Resume"),
                 ("newer", "Overwrite if newer"),
             ];
-            ui.horizontal(|ui| {
-                ui.label(crate::lang::tr("When file already exists:"));
+            row(ui, &crate::lang::tr("When file already exists:"), |ui| {
                 let shown = names
                     .iter()
                     .find(|(k, _)| *k == self.settings.sftp_exists)
@@ -3288,16 +4029,18 @@ impl App {
                         }
                     });
             });
-            ui.weak(crate::lang::tr(
-                "The answer for files of different size; the dialog still offers the others.",
-            ));
-            crate::menu::check(
+            helper(
+                ui,
+                crate::lang::tr(
+                    "The answer for files of different size; the dialog still offers the others.",
+                ),
+            );
+            switch(
                 ui,
                 &mut self.settings.sftp_skip_identical,
                 crate::lang::tr("Skip identical files without asking"),
             );
-            ui.horizontal(|ui| {
-                ui.label(crate::lang::tr("Default transfer mode:"));
+            row(ui, &crate::lang::tr("Default transfer mode:"), |ui| {
                 let modes = [
                     ("binary", "Binary"),
                     ("auto", "Auto (text files by their ending)"),
@@ -3319,78 +4062,96 @@ impl App {
                         }
                     });
             });
-            ui.weak(crate::lang::tr(
-                "Text mode: uploads send LF line ends, downloads on Windows get CR LF. Files \
+            helper(
+                ui,
+                crate::lang::tr(
+                    "Text mode: uploads send LF line ends, downloads on Windows get CR LF. Files \
                  that are not text must use Binary.",
-            ));
-            crate::menu::check(
+                ),
+            );
+            switch(
                 ui,
                 &mut self.settings.sftp_mtime,
                 crate::lang::tr("Preserve original timestamps and modified dates (mtime)"),
             );
-            crate::menu::check(
+            switch(
                 ui,
                 &mut self.settings.sftp_verify,
                 crate::lang::tr(
                     "Verify file integrity (SHA-256) after transfer: reads the file back, slower",
                 ),
             );
-            ui.horizontal(|ui| {
-                ui.label(crate::lang::tr("Global speed limit (KB/s, 0 = unlimited)"));
-                ui.add(
-                    egui::DragValue::new(&mut self.settings.sftp_limit_kbps)
-                        .range(0..=1_000_000)
-                        .speed(50.0),
-                );
-            });
-            ui.weak(crate::lang::tr(
-                "Cut-off copies are always kept as .part files and can be resumed. The history \
+            row(
+                ui,
+                &crate::lang::tr("Global speed limit (KB/s, 0 = unlimited)"),
+                |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut self.settings.sftp_limit_kbps)
+                            .range(0..=1_000_000)
+                            .speed(50.0),
+                    );
+                },
+            );
+            helper(
+                ui,
+                crate::lang::tr(
+                    "Cut-off copies are always kept as .part files and can be resumed. The history \
                  of every file is in SFTP > Transfers and stays after closing.",
-            ));
+                ),
+            );
         });
         options_card(ui, "Navigation & Behavior", |ui| {
-            crate::menu::check(
+            switch(
                 ui,
                 &mut self.settings.sftp_show_hidden,
                 crate::lang::tr(
                     "Show hidden files and folders (dotfiles: .git, .env, .ssh, .config)",
                 ),
             );
-            crate::menu::check(
+            switch(
                 ui,
                 &mut self.settings.sftp_confirm_delete,
                 crate::lang::tr("Confirm before deleting files and directories"),
             );
-            ui.horizontal(|ui| {
-                ui.label(crate::lang::tr("Double-click action (server files):"));
-                let actions = [("edit", "Edit"), ("view", "View"), ("download", "Download")];
-                let shown = actions
-                    .iter()
-                    .find(|(k, _)| *k == self.settings.sftp_dblclick)
-                    .map_or("Edit", |(_, n)| *n);
-                egui::ComboBox::from_id_salt("sftp dblclick")
-                    .selected_text(crate::lang::tr(shown))
-                    .show_ui(ui, |ui| {
-                        for (key, name) in actions {
-                            ui.selectable_value(
-                                &mut self.settings.sftp_dblclick,
-                                key.to_string(),
-                                crate::lang::tr(name),
-                            );
-                        }
-                    });
-            });
-            ui.horizontal(|ui| {
-                ui.label(crate::lang::tr("Exclude filter (inside folders):"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.settings.sftp_exclude)
-                        .hint_text(".git, node_modules, target, .DS_Store, *.tmp")
-                        .desired_width(330.0),
-                );
-            });
-            ui.weak(crate::lang::tr(
-                "Names left out when a folder is uploaded or downloaded; * and ? work. Files you choose yourself are always moved.",
-            ));
+            row(
+                ui,
+                &crate::lang::tr("Double-click action (server files):"),
+                |ui| {
+                    let actions = [("edit", "Edit"), ("view", "View"), ("download", "Download")];
+                    let shown = actions
+                        .iter()
+                        .find(|(k, _)| *k == self.settings.sftp_dblclick)
+                        .map_or("Edit", |(_, n)| *n);
+                    egui::ComboBox::from_id_salt("sftp dblclick")
+                        .selected_text(crate::lang::tr(shown))
+                        .show_ui(ui, |ui| {
+                            for (key, name) in actions {
+                                ui.selectable_value(
+                                    &mut self.settings.sftp_dblclick,
+                                    key.to_string(),
+                                    crate::lang::tr(name),
+                                );
+                            }
+                        });
+                },
+            );
+            row(
+                ui,
+                &crate::lang::tr("Exclude filter (inside folders):"),
+                |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.settings.sftp_exclude)
+                            .hint_text(".git, node_modules, target, .DS_Store, *.tmp")
+                            .desired_width(330.0),
+                    );
+                },
+            );
+            helper(
+                ui,
+                crate::lang::tr(
+                    "Names left out when a folder is uploaded or downloaded; * and ? work. Files you choose yourself are always moved.",
+                ),
+            );
             ui.horizontal(|ui| {
                 let count: usize = self.settings.sftp_bookmarks.values().map(Vec::len).sum();
                 ui.label(format!("{count} {}", crate::lang::tr("bookmarks saved")));
@@ -3406,8 +4167,7 @@ impl App {
             });
         });
         options_card(ui, "Storage & Temporary Files", |ui| {
-            ui.horizontal(|ui| {
-                ui.label(crate::lang::tr("Local temporary directory"));
+            row(ui, &crate::lang::tr("Local temporary directory"), |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.settings.sftp_temp_dir)
                         .hint_text(std::env::temp_dir().display().to_string())
@@ -3419,10 +4179,13 @@ impl App {
                     self.settings.sftp_temp_dir = dir.display().to_string();
                 }
             });
-            ui.weak(crate::lang::tr(
-                "Files opened from the server are kept here while they are open, and removed \
+            helper(
+                ui,
+                crate::lang::tr(
+                    "Files opened from the server are kept here while they are open, and removed \
                  when the window closes.",
-            ));
+                ),
+            );
         });
         if self.settings != before {
             self.save_settings();
@@ -3433,18 +4196,19 @@ impl App {
         page_title(ui, &crate::lang::tr("Ciphers"));
         let before = self.settings.clone();
         let mut changed = false;
-        ui.add_space(8.0);
-        card_title(ui, crate::lang::tr("Ciphers"));
-        changed |= crate::menu::check(
+        changed |= switch(
             ui,
             &mut self.settings.cipher_custom,
             crate::lang::tr("Use my own cipher order (all sessions)"),
         )
         .changed();
-        ui.weak(crate::lang::tr(
-            "The first one that the server supports is used. A session's own cipher \
+        helper(
+            ui,
+            crate::lang::tr(
+                "The first one that the server supports is used. A session's own cipher \
              choice (Session Properties) overrides this list. Off: OpenSSH decides.",
-        ));
+            ),
+        );
         if self.settings.cipher_custom {
             let mut order: Vec<String> = self.settings.cipher_order.clone();
             for c in crate::ssh::CIPHERS.iter().filter(|c| !c.0.is_empty()) {
@@ -3481,10 +4245,13 @@ impl App {
                 changed = true;
             }
             self.settings.cipher_order = order;
-            ui.weak(crate::lang::tr(
-                "AES-GCM is fastest with hardware AES, ChaCha20 on devices without it, \
+            helper(
+                ui,
+                crate::lang::tr(
+                    "AES-GCM is fastest with hardware AES, ChaCha20 on devices without it, \
                  AES-CTR is for old servers.",
-            ));
+                ),
+            );
         }
         let _ = changed;
         if self.settings != before {
@@ -3493,16 +4260,15 @@ impl App {
     }
 
     fn quick_history_card(&mut self, ui: &mut egui::Ui) {
-        card_title(ui, crate::lang::tr("Quick Connect history"));
         let mut changed = false;
 
-        changed |= crate::menu::check(
+        changed |= switch(
             ui,
             &mut self.settings.quick_history_on,
             crate::lang::tr("Remember the last 50 Quick Connect targets"),
         )
         .changed();
-        changed |= crate::menu::check(
+        changed |= switch(
             ui,
             &mut self.settings.quick_history_group,
             crate::lang::tr("Also save each target as a session in the History group"),
@@ -3514,25 +4280,26 @@ impl App {
                 self.settings.quick_history.len(),
                 crate::lang::tr("saved")
             ));
-            if ui.button(crate::lang::tr("Clear history")).clicked() {
+            if ui.small_button(crate::lang::tr("Clear history")).clicked() {
                 self.settings.quick_history.clear();
                 changed = true;
             }
         });
-        ui.weak(crate::lang::tr(
-            "The History group holds only host, port and user, never passwords; delete sessions there any time. The list is part of the settings export.",
-        ));
+        helper(
+            ui,
+            crate::lang::tr(
+                "The History group holds only host, port and user, never passwords; delete sessions there any time. The list is part of the settings export.",
+            ),
+        );
         if changed {
             self.save_settings();
         }
     }
 
     fn term_type_card(&mut self, ui: &mut egui::Ui) {
-        card_title(ui, crate::lang::tr("Terminal type (TERM)"));
         let mut changed = false;
 
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Sent to the server as"));
+        row(ui, &crate::lang::tr("Terminal type (TERM)"), |ui| {
             egui::ComboBox::from_id_salt("term_type")
                 .selected_text(self.settings.term_type.clone())
                 .show_ui(ui, |ui| {
@@ -3556,57 +4323,67 @@ impl App {
                 .add(egui::TextEdit::singleline(&mut self.settings.term_type).desired_width(140.0))
                 .changed();
         });
-        ui.weak(crate::lang::tr(
-            "Applies to new tabs. Old switches and routers may need vt100 or xterm. Use a \
+        helper(
+            ui,
+            crate::lang::tr(
+                "Applies to new tabs. Old switches and routers may need vt100 or xterm. Use a \
              name the server knows.",
-        ));
+            ),
+        );
         if changed {
             self.save_settings();
         }
     }
 
     fn known_hosts_card(&mut self, ui: &mut egui::Ui) {
-        card_title(ui, crate::lang::tr("Known servers (known_hosts)"));
-        ui.horizontal(|ui| {
-            let path = crate::ssh::known_hosts_path();
-            ui.label(egui::RichText::new(&path).monospace());
-            if ui.button(crate::lang::tr("Copy path")).clicked() {
-                ui.ctx().copy_text(path);
-            }
-        });
-        ui.weak(crate::lang::tr(
-            "OpenSSH keeps the keys of the servers you trusted here. If a server was \
+        path_field(
+            ui,
+            &crate::lang::tr("File"),
+            &crate::ssh::known_hosts_path(),
+            &crate::lang::tr("Copy path"),
+        );
+        helper(
+            ui,
+            crate::lang::tr(
+                "OpenSSH keeps the keys of the servers you trusted here. If a server was \
              reinstalled, remove its line (ssh-keygen -R <host>). A session can use \
              another file: Extra SSH options > UserKnownHostsFile=...",
-        ));
+            ),
+        );
     }
 
     fn page_ssh(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("SSH2 Options"));
-        let changed = crate::menu::check(
+        let mut card = card_begin(ui, "SSH2 Options & Keep-Alive");
+        let outer = ui;
+        let ui = &mut card.content_ui;
+        let changed = switch(
             ui,
             &mut self.settings.legacy_ssh,
             crate::lang::tr("Connect to old SSH servers (all sessions)"),
         )
         .changed();
         ui.add_space(4.0);
-        ui.weak(crate::lang::tr(
-            "Adds old key exchange (diffie-hellman-group1/14/exchange-sha1), CBC and 3DES \
+        helper(
+            ui,
+            crate::lang::tr(
+                "Adds old key exchange (diffie-hellman-group1/14/exchange-sha1), CBC and 3DES \
              ciphers, ssh-rsa and ssh-dss host keys and hmac-sha1/md5. They stay behind \
              the modern ones and are less secure: use it for old switches, routers and \
              servers.",
-        ));
-        ui.weak(crate::lang::tr(
-            "A single session can also enable this in its properties.",
-        ));
-        ui.weak(crate::lang::tr(
-            "SSH protocol 1 is not supported by OpenSSH any more.",
-        ));
+            ),
+        );
+        helper(
+            ui,
+            crate::lang::tr("A single session can also enable this in its properties."),
+        );
+        helper(
+            ui,
+            crate::lang::tr("SSH protocol 1 is not supported by OpenSSH any more."),
+        );
         ui.add_space(10.0);
-        card_title(ui, crate::lang::tr("Default login"));
         let mut changed = changed;
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("User name when none is given"));
+        row(ui, &crate::lang::tr("User name when none is given"), |ui| {
             changed |= ui
                 .add(
                     egui::TextEdit::singleline(&mut self.settings.default_user)
@@ -3614,14 +4391,15 @@ impl App {
                 )
                 .changed();
         });
-        ui.weak(crate::lang::tr(
-            "Used by sessions with an empty user name (and a KeePass entry without one) and by \
+        helper(
+            ui,
+            crate::lang::tr(
+                "Used by sessions with an empty user name (and a KeePass entry without one) and by \
              Quick Connect targets without user@. Empty: the user of this computer.",
-        ));
+            ),
+        );
         ui.add_space(10.0);
-        card_title(ui, crate::lang::tr("Keeping connections alive"));
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Send a keep-alive every"));
+        row(ui, &crate::lang::tr("Send a keep-alive every"), |ui| {
             changed |= ui
                 .add(
                     egui::DragValue::new(&mut self.settings.keepalive)
@@ -3638,32 +4416,41 @@ impl App {
             self.settings.keepalive = 30;
             changed = true;
         }
-        ui.weak(crate::lang::tr(
-            "Firewalls and bank networks drop idle connections. A probe now and then keeps \
+        helper(
+            ui,
+            crate::lang::tr(
+                "Firewalls and bank networks drop idle connections. A probe now and then keeps \
              them open, and ends a dead one after four missed probes.",
-        ));
-        changed |= crate::menu::check(
+            ),
+        );
+        changed |= switch(
             ui,
             &mut self.settings.auto_reconnect,
             crate::lang::tr("Connect again when a connection that worked is lost"),
         )
         .changed();
-        ui.weak(crate::lang::tr(
-            "Up to 5 tries, 5 seconds apart, for tabs that were connected for at least 20 \
+        helper(
+            ui,
+            crate::lang::tr(
+                "Up to 5 tries, 5 seconds apart, for tabs that were connected for at least 20 \
              seconds. A login script runs again. For a shell that survives a lost \
              connection, run tmux or screen on the server.",
-        ));
-        ui.add_space(10.0);
-        card_title(ui, crate::lang::tr("Anti-idle"));
-        ui.weak(crate::lang::tr(
-            "For servers and gateways that close a quiet session (for example a PAM \
+            ),
+        );
+        card_end(card, outer);
+        let mut card = card_begin(outer, "Anti-Idle");
+        let ui = &mut card.content_ui;
+        helper(
+            ui,
+            crate::lang::tr(
+                "For servers and gateways that close a quiet session (for example a PAM \
              gateway's session timeout). Switch it on per session, in its properties. \
              Check that your organisation allows it.",
-        ));
-        ui.label(crate::lang::tr("Send after"));
-        ui.spacing_mut().slider_width = (ui.available_width() - 150.0).clamp(200.0, 520.0);
-        changed |= ui
-            .add(
+            ),
+        );
+        changed |= row(ui, &crate::lang::tr("Send after"), |ui| {
+            ui.spacing_mut().slider_width = (ui.available_width() - 150.0).clamp(160.0, 420.0);
+            ui.add(
                 egui::Slider::new(&mut self.settings.anti_idle_secs, 10..=900)
                     .clamping(egui::SliderClamping::Never)
                     .custom_formatter(|n, _| format!("{n} s quiet"))
@@ -3680,9 +4467,9 @@ impl App {
             .on_hover_text(crate::lang::tr(
                 "Quiet means nothing was typed or sent in the tab.",
             ))
-            .changed();
-        ui.horizontal(|ui| {
-            ui.label(crate::lang::tr("Send"));
+            .changed()
+        });
+        row(ui, &crate::lang::tr("Send"), |ui| {
             changed |= ui
                 .add(
                     egui::TextEdit::singleline(&mut self.settings.anti_idle_text)
@@ -3697,6 +4484,7 @@ impl App {
                 changed = true;
             }
         });
+        card_end(card, outer);
         if changed {
             self.save_settings();
         }
@@ -3724,7 +4512,7 @@ impl App {
             ui.set_min_height(120.0);
             ui.set_width(ui.available_width());
             if self.settings.proxies.is_empty() {
-                ui.weak(crate::lang::tr("No proxies yet."));
+                helper(ui, crate::lang::tr("No proxies yet."));
             }
             egui::Grid::new("proxy list")
                 .num_columns(3)
@@ -3732,9 +4520,9 @@ impl App {
                 .spacing([14.0, 4.0])
                 .show(ui, |ui| {
                     if !self.settings.proxies.is_empty() {
-                        ui.weak(crate::lang::tr("Name"));
-                        ui.weak(crate::lang::tr("Type"));
-                        ui.weak(crate::lang::tr("Server"));
+                        helper(ui, crate::lang::tr("Name"));
+                        helper(ui, crate::lang::tr("Type"));
+                        helper(ui, crate::lang::tr("Server"));
                         ui.end_row();
                     }
                     for (i, proxy) in self.settings.proxies.iter().enumerate() {
@@ -3816,7 +4604,7 @@ impl App {
                     let before = chosen.clone();
                     for kind in ProxyKind::ALL {
                         let mut on = chosen.contains(&kind);
-                        if crate::menu::check(ui, &mut on, kind.label()).changed() {
+                        if switch(ui, &mut on, kind.label()).changed() {
                             if on {
                                 chosen.push(kind);
                             } else if chosen.len() > 1 {
@@ -3830,9 +4618,10 @@ impl App {
                             form.port = form.draft.kind.default_port().to_string();
                         }
                     }
-                    ui.weak(crate::lang::tr(
-                        "With several types, they are tried one after another.",
-                    ));
+                    helper(
+                        ui,
+                        crate::lang::tr("With several types, they are tried one after another."),
+                    );
                 });
                 ui.end_row();
                 ui.label(crate::lang::tr("Host"));
@@ -3905,10 +4694,13 @@ impl App {
 
     fn proxy_password_picker(&mut self, ui: &mut egui::Ui, form: &mut ProxyEdit) {
         let Some(keepass) = &self.keepass else {
-            ui.weak(crate::lang::tr(
-                "To use a saved password for the proxy, unlock the KeePass database \
+            helper(
+                ui,
+                crate::lang::tr(
+                    "To use a saved password for the proxy, unlock the KeePass database \
                  (Credentials). Otherwise xTemir cannot supply it.",
-            ));
+                ),
+            );
             return;
         };
         let entries = keepass.entries();
@@ -3960,9 +4752,10 @@ impl App {
                     });
                 ui.end_row();
             });
-        ui.weak(crate::lang::tr(
-            "The proxy password is taken from this KeePass entry.",
-        ));
+        helper(
+            ui,
+            crate::lang::tr("The proxy password is taken from this KeePass entry."),
+        );
     }
 
     /// The gateway plugins that are installed and switched on.
@@ -4019,7 +4812,7 @@ impl App {
             ui.set_min_height(120.0);
             ui.set_width(ui.available_width());
             if self.settings.gateways.is_empty() {
-                ui.weak(crate::lang::tr("No servers yet."));
+                helper(ui, crate::lang::tr("No servers yet."));
             }
             egui::Grid::new("gateway list")
                 .num_columns(3)
@@ -4027,9 +4820,9 @@ impl App {
                 .spacing([14.0, 4.0])
                 .show(ui, |ui| {
                     if !self.settings.gateways.is_empty() {
-                        ui.weak(crate::lang::tr("Name"));
-                        ui.weak(crate::lang::tr("Type"));
-                        ui.weak(crate::lang::tr("Server"));
+                        helper(ui, crate::lang::tr("Name"));
+                        helper(ui, crate::lang::tr("Type"));
+                        helper(ui, crate::lang::tr("Server"));
                         ui.end_row();
                     }
                     for (i, gateway) in self.settings.gateways.iter().enumerate() {
@@ -4155,10 +4948,13 @@ impl App {
             });
         match &self.keepass {
             None => {
-                ui.weak(crate::lang::tr(
-                    "Unlock the KeePass database (Credentials) to choose or save the \
+                helper(
+                    ui,
+                    crate::lang::tr(
+                        "Unlock the KeePass database (Credentials) to choose or save the \
                      password of this server.",
-                ));
+                    ),
+                );
             }
             Some(keepass) => {
                 let entries = keepass.entries();
@@ -4200,7 +4996,7 @@ impl App {
                     });
             }
         }
-        crate::menu::check(
+        switch(
             ui,
             &mut form.draft.totp,
             crate::lang::tr("2FA: type the one-time code from the KeePass entry (TOTP)"),
@@ -4213,8 +5009,9 @@ impl App {
             crate::dialogs::otp_key_ui(ui, &mut form.otp_key);
         }
         ui.add_space(6.0);
-        card_title(ui, crate::lang::tr("Files (SFTP)"));
-        ui.weak(
+        crate::menu::title(ui, crate::lang::tr("Files (SFTP)"));
+        helper(
+            ui,
             "Files may use another address, port and login. Leave empty to use the \
              address and the entry above. In the login, {user} is the user of the \
              session and {target} its host.",
@@ -4352,47 +5149,72 @@ impl App {
 
     fn page_updates(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Check for Updates"));
-        ui.label(format!(
-            "{}: {}",
-            crate::lang::tr("Current version"),
-            env!("CARGO_PKG_VERSION")
-        ));
-        ui.add_space(6.0);
-        if crate::menu::check(
-            ui,
-            &mut self.settings.check_updates,
-            crate::lang::tr("Look for a new version when xTemir starts"),
-        )
-        .changed()
-        {
-            self.save_settings();
-        }
-        ui.weak(crate::lang::tr(
-            "This asks github.com for the latest release and nothing else is sent. \
-             Nothing is downloaded or installed automatically.",
-        ));
-        ui.add_space(6.0);
-        let busy = self.update_busy();
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(!busy, egui::Button::new(crate::lang::tr("Check now")))
-                .clicked()
+        options_card(ui, "Check for Updates", |ui| {
+            if switch(
+                ui,
+                &mut self.settings.check_updates,
+                crate::lang::tr("Look for a new version when xTemir starts"),
+            )
+            .changed()
             {
-                self.start_update_check(ui.ctx());
+                self.save_settings();
             }
-            if busy {
-                ui.spinner();
+            let busy = self.update_busy();
+            ui.horizontal(|ui| {
+                helper(
+                    ui,
+                    format!(
+                        "{}: {}",
+                        crate::lang::tr("Current version"),
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                );
+                ui.add_space(12.0);
+                if ui
+                    .add_enabled(!busy, egui::Button::new(crate::lang::tr("Check now")))
+                    .clicked()
+                {
+                    self.start_update_check(ui.ctx());
+                }
+                if busy {
+                    ui.spinner();
+                }
+            });
+            let text = self.update_status();
+            if !text.is_empty() {
+                ui.label(text);
             }
+            if let Some(release) = self.update_available.clone()
+                && ui.link("Open the download page").clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(release.url));
+            }
+            helper(
+                ui,
+                crate::lang::tr(
+                    "This asks github.com for the latest release and nothing else is sent. \
+                     Nothing is downloaded or installed automatically.",
+                ),
+            );
         });
-        let text = self.update_status();
-        if !text.is_empty() {
-            ui.add_space(4.0);
-            ui.label(text);
-        }
-        if let Some(release) = self.update_available.clone()
-            && ui.link("Open the download page").clicked()
-        {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(release.url));
-        }
     }
+}
+
+/// Pages that are one card, and the card's title.
+fn flat_card_title(page: Page) -> Option<&'static str> {
+    Some(match page {
+        Page::MasterPassword => "Master Password",
+        Page::Lock => "Lock",
+        Page::Logging => "Session Logging",
+        Page::Command => "Command",
+        Page::Scrolling => "Scrolling & Mouse",
+        Page::Tools => "Key Generator",
+        Page::Plugins => "Plugins",
+        Page::Status => "Server status",
+        Page::Snippets => "Snippets",
+        Page::Proxies => "Proxies",
+        Page::SshCiphers => "Ciphers",
+        Page::Credentials => "KeePass Database",
+        _ => return None,
+    })
 }
