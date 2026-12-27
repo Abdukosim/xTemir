@@ -329,7 +329,10 @@ impl App {
             // Soft Nord card for the close-tab confirmation.
             frame = frame
                 .fill(egui::Color32::from_rgb(0x3b, 0x42, 0x52))
-                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(0x4c, 0x56, 0x6a)))
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    egui::Color32::from_rgb(0x4c, 0x56, 0x6a),
+                ))
                 .corner_radius(egui::CornerRadius::same(20))
                 .inner_margin(egui::Margin::same(28))
                 .shadow(egui::Shadow {
@@ -1068,6 +1071,17 @@ let (ssh, serial, local) =
                             });
                             }
 
+                        if draft.is_ssh() {
+                            ui.add_space(6.0);
+                            ui.separator();
+                            crate::menu::title(ui, crate::lang::tr("Server system (Status panel)"));
+                            let mut systems = vec![("", "Auto (uname -s)")];
+                            systems.extend(
+                                crate::status::collect::OS_TYPES.iter().map(|(k, n, _)| (*k, *n)),
+                            );
+                            choice_row(ui, "host os type", "OS type", &mut draft.os_type, &systems);
+                            ui.weak(crate::lang::tr(crate::status::collect::os_hint(&draft.os_type)));
+                        }
                         ui.add_space(6.0);
                         ui.separator();
                         crate::menu::title(ui, crate::lang::tr("Terminal (empty = the global setting)"));

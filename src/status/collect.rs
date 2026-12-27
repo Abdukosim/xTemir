@@ -57,6 +57,10 @@ pub struct Snapshot {
     pub load: Option<[f32; 3]>,
     pub uptime: Option<u64>,
     pub custom: Vec<(String, String)>,
+    /// The system the server reported (`linux`, `openbsd`, ...).
+    pub os: Option<String>,
+    /// `uname -s` of a system the panel cannot read.
+    pub unsupported: Option<String>,
 }
 
 impl Snapshot {
@@ -144,22 +148,73 @@ fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// The systems the Status panel can read: key, name, what it runs. The key
+/// is what a session stores in `os_type` (empty = detect with `uname -s`).
+pub const OS_TYPES: &[(&str, &str, &str)] = &[
+    (
+        "linux",
+        "Linux",
+        "Linux: /proc (stat, meminfo, loadavg, net/dev, mounts), stat -f",
+    ),
+    (
+        "openbsd",
+        "OpenBSD",
+        "OpenBSD: sysctl (kern.cp_time, hw.ncpu, hw.physmem, vm.loadavg, kern.boottime, hw.sensors), vmstat -s, swapctl, netstat -ib, mount, df -k",
+    ),
+    (
+        "freebsd",
+        "FreeBSD",
+        "FreeBSD: sysctl (kern.cp_time(s), hw.ncpu, hw.physmem, vm.stats, vm.loadavg, kern.boottime), swapinfo, netstat -ib, mount, df -k",
+    ),
+    (
+        "netbsd",
+        "NetBSD",
+        "NetBSD: sysctl (kern.cp_time, hw.ncpu, hw.physmem64, vm.loadavg, kern.boottime), vmstat -s, swapctl, netstat -ib, mount, df -k",
+    ),
+    (
+        "macos",
+        "macOS",
+        "macOS: sysctl (hw.ncpu, hw.memsize, vm.loadavg, vm.swapusage, kern.boottime), top -l, vm_stat, netstat -ib, mount, df -k",
+    ),
+    (
+        "other",
+        "Other",
+        "Other: the Status panel cannot read this system and shows a message instead",
+    ),
+];
+
+/// What the Status panel runs for a system, as a short note for the host
+/// settings (the English text is the key of the language files).
+pub fn os_hint(key: &str) -> &'static str {
+    if key.is_empty() {
+        return "Auto: uname -s decides on connecting. Linux: /proc and df; OpenBSD, FreeBSD, NetBSD, macOS: sysctl, vmstat/top, netstat -ib, df -k";
+    }
+    OS_TYPES
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .map_or("", |(_, _, h)| *h)
+}
+
 /// The loop that runs on the server. It only reads; the numbers are worked
-/// out here. Every network mount is read with `timeout 2 stat -f`, so a dead
-/// NFS server cannot freeze it.
-pub fn script(interval: u32, custom: &[String], virtual_disks: bool) -> String {
+/// out here. Every network mount is read with a time limit (`timeout 2`, or a
+/// watched background job where there is no `timeout`), so a dead NFS server
+/// cannot freeze it. `os` is a key of `OS_TYPES`, or empty to detect it.
+pub fn script(interval: u32, custom: &[String], virtual_disks: bool, os: &str) -> String {
     // Memory-only and kernel file systems are hidden unless asked for.
-    let (skip_fs, skip_path) = if virtual_disks {
+    let (skip_fs, skip_path, bsd_skip) = if virtual_disks {
         (
             "proc|sysfs|devpts|cgroup2?|autofs|mqueue|hugetlbfs|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|binfmt_misc|nsfs|efivarfs|rpc_pipefs|nfsd",
             "proc|sys",
+            "devfs|fdescfs|procfs|linprocfs|linsysfs|kernfs|ptyfs|autofs|devfd|map",
         )
     } else {
         (
             "proc|sysfs|tmpfs|devtmpfs|devpts|cgroup2?|overlay|squashfs|autofs|mqueue|hugetlbfs|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|binfmt_misc|ramfs|nsfs|efivarfs|rpc_pipefs|nfsd",
             "proc|sys|dev|run|snap",
+            "devfs|fdescfs|procfs|linprocfs|linsysfs|kernfs|ptyfs|autofs|devfd|map|tmpfs|mfs|nullfs|unionfs",
         )
     };
+    let os: String = os.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let mut s = String::from(
         r#"T=""; command -v timeout >/dev/null 2>&1 && T="timeout 2"
 "#,
@@ -167,25 +222,14 @@ pub fn script(interval: u32, custom: &[String], virtual_disks: bool) -> String {
     for (i, c) in custom.iter().enumerate() {
         s.push_str(&format!("C{i}={}\n", sh_quote(c)));
     }
-    s.push_str(&format!(
-        r#"xt_sample() {{
-echo "@@B"
-echo "cpu=$(head -n1 /proc/stat)"
-grep '^cpu[0-9]' /proc/stat | sed 's/^cpu\([0-9]*\) /core\1=/'
-echo "up=$(cut -d' ' -f1 /proc/uptime)"
-echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"
-echo "ncpu=$(grep -c '^processor' /proc/cpuinfo)"
-awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{{gsub(":","",$1);printf "%s=%s\n",$1,$2}}' /proc/meminfo
-awk 'NR>2{{gsub(":"," ");if($1!="lo"){{r+=$2;t+=$10}}}}END{{print "net="r+0" "t+0}}' /proc/net/dev
-for f in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp*_input; do [ -r "$f" ] && {{ read v < "$f"; echo "$v"; }}; done 2>/dev/null | sort -n | tail -n1 | sed 's/^/temp=/'
-awk '$3!~/^({skip_fs})$/ && $2!~/^\/({skip_path})/ {{print $2" "$3}}' /proc/mounts | head -n 60 | while read mp fs; do
-  mp=$(printf '%b' "$mp")
-  case "$fs" in nfs*|cifs|smb*|*sshfs|ceph|*glusterfs|9p|afs|lustre|davfs|fuse.rclone) k=n;; *) k=l;; esac
-  out=$($T stat -f -c '%S %b %f' "$mp" 2>/dev/null); rc=$?
-  if [ $rc -eq 0 ]; then echo "mnt=$k|$mp|$fs|$out"; else echo "mnt=$k|$mp|$fs|slow"; fi
-done
-"#
-    ));
+    s.push_str(
+        &SCRIPT_BODY
+            .replace("@OS@", &os)
+            .replace("@SKIPFS@", skip_fs)
+            .replace("@SKIPPATH@", skip_path)
+            .replace("@BSDSKIP@", bsd_skip),
+    );
+    s.push_str("xt_sample() {\necho \"@@B\"\necho \"os=$XT_OS\"\nxt_$XT_OS\n");
     for i in 0..custom.len() {
         s.push_str(&format!(
             "echo \"c{i}=$( (eval \"$C{i}\") </dev/null 2>&1 | head -n1 | cut -c1-200)\"\n"
@@ -196,6 +240,113 @@ done
     ));
     s
 }
+
+/// The shell functions, one reader per system. Each prints `key=value` lines
+/// in the shape `parse_block` knows: the Linux `/proc` numbers where the
+/// system has them, else the same figures worked out from `sysctl` and friends.
+const SCRIPT_BODY: &str = r#"XT_OS="@OS@"
+if [ -z "$XT_OS" ]; then
+  case "$(uname -s 2>/dev/null)" in
+    Linux) XT_OS=linux;; OpenBSD) XT_OS=openbsd;; FreeBSD) XT_OS=freebsd;;
+    NetBSD) XT_OS=netbsd;; Darwin) XT_OS=macos;; *) XT_OS=other;;
+  esac
+fi
+case "$XT_OS" in
+  linux|openbsd|freebsd|netbsd|macos) ;;
+  *) printf '@@B\nunsupported=%s\n@@E\n' "$(uname -s 2>/dev/null)"; exit 0;;
+esac
+xt_to() {
+  if [ -n "$T" ]; then $T "$@" 2>/dev/null; return; fi
+  f=$(mktemp /tmp/xt.XXXXXX 2>/dev/null) || return 1
+  "$@" >"$f" 2>/dev/null & p=$!
+  n=0
+  while kill -0 $p 2>/dev/null; do
+    n=$((n+1))
+    if [ $n -gt 20 ]; then kill -9 $p 2>/dev/null; rm -f "$f"; return 1; fi
+    sleep 0.1
+  done
+  wait $p; rc=$?; cat "$f"; rm -f "$f"; return $rc
+}
+xt_linux() {
+echo "cpu=$(head -n1 /proc/stat)"
+grep '^cpu[0-9]' /proc/stat | sed 's/^cpu\([0-9]*\) /core\1=/'
+echo "up=$(cut -d' ' -f1 /proc/uptime)"
+echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"
+echo "ncpu=$(grep -c '^processor' /proc/cpuinfo)"
+awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{gsub(":","",$1);printf "%s=%s\n",$1,$2}' /proc/meminfo
+awk 'NR>2{gsub(":"," ");if($1!="lo"){r+=$2;t+=$10}}END{print "net="r+0" "t+0}' /proc/net/dev
+for f in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp*_input; do [ -r "$f" ] && { read v < "$f"; echo "$v"; }; done 2>/dev/null | sort -n | tail -n1 | sed 's/^/temp=/'
+awk '$3!~/^(@SKIPFS@)$/ && $2!~/^\/(@SKIPPATH@)/ {print $2" "$3}' /proc/mounts | head -n 60 | while read mp fs; do
+  mp=$(printf '%b' "$mp")
+  case "$fs" in nfs*|cifs|smb*|*sshfs|ceph|*glusterfs|9p|afs|lustre|davfs|fuse.rclone) k=n;; *) k=l;; esac
+  out=$($T stat -f -c '%S %b %f' "$mp" 2>/dev/null); rc=$?
+  if [ $rc -eq 0 ]; then echo "mnt=$k|$mp|$fs|$out"; else echo "mnt=$k|$mp|$fs|slow"; fi
+done
+}
+xt_bsd_common() {
+echo "clock=$(date +%s)"
+b=$(sysctl -n kern.boottime 2>/dev/null)
+case "$b" in *sec*) b=$(echo "$b" | sed 's/.*sec = \([0-9]*\).*/\1/');; *[!0-9]*) b="";; esac
+[ -n "$b" ] && echo "up=$(( $(date +%s) - b ))"
+echo "load=$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1,$2,$3}')"
+echo "ncpu=$(sysctl -n hw.ncpu 2>/dev/null)"
+netstat -ibn 2>/dev/null | awk 'NR==1{for(i=1;i<=NF;i++){if($i=="Ibytes")a=NF-i;if($i=="Obytes")b=NF-i}next} $3~/^<Link/ && $1!~/^(lo|pflog|enc|pfsync)/ {r+=$(NF-a);t+=$(NF-b)}END{print "net="r+0" "t+0}'
+mount 2>/dev/null | awk '{
+  a=index($0," on "); if(a==0)next
+  if((b=index($0," type "))>0){mp=substr($0,a+4,b-a-4);split(substr($0,b+6),w," ");fs=w[1]}
+  else{rest=substr($0,a+4);b=index(rest," (");mp=substr(rest,1,b-1);fs=substr(rest,b+2);sub(/[,)].*/,"",fs)}
+  if(fs ~ /^(@BSDSKIP@)$/ || mp ~ /^\/(System\/Volumes\/(VM|Preboot|Update|xarts|iSCPreboot|Hardware)|private\/var\/vm|dev|proc)/)next
+  print mp"|"fs}' | head -n 60 | while IFS='|' read -r mp fs; do
+  case "$fs" in nfs*|smbfs|cifs|afpfs|webdav|*sshfs|fusefs|portal) k=n;; *) k=l;; esac
+  if [ $k = n ]; then out=$(xt_to df -kP "$mp"); else out=$(df -kP "$mp" 2>/dev/null); fi
+  v=$(echo "$out" | tail -n 1 | awk '{for(i=1;i<=NF;i++)if($i~/%$/){print 1024, $(i-3), $(i-3)-$(i-2);exit}}')
+  if [ -n "$v" ]; then echo "mnt=$k|$mp|$fs|$v"; else echo "mnt=$k|$mp|$fs|slow"; fi
+done
+}
+xt_cpu_times5() {
+set -- $(sysctl -n kern.cp_time 2>/dev/null)
+[ $# -ge 5 ] && echo "cpu=cpu  $1 $2 $3 $5 0 0 $4"
+}
+xt_freebsd() {
+xt_bsd_common
+xt_cpu_times5
+set -- $(sysctl -n kern.cp_times 2>/dev/null); i=0
+while [ $# -ge 5 ]; do echo "core$i=$1 $2 $3 $5 0 0 $4"; shift 5; i=$((i+1)); done
+ps=$(sysctl -n hw.pagesize 2>/dev/null); t=$(sysctl -n hw.physmem 2>/dev/null)
+f=$(sysctl -n vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_cache_count 2>/dev/null | awk '{s+=$1}END{print s+0}')
+[ -n "$t" ] && echo "MemTotal=$((t/1024))" && echo "MemAvailable=$((f*ps/1024))"
+swapinfo -k 2>/dev/null | awk '$1!="Device" && $1!="Total"{t+=$2;u+=$3}END{if(t>0){print "SwapTotal="t;print "SwapFree="t-u}}'
+echo "temp=$(sysctl -n dev.cpu.0.temperature 2>/dev/null | awk '{print $1+0}')"
+}
+xt_bsd_vmstat() {
+t=$(sysctl -n hw.physmem64 2>/dev/null || sysctl -n hw.physmem 2>/dev/null)
+eval "$(vmstat -s 2>/dev/null | awk '/bytes per page/{p=$1} /pages free/{f=$1} /pages inactive/{i=$1} END{print "ps="p+0" pf="f+0" pi="i+0}')"
+[ -n "$t" ] && echo "MemTotal=$((t/1024))" && echo "MemAvailable=$(( (pf+pi)*ps/1024 ))"
+swapctl -s -k 2>/dev/null | awk '/^total:/{print "SwapTotal="$2;print "SwapFree="$2-$5}'
+}
+xt_netbsd() {
+xt_bsd_common
+xt_cpu_times5
+xt_bsd_vmstat
+}
+xt_openbsd() {
+xt_bsd_common
+set -- $(sysctl -n kern.cp_time 2>/dev/null | tr ',' ' ')
+[ $# -ge 6 ] && echo "cpu=cpu  $1 $2 $3 $6 0 0 $4 $5"
+xt_bsd_vmstat
+for s in hw.sensors.cpu0.temp0 hw.sensors.acpitz0.temp0; do
+  v=$(sysctl -n $s 2>/dev/null | awk '{print $1+0}'); [ -n "$v" ] && { echo "temp=$v"; break; }
+done
+}
+xt_macos() {
+xt_bsd_common
+top -l 2 -n 0 -s 1 2>/dev/null | awk '/^CPU usage/{l=$0} END{if(match(l,/[0-9.]+% idle/)){print "cpupct="100-substr(l,RSTART,RLENGTH-6)}}'
+t=$(sysctl -n hw.memsize 2>/dev/null)
+[ -n "$t" ] && echo "MemTotal=$((t/1024))"
+vm_stat 2>/dev/null | awk '/page size of/{ps=$8} /^Pages free/{f=$3+0} /^Pages inactive/{i=$3+0} /^Pages speculative/{s=$3+0} END{printf "MemAvailable=%d\n",(f+i+s)*ps/1024}'
+sysctl -n vm.swapusage 2>/dev/null | awk 'function k(x){v=x+0;if(x~/G/)v*=1048576;else if(x~/M/)v*=1024;else if(x~/K/)v=v;else v/=1024;return int(v)} {t=k($3);u=k($6);if(t>0){print "SwapTotal="t;print "SwapFree="t-u}}'
+}
+"#;
 
 // ---- parsing ---------------------------------------------------------------
 
@@ -215,6 +366,7 @@ fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
 pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snapshot {
     let mut snap = Snapshot::default();
     let mut up_secs: Option<f64> = None;
+    let mut clock: Option<f64> = None;
     let mut core_seen = false;
     let (mut mem_total, mut mem_avail, mut sw_total, mut sw_free) = (None, None, None, None);
     let mut net_now: Option<(u64, u64)> = None;
@@ -267,6 +419,10 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
                     prev.cores[i] = Some((total, idle));
                 }
             }
+            "os" => snap.os = Some(v.trim().to_string()).filter(|o| !o.is_empty()),
+            "unsupported" => snap.unsupported = Some(v.trim().to_string()),
+            "clock" => clock = num::<f64>(v),
+            "cpupct" => snap.cpu = num::<f32>(v).map(|p| p.clamp(0.0, 100.0)),
             "up" => {
                 up_secs = num::<f64>(v);
                 snap.uptime = up_secs.map(|u| u as u64);
@@ -358,7 +514,7 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
     {
         snap.swap = Some((t.saturating_sub(f) * 1024, t * 1024));
     }
-    if let (Some((rx, tx)), Some(now)) = (net_now, up_secs) {
+    if let (Some((rx, tx)), Some(now)) = (net_now, up_secs.or(clock)) {
         if let Some((prx, ptx, pt)) = prev.net
             && now > pt
             && rx >= prx
@@ -370,6 +526,30 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
         prev.net = Some((rx, tx, now));
     }
     snap
+}
+
+/// The text for a system the panel cannot read, with its `uname -s`.
+fn unsupported_message(sys: &str) -> String {
+    let sys = if sys.is_empty() { "?" } else { sys };
+    format!(
+        "{} ({sys})",
+        crate::lang::tr(
+            "The Status panel does not support this system. Choose its OS type in the host's Advanced settings."
+        )
+    )
+}
+
+/// The reader ran but found nothing: the chosen system is probably wrong.
+fn no_data_message(os: Option<&str>) -> String {
+    let name = os
+        .and_then(|k| OS_TYPES.iter().find(|(key, _, _)| *key == k))
+        .map_or("?", |(_, n, _)| *n);
+    format!(
+        "{} ({name})",
+        crate::lang::tr(
+            "The server returned no data. Check the OS type in the host's Advanced settings."
+        )
+    )
 }
 
 // ---- the SSH reader --------------------------------------------------------
@@ -444,7 +624,7 @@ impl Collector {
         args.extend(["-T".into(), "--".into(), host, "sh".into(), "-s".into()]);
         let labels: Vec<String> = custom.iter().map(|c| c.0.clone()).collect();
         let cmds: Vec<String> = custom.iter().map(|c| c.1.clone()).collect();
-        let text = script(interval, &cmds, virtual_disks);
+        let text = script(interval, &cmds, virtual_disks, &session.os_type);
 
         let mut command = Command::new("ssh");
         command
@@ -510,9 +690,11 @@ impl Collector {
                     "@@E" if inside => {
                         inside = false;
                         let snap = parse_block(&block, &labels, &mut prev);
-                        if snap.mem.is_none() && snap.load.is_none() && snap.uptime.is_none() {
-                            lock(&shared).error =
-                                Some("This server has no /proc (not Linux?)".into());
+                        if let Some(sys) = &snap.unsupported {
+                            lock(&shared).error = Some(unsupported_message(sys));
+                        } else if snap.mem.is_none() && snap.load.is_none() && snap.uptime.is_none()
+                        {
+                            lock(&shared).error = Some(no_data_message(snap.os.as_deref()));
                         } else {
                             publish(&shared, snap, keep);
                         }
@@ -595,7 +777,7 @@ mod tests {
 
     #[test]
     fn the_script_quotes_custom_commands() {
-        let s = script(5, &["echo 'a b'".into()], false);
+        let s = script(5, &["echo 'a b'".into()], false, "linux");
         assert!(s.contains("C0='echo '\\''a b'\\'''"));
         assert!(s.contains("sleep 5"));
         assert!(s.contains("timeout 2"));
@@ -605,7 +787,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_script_runs_and_parses_here() {
-        let text = script(30, &["echo hello 'x'".into()], true);
+        let text = script(30, &["echo hello 'x'".into()], true, "");
         let mut child = Command::new("sh")
             .arg("-s")
             .stdin(Stdio::piped())
@@ -670,7 +852,7 @@ mod tests {
 
     #[test]
     fn virtual_mounts_are_hidden_unless_asked() {
-        assert!(script(5, &[], false).contains("|tmpfs|"));
-        assert!(!script(5, &[], true).contains("|tmpfs|"));
+        assert!(script(5, &[], false, "").contains("|tmpfs|"));
+        assert!(!script(5, &[], true, "").contains("|tmpfs|"));
     }
 }

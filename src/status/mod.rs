@@ -178,8 +178,13 @@ impl App {
             .map(|c| (c.label.clone(), c.command.clone()))
             .collect();
         let key = format!(
-            "{tab}|{}|{}|{}|{:?}|{}",
-            cfg.interval, theme.general.history, session.host, custom, theme.general.virtual_disks
+            "{tab}|{}|{}|{}|{:?}|{}|{}",
+            cfg.interval,
+            theme.general.history,
+            session.host,
+            custom,
+            theme.general.virtual_disks,
+            session.os_type
         );
         if let Some(run) = &self.status.run
             && run.tab == tab
