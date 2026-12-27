@@ -20,7 +20,7 @@ yellow "NFS slow". Network disks are listed under "+N more", not in Disk.
 
 ## Disks
 
-The Disk card shows the root disk and the fullest one. Under the cards every
+Every
 local disk has its own row (name, bar, used / total, percent), fullest first;
 "+N disks" opens the rest. Yellow from 80%, red from 90% (`disk_warn`,
 `disk_crit`). tmpfs, udev, overlay and similar mounts are hidden; set

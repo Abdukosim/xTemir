@@ -338,8 +338,12 @@ fn core_bars(ui: &mut egui::Ui, w: f32, h: f32, cores: &[f32], t: &StatusTheme) 
         let fill = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - fh), r.max);
         ui.painter()
             .rect_filled(fill, 2.0, t.color("cpu", t.level(*load)));
-        ui.interact(r, ui.make_persistent_id("cores").with(("core", i)), Sense::hover())
-            .on_hover_text(format!("core {i}: {load:.0}%"));
+        ui.interact(
+            r,
+            ui.make_persistent_id("cores").with(("core", i)),
+            Sense::hover(),
+        )
+        .on_hover_text(format!("core {i}: {load:.0}%"));
     }
 }
 
@@ -725,6 +729,8 @@ pub fn banner(
                 .metrics
                 .iter()
                 .filter(|m| has(&s, m))
+                // The Disks list below replaces the Disk card.
+                .filter(|m| m.as_str() != "disk" || !t.general.disk_list)
                 .cloned()
                 .collect();
             keys.extend(s.custom.iter().map(|(l, _)| format!("custom:{l}")));

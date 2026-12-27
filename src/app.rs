@@ -3217,34 +3217,34 @@ impl App {
                 actions.push(Action::Options(Page::Credentials));
             }
             ui.add_space(8.0);
-            // The drawn padlock is the line icon; other styles have a picture.
-            let lock_tip = "Lock (Ctrl+Shift+L)";
-            let locked = if !crate::iconset::is_plain(&icons.style)
-                || icons.map.contains_key("Lock xTemir")
-            {
-                tool(ui, "🔒", amber, size, lock_tip, self.vault.is_some())
-            } else {
-                lock_button(ui, size * 0.8 + 4.0, amber, lock_tip, self.vault.is_some())
-            };
-            if locked {
-                actions.push(Action::Lock);
-            }
-            // Server status: before the Sessions Hub button.
-            if self.settings.status.enabled {
-                ui.add_space(4.0);
-                let id = self.tabs.get(self.active).map(|t| t.id);
-                let on = id.is_some_and(|id| self.status.visible(&self.settings.status, id));
-                if crate::status::button(ui, size * 0.8 + 4.0, green, "Server status", on) {
-                    actions.push(Action::Status);
-                }
-            }
-            // The Sessions Hub sits at the right end, beside the host box and the lock.
-            if self.settings.hub.enabled {
-                ui.add_space(4.0);
-                if hub_button(ui, size * 0.8 + 4.0, sky, "Modern Hub", true) {
+            // The lock, the server status and the Sessions Hub sit at the right
+            // end, in this order from the left.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.settings.hub.enabled
+                    && hub_button(ui, size * 0.8 + 4.0, sky, "Modern Hub", true)
+                {
                     actions.push(Action::Hub);
                 }
-            }
+                if self.settings.status.enabled {
+                    let id = self.tabs.get(self.active).map(|t| t.id);
+                    let on = id.is_some_and(|id| self.status.visible(&self.settings.status, id));
+                    if crate::status::button(ui, size * 0.8 + 4.0, green, "Server status", on) {
+                        actions.push(Action::Status);
+                    }
+                }
+                // The drawn padlock is the line icon; other styles have a picture.
+                let lock_tip = "Lock (Ctrl+Shift+L)";
+                let locked = if !crate::iconset::is_plain(&icons.style)
+                    || icons.map.contains_key("Lock xTemir")
+                {
+                    tool(ui, "🔒", amber, size, lock_tip, self.vault.is_some())
+                } else {
+                    lock_button(ui, size * 0.8 + 4.0, amber, lock_tip, self.vault.is_some())
+                };
+                if locked {
+                    actions.push(Action::Lock);
+                }
+            });
         });
     }
 
