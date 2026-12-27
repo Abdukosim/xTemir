@@ -946,10 +946,20 @@ impl App {
                 .iter()
                 .filter(|s| &s.folder == folder || s.folder.starts_with(&prefix))
                 .count();
+            let style = match th.group.style.as_str() {
+                "cards" => 0,
+                "flat" => 1,
+                "compact" => 2,
+                _ => self.settings.sessions_look.group_style.min(2),
+            };
+            let bg = th
+                .group
+                .background
+                .unwrap_or(self.settings.sessions_look.group_bg);
             let back = ui.painter().add(egui::Shape::Noop);
             ui.add_space(th.group.gap_above);
             let header = state.show_header(ui, |ui| {
-                ui.set_min_height(size + th.group.extra_height);
+                ui.set_min_height(size + if style == 2 { 4.0 } else { th.group.extra_height });
                 if self.settings.sessions_look.group_icons {
                     match &chosen {
                         Some(look) => look.show(ui, &icon_dir, size + th.group.icon_extra),
@@ -961,10 +971,23 @@ impl App {
                         ),
                     }
                 }
-                ui.add(
-                    egui::Label::new(egui::RichText::new(name).size(size).strong())
+                if style == 2 {
+                    let tint = color.unwrap_or(ui.visuals().text_color().gamma_multiply(0.8));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(name.to_uppercase())
+                                .size(size - 1.5)
+                                .strong()
+                                .color(tint),
+                        )
                         .selectable(false),
-                );
+                    );
+                } else {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(name).size(size).strong())
+                            .selectable(false),
+                    );
+                }
                 if self.settings.sessions_look.show_counts {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(6.0);
@@ -1001,52 +1024,61 @@ impl App {
                 let mut rect = head.response.rect;
                 rect.max.x = ui.max_rect().max.x;
                 let visuals = ui.visuals();
+                let radius = self.settings.sessions_look.group_radius;
+                let corner = egui::CornerRadius::same(radius.round().clamp(0.0, 30.0) as u8);
                 let fill = match color {
                     Some(c) => c.gamma_multiply(self.settings.sessions_look.group_tint),
                     None => th.group.fill.unwrap_or(lift(visuals, 0.08)),
                 };
-                ui.painter().set(
-                    back,
-                    egui::Shape::rect_filled(rect, self.settings.sessions_look.group_radius, fill),
+                let edge = th.group.border_color.unwrap_or(
+                    visuals
+                        .widgets
+                        .noninteractive
+                        .bg_stroke
+                        .color
+                        .lerp_to_gamma(visuals.text_color(), 0.25),
                 );
-                if th.group.border {
-                    ui.painter().rect_stroke(
+                let line = visuals.widgets.noninteractive.bg_stroke.color;
+                let painter = ui.painter().clone();
+                // One corner radius for the fill, the frame and the colour bar.
+                if bg {
+                    // Flat and compact headers are fainter than cards.
+                    let fill = if style == 0 { fill } else { lift(visuals, 0.04) };
+                    painter.set(back, egui::Shape::rect_filled(rect, corner, fill));
+                }
+                if style == 0 && th.group.border {
+                    painter.rect_stroke(
                         rect.shrink(0.5),
-                        th.group.radius_border,
-                        Stroke::new(
-                            1.0,
-                            th.group.border_color.unwrap_or(
-                                visuals
-                                    .widgets
-                                    .noninteractive
-                                    .bg_stroke
-                                    .color
-                                    .lerp_to_gamma(visuals.text_color(), 0.25),
-                            ),
-                        ),
+                        corner,
+                        Stroke::new(1.0, edge),
                         egui::StrokeKind::Inside,
                     );
                 }
-                if th.group.shine {
-                    ui.painter().line_segment(
+                if style != 0 && !bg {
+                    painter.line_segment(
+                        [rect.left_bottom(), rect.right_bottom()],
+                        Stroke::new(1.0, line),
+                    );
+                }
+                if bg && style == 0 && th.group.shine {
+                    painter.line_segment(
                         [
-                            rect.left_top() + egui::vec2(7.0, 1.5),
-                            rect.right_top() + egui::vec2(-7.0, 1.5),
+                            rect.left_top() + egui::vec2(radius.min(7.0), 1.5),
+                            rect.right_top() + egui::vec2(-radius.min(7.0), 1.5),
                         ],
                         Stroke::new(1.0, Color32::from_white_alpha(22)),
                     );
                 }
-                if let Some(c) = color.filter(|_| th.group.accent_width > 0.0) {
+                if let Some(c) = color.filter(|_| bg && style != 2 && th.group.accent_width > 0.0) {
                     let bar = egui::Rect::from_min_size(
                         rect.min,
                         egui::vec2(th.group.accent_width, rect.height()),
                     );
-                    let r = th.group.accent_radius.round() as u8;
-                    ui.painter().rect_filled(
+                    painter.rect_filled(
                         bar,
                         egui::CornerRadius {
-                            nw: r,
-                            sw: r,
+                            nw: corner.nw,
+                            sw: corner.sw,
                             ne: 0,
                             se: 0,
                         },

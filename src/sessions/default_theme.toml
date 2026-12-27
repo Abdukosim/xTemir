@@ -37,13 +37,15 @@ space_above = 6.0
 space_below = 2.0
 
 [group]               # a group header
-radius_border = 7.0   # corner of the thin frame (the fill corner is in Options)
+style = ""            # "cards", "flat" or "compact"; "" = the choice in Options
+# background = true   # false removes the fill, shine and colour bar; unset = Options
+                      # (the corner radius of fill and frame is in Options)
 border = true
 border_color = ""
 fill = ""             # fill of a header that has no colour of its own
 shine = true          # the faint light line along the top edge
 accent_width = 3.0    # the bar in the group's own colour
-accent_radius = 6.0
+accent_radius = 6.0   # unused: the bar follows the corner radius from Options
 extra_height = 10.0   # header height = font size + this
 gap_above = 2.0
 icon_extra = 2.0      # group icon = font size + this
