@@ -406,7 +406,12 @@ fn metric(ui: &mut egui::Ui, key: &str, d: &Data, t: &StatusTheme, w: f32) {
                         );
                     }
                 }
-                None => value(ui, "…".into(), vs, weak),
+                None => {
+                    value(ui, "–".into(), vs, weak);
+                    if t.general.graphs {
+                        graph(ui, w, gh, &[], Some(100.0));
+                    }
+                }
             }
         }
         "memory" => {
@@ -483,7 +488,7 @@ fn metric(ui: &mut egui::Ui, key: &str, d: &Data, t: &StatusTheme, w: f32) {
                     );
                 }
             } else {
-                value(ui, "…".into(), vs, weak);
+                value(ui, "–".into(), vs, weak);
             }
         }
         "temp" => {
@@ -533,12 +538,13 @@ fn has(s: &Snapshot, key: &str) -> bool {
     }
 }
 
-fn card<R>(ui: &mut egui::Ui, w: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+fn card<R>(ui: &mut egui::Ui, w: f32, h: f32, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.allocate_ui_with_layout(
-        egui::vec2(w, 0.0),
+        egui::vec2(w, h),
         egui::Layout::top_down(egui::Align::Min),
         |ui| {
             ui.set_width(w);
+            ui.set_min_height(h);
             ui.spacing_mut().item_spacing.y = 2.0;
             body(ui)
         },
@@ -733,78 +739,87 @@ pub fn banner(
                 total.min(t.general.visible)
             };
             let hidden = total - shown;
-            let w = ((ui.available_width() - 16.0 * 4.0) / 5.0).clamp(130.0, 260.0);
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(16.0, 10.0);
-                for key in keys.iter().take(shown) {
-                    card(ui, w, |ui| {
-                        if let Some(label) = key.strip_prefix("custom:") {
-                            small(ui, label);
-                            let v = s
-                                .custom
-                                .iter()
-                                .find(|c| c.0 == label)
-                                .map_or("", |c| c.1.as_str());
-                            value(
-                                ui,
-                                if v.is_empty() {
-                                    "—".into()
-                                } else {
-                                    v.to_string()
-                                },
-                                t.look.value_size * 0.8,
-                                ui.visuals().text_color(),
-                            );
+            let show_net = st.more && t.general.network_disks && !net_disks.is_empty();
+            let n = (shown + usize::from(show_net) * 2).max(1);
+            let gap = 18.0;
+            let w = ((ui.available_width() - gap * (n as f32 - 1.0) - 40.0) / n as f32)
+                .clamp(110.0, 260.0);
+            // One height for every card, so the row is flat.
+            let h = t.look.value_size * 1.3 + t.look.graph_height + 34.0;
+            ui.add_space(6.0);
+            ui.with_layout(
+                egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+                |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(gap, 10.0);
+                    for key in keys.iter().take(shown) {
+                        card(ui, w, h, |ui| {
+                            if let Some(label) = key.strip_prefix("custom:") {
+                                small(ui, label);
+                                let v = s
+                                    .custom
+                                    .iter()
+                                    .find(|c| c.0 == label)
+                                    .map_or("", |c| c.1.as_str());
+                                value(
+                                    ui,
+                                    if v.is_empty() {
+                                        "—".into()
+                                    } else {
+                                        v.to_string()
+                                    },
+                                    t.look.value_size * 0.8,
+                                    ui.visuals().text_color(),
+                                );
+                            } else {
+                                metric(ui, key, &d, &t, w);
+                            }
+                        });
+                    }
+                    if st.more && t.general.network_disks && !net_disks.is_empty() {
+                        card(ui, w * 2.0 + gap, h, |ui| {
+                            small(ui, &tr("Network disks"));
+                            for m in &net_disks {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&m.path).size(12.0));
+                                    if m.slow {
+                                        ui.label(
+                                            RichText::new(tr("NFS slow"))
+                                                .size(11.0)
+                                                .strong()
+                                                .color(t.color("slow", Level::Ok)),
+                                        );
+                                    } else {
+                                        let p = m.pct();
+                                        bar(
+                                            ui,
+                                            60.0,
+                                            t.look.bar_height,
+                                            p,
+                                            t.color("disk", t.level(p)),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!("{p:.0}% · {}", bytes(m.total)))
+                                                .size(11.0)
+                                                .color(weak),
+                                        );
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    let slow_hidden = !st.more && t.general.network_disks && !net_disks.is_empty();
+                    if hidden > 0 || slow_hidden || (st.more && total > t.general.visible) {
+                        let label = if st.more {
+                            "−".to_string()
                         } else {
-                            metric(ui, key, &d, &t, w);
+                            format!("+{}", hidden + usize::from(slow_hidden))
+                        };
+                        if ui.button(label).on_hover_text(tr("More")).clicked() {
+                            st.more = !st.more;
                         }
-                    });
-                }
-                if st.more && t.general.network_disks && !net_disks.is_empty() {
-                    card(ui, w * 1.6, |ui| {
-                        small(ui, &tr("Network disks"));
-                        for m in &net_disks {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&m.path).size(12.0));
-                                if m.slow {
-                                    ui.label(
-                                        RichText::new(tr("NFS slow"))
-                                            .size(11.0)
-                                            .strong()
-                                            .color(t.color("slow", Level::Ok)),
-                                    );
-                                } else {
-                                    let p = m.pct();
-                                    bar(
-                                        ui,
-                                        60.0,
-                                        t.look.bar_height,
-                                        p,
-                                        t.color("disk", t.level(p)),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!("{p:.0}% · {}", bytes(m.total)))
-                                            .size(11.0)
-                                            .color(weak),
-                                    );
-                                }
-                            });
-                        }
-                    });
-                }
-            });
-            let slow_hidden = !st.more && t.general.network_disks && !net_disks.is_empty();
-            if hidden > 0 || slow_hidden || (st.more && total > t.general.visible) {
-                let label = if st.more {
-                    tr("Less")
-                } else {
-                    format!("+{} {}", hidden + usize::from(slow_hidden), tr("more"))
-                };
-                if ui.small_button(label).clicked() {
-                    st.more = !st.more;
-                }
-            }
+                    }
+                },
+            );
         });
     out
 }

@@ -5,7 +5,9 @@
 
 use std::collections::HashSet;
 
-use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, text::LayoutJob};
+use eframe::egui::{
+    self, Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, text::LayoutJob,
+};
 
 use crate::app::{Action, App};
 use crate::config::Session;
@@ -141,7 +143,14 @@ fn btn_w(ui: &egui::Ui, text: &str) -> f32 {
 }
 
 /// A button in a fixed rectangle: it cannot grow or overlap its neighbours.
-fn btn_at(ui: &mut egui::Ui, pos: Pos2, text: &str, primary: bool, accent: Color32, radius: f32) -> (egui::Response, f32) {
+fn btn_at(
+    ui: &mut egui::Ui,
+    pos: Pos2,
+    text: &str,
+    primary: bool,
+    accent: Color32,
+    radius: f32,
+) -> (egui::Response, f32) {
     let w = btn_w(ui, text);
     let rect = Rect::from_min_size(pos, egui::vec2(w, BTN_H));
     let mut b = egui::Button::new(RichText::new(text).strong())
@@ -359,7 +368,9 @@ impl App {
     ) {
         // Search at the left, look switch and New at the right, in one
         // fixed-height row: neither side can push the other.
-        let bar = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::hover()).0;
+        let bar = ui
+            .allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::hover())
+            .0;
         let mut right = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(bar)
@@ -456,10 +467,9 @@ impl App {
             .iter()
             .map(|&i| {
                 let s = self.store.sessions[i].clone();
-                let open = self
-                    .tabs
-                    .iter()
-                    .any(|t| t.session.name == s.name && t.session.host == s.host && t.is_running());
+                let open = self.tabs.iter().any(|t| {
+                    t.session.name == s.name && t.session.host == s.host && t.is_running()
+                });
                 Item {
                     i,
                     label: self.proto_label(&s),
@@ -480,7 +490,8 @@ impl App {
                 let width = (ui.available_width() - 2.0).max(200.0);
                 if style == 1 {
                     for it in &items {
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_H), Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(width, ROW_H), Sense::hover());
                         self.hub_item(ui, rect, it, false, th, accent, actions);
                     }
                 } else {
@@ -525,7 +536,10 @@ impl App {
                 protos.push(l);
             }
         }
-        let fav = all.iter().filter(|&&i| self.store.sessions[i].favorite).count();
+        let fav = all
+            .iter()
+            .filter(|&&i| self.store.sessions[i].favorite)
+            .count();
         let none = self.hub.group.is_none()
             && !self.hub.favorites
             && self.hub.tag.is_none()
@@ -603,8 +617,20 @@ impl App {
         let weak = ui.visuals().weak_text_color();
         let set = &self.settings.hub;
         let cols = Self::table_cols(width);
-        let names = [tr("NAME"), tr("PROTOCOL"), tr("ADDRESS"), tr("GROUP"), tr("TAGS")];
-        let show = [true, set.show_badge, set.show_address, set.show_folder, set.show_tags];
+        let names = [
+            tr("NAME"),
+            tr("PROTOCOL"),
+            tr("ADDRESS"),
+            tr("GROUP"),
+            tr("TAGS"),
+        ];
+        let show = [
+            true,
+            set.show_badge,
+            set.show_address,
+            set.show_folder,
+            set.show_tags,
+        ];
         for (k, (x, w)) in cols.iter().enumerate() {
             if show[k] && *w > 30.0 {
                 put_text(
@@ -684,18 +710,42 @@ impl App {
         if card {
             let w = rect.width();
             p.circle_filled(egui::pos2(l + pad + 5.0, t + 24.0), 4.5, dot_color);
-            let badge = if set.show_badge { chip_w(ui, &it.label) } else { 0.0 };
+            let badge = if set.show_badge {
+                chip_w(ui, &it.label)
+            } else {
+                0.0
+            };
             if set.show_badge {
-                chip_at(ui, egui::pos2(rect.right() - pad - badge, t + 14.0), &it.label, badge_color(ui, &it.label));
+                chip_at(
+                    ui,
+                    egui::pos2(rect.right() - pad - badge, t + 14.0),
+                    &it.label,
+                    badge_color(ui, &it.label),
+                );
             }
             let nx = l + pad + 20.0;
-            let max = (w - pad * 2.0 - 20.0 - badge - 8.0 - if s.favorite { 18.0 } else { 0.0 }).max(30.0);
+            let max = (w - pad * 2.0 - 20.0 - badge - 8.0 - if s.favorite { 18.0 } else { 0.0 })
+                .max(30.0);
             let nw = put_text(ui, egui::pos2(nx, t + 13.0), &s.name, name_font, text, max);
             if s.favorite {
-                put_text(ui, egui::pos2(nx + nw + 5.0, t + 13.0), "★", egui::FontId::proportional(14.0), star, 16.0);
+                put_text(
+                    ui,
+                    egui::pos2(nx + nw + 5.0, t + 13.0),
+                    "★",
+                    egui::FontId::proportional(14.0),
+                    star,
+                    16.0,
+                );
             }
             if set.show_address {
-                put_text(ui, egui::pos2(l + pad, t + 40.0), &address(s), host_font, weak, w - pad * 2.0);
+                put_text(
+                    ui,
+                    egui::pos2(l + pad, t + 40.0),
+                    &address(s),
+                    host_font,
+                    weak,
+                    w - pad * 2.0,
+                );
             }
             // Tags from the right, the group in what is left.
             let mut tx = rect.right() - pad;
@@ -706,12 +756,24 @@ impl App {
                         break;
                     }
                     tx -= cw;
-                    chip_at(ui, egui::pos2(tx, t + 62.0), tag, crate::config::tag_color(tag));
+                    chip_at(
+                        ui,
+                        egui::pos2(tx, t + 62.0),
+                        tag,
+                        crate::config::tag_color(tag),
+                    );
                     tx -= 6.0;
                 }
             }
             if set.show_folder {
-                put_text(ui, egui::pos2(l + pad, t + 63.0), &s.folder, small, weak, (tx - l - pad - 6.0).max(0.0));
+                put_text(
+                    ui,
+                    egui::pos2(l + pad, t + 63.0),
+                    &s.folder,
+                    small,
+                    weak,
+                    (tx - l - pad - 6.0).max(0.0),
+                );
             }
             ui.painter().hline(
                 (l + pad)..=(rect.right() - pad),
@@ -732,7 +794,10 @@ impl App {
                 }
                 bx += w2 + 6.0;
             }
-            if btn_at(ui, egui::pos2(bx, by), &tr("Edit"), false, accent, br).0.clicked() {
+            if btn_at(ui, egui::pos2(bx, by), &tr("Edit"), false, accent, br)
+                .0
+                .clicked()
+            {
                 actions.push(Action::Edit(it.i));
             }
         } else {
@@ -742,18 +807,51 @@ impl App {
             let cols = Self::table_cols(w);
             let ty = cy - 8.0;
             let (nx, nw) = cols[0];
-            let used = put_text(ui, egui::pos2(l + nx, ty), &s.name, name_font, text, nw - if s.favorite { 18.0 } else { 0.0 });
+            let used = put_text(
+                ui,
+                egui::pos2(l + nx, ty),
+                &s.name,
+                name_font,
+                text,
+                nw - if s.favorite { 18.0 } else { 0.0 },
+            );
             if s.favorite {
-                put_text(ui, egui::pos2(l + nx + used + 5.0, ty), "★", egui::FontId::proportional(14.0), star, 16.0);
+                put_text(
+                    ui,
+                    egui::pos2(l + nx + used + 5.0, ty),
+                    "★",
+                    egui::FontId::proportional(14.0),
+                    star,
+                    16.0,
+                );
             }
             if set.show_badge && cols[1].1 > 30.0 {
-                chip_at(ui, egui::pos2(l + cols[1].0, cy - 9.0), &it.label, badge_color(ui, &it.label));
+                chip_at(
+                    ui,
+                    egui::pos2(l + cols[1].0, cy - 9.0),
+                    &it.label,
+                    badge_color(ui, &it.label),
+                );
             }
             if set.show_address && cols[2].1 > 30.0 {
-                put_text(ui, egui::pos2(l + cols[2].0, cy - 7.0), &address(s), host_font, weak, cols[2].1);
+                put_text(
+                    ui,
+                    egui::pos2(l + cols[2].0, cy - 7.0),
+                    &address(s),
+                    host_font,
+                    weak,
+                    cols[2].1,
+                );
             }
             if set.show_folder && cols[3].1 > 30.0 {
-                put_text(ui, egui::pos2(l + cols[3].0, cy - 7.0), &s.folder, small, weak, cols[3].1);
+                put_text(
+                    ui,
+                    egui::pos2(l + cols[3].0, cy - 7.0),
+                    &s.folder,
+                    small,
+                    weak,
+                    cols[3].1,
+                );
             }
             if set.show_tags && cols[4].1 > 30.0 {
                 let mut tx = l + cols[4].0;
@@ -763,23 +861,42 @@ impl App {
                     if tx + cw > end {
                         break;
                     }
-                    chip_at(ui, egui::pos2(tx, cy - 9.0), &tag, crate::config::tag_color(&tag));
+                    chip_at(
+                        ui,
+                        egui::pos2(tx, cy - 9.0),
+                        &tag,
+                        crate::config::tag_color(&tag),
+                    );
                     tx += cw + 6.0;
                 }
             }
             // Buttons in three fixed slots at the right.
-            let (cw, fw, ew) = (btn_w(ui, &tr("Connect")), btn_w(ui, "SFTP"), btn_w(ui, &tr("Edit")));
+            let (cw, fw, ew) = (
+                btn_w(ui, &tr("Connect")),
+                btn_w(ui, "SFTP"),
+                btn_w(ui, &tr("Edit")),
+            );
             let by = cy - BTN_H / 2.0;
             let ex = rect.right() - 12.0 - ew;
             let fx = ex - 6.0 - fw;
             let cx = fx - 6.0 - cw;
-            if btn_at(ui, egui::pos2(cx, by), &tr("Connect"), true, accent, br).0.clicked() {
+            if btn_at(ui, egui::pos2(cx, by), &tr("Connect"), true, accent, br)
+                .0
+                .clicked()
+            {
                 actions.push(Action::Connect(vec![s.clone()]));
             }
-            if sftp && btn_at(ui, egui::pos2(fx, by), "SFTP", false, accent, br).0.clicked() {
+            if sftp
+                && btn_at(ui, egui::pos2(fx, by), "SFTP", false, accent, br)
+                    .0
+                    .clicked()
+            {
                 actions.push(Action::Files(s.clone()));
             }
-            if btn_at(ui, egui::pos2(ex, by), &tr("Edit"), false, accent, br).0.clicked() {
+            if btn_at(ui, egui::pos2(ex, by), &tr("Edit"), false, accent, br)
+                .0
+                .clicked()
+            {
                 actions.push(Action::Edit(it.i));
             }
         }

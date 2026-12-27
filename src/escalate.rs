@@ -16,10 +16,15 @@ pub fn is_prompt(kind: &str, custom: &str, line: &str) -> bool {
     let low = line.trim().to_lowercase();
     match kind {
         "off" => false,
-        "su" => low == "password:" || low == "password" || low.ends_with("password:") && low.len() < 24,
+        "su" => {
+            low == "password:" || low == "password" || low.ends_with("password:") && low.len() < 24
+        }
         "doas" => low.starts_with("doas (") && low.contains("password"),
         "custom" => !custom.trim().is_empty() && low.contains(&custom.trim().to_lowercase()),
-        _ => low.contains("[sudo] password") || low.starts_with("password for ") && low.ends_with(':'),
+        _ => {
+            low.contains("[sudo] password")
+                || low.starts_with("password for ") && low.ends_with(':')
+        }
     }
 }
 

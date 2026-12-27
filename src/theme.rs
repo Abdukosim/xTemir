@@ -962,7 +962,12 @@ mod tests {
 
     #[test]
     fn removed_themes_fall_back_without_error() {
-        for old in ["light_clean", "light_soft", "kde_oxygen", "kde_breeze_light"] {
+        for old in [
+            "light_clean",
+            "light_soft",
+            "kde_oxygen",
+            "kde_breeze_light",
+        ] {
             assert_eq!(known_theme(old), "refined_light");
         }
         assert_eq!(known_theme("kde_breeze_dark"), "refined_dark");

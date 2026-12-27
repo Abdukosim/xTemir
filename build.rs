@@ -8,7 +8,10 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico");
         res.set("ProductName", "xTemir");
-        res.set("FileDescription", "xTemir - terminal and sessions in one place");
+        res.set(
+            "FileDescription",
+            "xTemir - terminal and sessions in one place",
+        );
         if let Err(e) = res.compile() {
             println!("cargo:warning=the icon could not be embedded: {e}");
         }

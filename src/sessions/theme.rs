@@ -22,7 +22,12 @@ mod hex {
         }
         let byte = |i: usize| u8::from_str_radix(&t[i..i + 2], 16).ok();
         let a = if t.len() == 8 { byte(6)? } else { 255 };
-        Some(Color32::from_rgba_unmultiplied(byte(0)?, byte(2)?, byte(4)?, a))
+        Some(Color32::from_rgba_unmultiplied(
+            byte(0)?,
+            byte(2)?,
+            byte(4)?,
+            a,
+        ))
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Color32>, D::Error> {
@@ -321,7 +326,11 @@ impl Default for Hub {
 }
 
 fn limit(v: &mut f32, lo: f32, hi: f32, default: f32) {
-    *v = if v.is_finite() { v.clamp(lo, hi) } else { default };
+    *v = if v.is_finite() {
+        v.clamp(lo, hi)
+    } else {
+        default
+    };
 }
 
 impl SessionsTheme {
@@ -342,10 +351,18 @@ impl SessionsTheme {
         for (v, dv) in c.heights.iter_mut().zip(d.controls.heights) {
             limit(v, 16.0, 80.0, dv);
         }
-        for (v, dv) in c.footer_icon_side.iter_mut().zip(d.controls.footer_icon_side) {
+        for (v, dv) in c
+            .footer_icon_side
+            .iter_mut()
+            .zip(d.controls.footer_icon_side)
+        {
             limit(v, 16.0, 80.0, dv);
         }
-        for (v, dv) in c.footer_icon_font.iter_mut().zip(d.controls.footer_icon_font) {
+        for (v, dv) in c
+            .footer_icon_font
+            .iter_mut()
+            .zip(d.controls.footer_icon_font)
+        {
             limit(v, 8.0, 60.0, dv);
         }
         let s = &mut self.section;
@@ -429,7 +446,9 @@ impl Live {
     }
 
     fn stamp(&self) -> Option<SystemTime> {
-        std::fs::metadata(&self.path).and_then(|m| m.modified()).ok()
+        std::fs::metadata(&self.path)
+            .and_then(|m| m.modified())
+            .ok()
     }
 
     fn reload(&mut self) {

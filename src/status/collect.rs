@@ -130,7 +130,7 @@ pub fn script(interval: u32, custom: &[String]) -> String {
         s.push_str(&format!("C{i}={}\n", sh_quote(c)));
     }
     s.push_str(&format!(
-        r#"while :; do
+        r#"xt_sample() {{
 echo "@@B"
 echo "cpu=$(head -n1 /proc/stat)"
 echo "up=$(cut -d' ' -f1 /proc/uptime)"
@@ -152,7 +152,9 @@ done
             "echo \"c{i}=$( (eval \"$C{i}\") </dev/null 2>&1 | head -n1 | cut -c1-200)\"\n"
         ));
     }
-    s.push_str(&format!("echo \"@@E\"\nsleep {interval}\ndone\n"));
+    s.push_str(&format!(
+        "echo \"@@E\"\n}}\nxt_sample\nsleep 1\nwhile :; do\nxt_sample\nsleep {interval}\ndone\n"
+    ));
     s
 }
 
@@ -521,7 +523,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_script_runs_and_parses_here() {
-        let text = script(1, &["echo hello 'x'".into()]);
+        let text = script(30, &["echo hello 'x'".into()]);
         let mut child = Command::new("sh")
             .arg("-s")
             .stdin(Stdio::piped())
@@ -551,7 +553,10 @@ mod tests {
         let _ = child.kill();
         let s = &snaps[1];
         assert!(s.mem.is_some() && s.uptime.is_some() && s.load.is_some());
-        assert!(s.cpu.is_some());
+        assert!(
+            s.cpu.is_some() && s.net.is_some(),
+            "second reading must have rates"
+        );
         assert!(!s.mounts.is_empty(), "no mounts read");
         assert_eq!(s.custom, vec![("Hi".to_string(), "hello x".to_string())]);
         eprintln!("{s:#?}");
