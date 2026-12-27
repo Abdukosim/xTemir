@@ -286,7 +286,7 @@ done
 xt_bsd_common() {
 echo "clock=$(date +%s)"
 b=$(sysctl -n kern.boottime 2>/dev/null)
-case "$b" in *sec*) b=$(echo "$b" | sed 's/.*sec = \([0-9]*\).*/\1/');; *[!0-9]*) b="";; esac
+case "$b" in *sec*) b=$(echo "$b" | sed 's/^[^s]*sec = \([0-9]*\).*/\1/');; *[!0-9]*) b="";; esac
 [ -n "$b" ] && echo "up=$(( $(date +%s) - b ))"
 echo "load=$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1,$2,$3}')"
 echo "ncpu=$(sysctl -n hw.ncpu 2>/dev/null)"
@@ -505,6 +505,10 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
     if !core_seen {
         // The first reading has no rates yet.
         snap.cores.clear();
+    }
+    if snap.cpu.is_none() && !snap.cores.is_empty() {
+        // No total from the server: the mean of the cores.
+        snap.cpu = Some(snap.cores.iter().sum::<f32>() / snap.cores.len() as f32);
     }
     if let (Some(t), Some(a)) = (mem_total, mem_avail) {
         snap.mem = Some((t.saturating_sub(a) * 1024, t * 1024));
@@ -762,6 +766,35 @@ mod tests {
         assert_eq!(b.load.unwrap()[0], 0.84);
         assert_eq!(b.temp, Some(54.0));
         assert_eq!(b.custom, vec![("Nginx".to_string(), "active".to_string())]);
+    }
+
+    #[test]
+    fn freebsd_boottime_takes_sec_not_usec() {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(
+                "b='{ sec = 1766000000, usec = 123456 } Thu Dec 18 00:00:00 2025'; \
+                 echo \"$b\" | sed 's/^[^s]*sec = \\([0-9]*\\).*/\\1/'",
+            )
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1766000000");
+        assert!(script(5, &[], false, "freebsd").contains("sed 's/^[^s]*sec = "));
+    }
+
+    #[test]
+    fn total_cpu_falls_back_to_the_cores() {
+        let b = |c: u64| -> Vec<String> {
+            vec![
+                format!("core0=100 0 {c} 9800 0 0 2"),
+                format!("core1=100 0 {c} 9800 0 0 2"),
+                "load=1 1 1".into(),
+            ]
+        };
+        let mut prev = Prev::default();
+        parse_block(&b(50), &[], &mut prev);
+        let s = parse_block(&b(150), &[], &mut prev);
+        assert!(s.cpu.is_some() && s.cores.len() == 2);
     }
 
     #[test]
