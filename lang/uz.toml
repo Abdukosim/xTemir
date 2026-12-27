@@ -1,6 +1,9 @@
 name = "Oʻzbekcha"
 
 [strings]
+"Yes, trust and save" = "Ha, ishonch bildirish va saqlash"
+"No" = "Yo‘q"
+"A new server: do you trust it?" = "Yangi server: unga ishonasizmi?"
 "Look" = "Ko‘rinish"
 "Table" = "Jadval"
 "Tree" = "Daraxt"

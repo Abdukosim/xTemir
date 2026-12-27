@@ -425,12 +425,13 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let flat = |ui: &mut egui::Ui, icon: &str, tip: String| {
-                ui.add(
-                    egui::Button::new(egui::RichText::new(icon).size(font))
-                        .frame(false)
-                        .min_size(egui::vec2(side, side)),
+                let b = crate::ui::styled(
+                    ui,
+                    egui::RichText::new(icon).size(font),
+                    crate::ui::Kind::Secondary,
                 )
-                .on_hover_text(tip)
+                .min_size(egui::vec2(side.max(crate::ui::BUTTON_H), side.max(crate::ui::BUTTON_H)));
+                ui.add(b).on_hover_text(tip)
             };
             // Three menus; every entry carries its own icon.
             let item = |ui: &mut egui::Ui, icon: &str, name: &str| -> bool {

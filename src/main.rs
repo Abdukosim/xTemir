@@ -3,6 +3,7 @@
 mod about;
 mod app;
 mod askpass;
+mod ui;
 mod audit;
 mod backup;
 mod config;

@@ -404,14 +404,6 @@ fn lock_card(
     let v = ui.visuals().clone();
     let text = v.text_color();
     let weak = v.weak_text_color();
-    let accent = v.hyperlink_color;
-    let on_accent = if accent.r() as u32 * 299 + accent.g() as u32 * 587 + accent.b() as u32 * 114
-        > 150_000
-    {
-        Color32::BLACK
-    } else {
-        Color32::WHITE
-    };
     let logo = {
         let ctx = ui.ctx().clone();
         let id = egui::Id::NULL.with("unlock-logo");
@@ -533,14 +525,8 @@ fn lock_card(
                         }
                     },
                 );
-                let btn = egui::Button::new(
-                    egui::RichText::new(crate::lang::tr("Unlock"))
-                        .strong()
-                        .color(on_accent),
-                )
-                .fill(accent)
-                .corner_radius(egui::CornerRadius::same(9))
-                .min_size(egui::vec2(w, 42.0));
+                let btn = crate::ui::styled(ui, crate::lang::tr("Unlock"), crate::ui::Kind::Primary)
+                    .min_size(egui::vec2(w, crate::ui::BUTTON_H));
                 if ui.add(btn).clicked() {
                     submit = true;
                 }
@@ -980,49 +966,7 @@ impl App {
     }
 
     pub fn apply_theme(&self, ctx: &egui::Context) {
-        let s = &self.settings;
-        let custom = theme::CustomColors {
-            accent: s.custom_accent.clone(),
-            background: s.custom_background.clone(),
-            panel: s.custom_panel.clone(),
-            accent_override: s.accent_override.clone(),
-        };
-        let p = theme::palette(&s.ui_theme, &custom);
-        ctx.set_theme(if p.dark {
-            egui::ThemePreference::Dark
-        } else {
-            egui::ThemePreference::Light
-        });
-        let size = s.ui_font_size.clamp(8.0, 32.0);
-        let widget = theme::Widget::from_key(&s.widget_style);
-        ctx.all_styles_mut(|style| {
-            // Both the dark and the light style get the colours of the theme.
-            style.visuals = if p.dark {
-                egui::Visuals::dark()
-            } else {
-                egui::Visuals::light()
-            };
-            theme::style_interface(style, &p, size, widget);
-        });
-        let look = if p.dark {
-            &s.frame_dark
-        } else {
-            &s.frame_light
-        };
-        theme::set_skin(
-            ctx,
-            theme::Skin {
-                dark: p.dark,
-                accent: p.accent,
-                line: p.line,
-                panel: p.panel,
-                frame_style: look.style.clamp(1, 5),
-                thickness: look.thickness.clamp(0.0, 4.0),
-                radius: look.radius.clamp(0.0, 24.0),
-                frame_color: crate::tabcolor::parse(&look.color),
-                widget,
-            },
-        );
+        theme::apply(ctx, &self.settings);
     }
 
     /// The fonts the user imported.
@@ -4967,7 +4911,7 @@ impl App {
                                     egui::RichText::new(crate::lang::tr("Typing is locked"))
                                         .color(Color32::WHITE),
                                 );
-                                if ui.button(crate::lang::tr("Unlock")).clicked() {
+                                if crate::ui::secondary(ui, crate::lang::tr("Unlock")).clicked() {
                                     unlock = true;
                                 }
                             }

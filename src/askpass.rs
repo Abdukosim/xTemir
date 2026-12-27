@@ -29,7 +29,7 @@ impl Prompt {
     }
 
     fn host_key(&self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("A new server: do you trust it?").strong());
+        ui.heading(crate::lang::tr("A new server: do you trust it?"));
         egui::ScrollArea::vertical()
             .max_height(110.0)
             .show(ui, |ui| ui.label(&self.text));
@@ -39,29 +39,35 @@ impl Prompt {
         ));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui
-                .button(crate::lang::tr("  Yes, trust and save  "))
-                .clicked()
-            {
+            if crate::ui::primary(ui, crate::lang::tr("Yes, trust and save")).clicked() {
                 self.answer_with(ui, "yes");
             }
-            if ui.button(crate::lang::tr("  No  ")).clicked() {
+            if crate::ui::danger(ui, crate::lang::tr("No")).clicked() {
                 self.answer_with(ui, "no");
             }
-            if ui.button(crate::lang::tr("Cancel")).clicked() {
+            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
     }
 }
 
+impl Prompt {
+    /// The window is one dialog card in the colours of the theme.
+    fn frame(ui: &egui::Ui) -> egui::Frame {
+        egui::Frame::new()
+            .fill(ui.visuals().window_fill)
+            .inner_margin(egui::Margin::same(18))
+    }
+}
+
 impl eframe::App for Prompt {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.confirm {
-            egui::CentralPanel::default().show(ui, |ui| self.host_key(ui));
+            egui::CentralPanel::default().frame(Self::frame(ui)).show(ui, |ui| self.host_key(ui));
             return;
         }
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default().frame(Self::frame(ui)).show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .max_height(110.0)
                 .show(ui, |ui| ui.label(&self.text));
@@ -78,8 +84,8 @@ impl eframe::App for Prompt {
                 ui.checkbox(&mut self.save, crate::lang::tr("Save password"));
             }
             ui.horizontal(|ui| {
-                let ok = ui.button(crate::lang::tr("OK")).clicked() || enter;
-                let cancel = ui.button(crate::lang::tr("Cancel")).clicked();
+                let ok = crate::ui::primary(ui, crate::lang::tr("OK")).clicked() || enter;
+                let cancel = crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked();
                 if ok {
                     if self.can_save && self.save && !self.input.is_empty() {
                         crate::offer::save(&self.text, &self.input);
@@ -121,11 +127,11 @@ pub fn run(text: String) -> i32 {
             .with_inner_size([
                 520.0,
                 if confirm {
-                    200.0
+                    240.0
                 } else if can_save {
-                    215.0
+                    235.0
                 } else {
-                    190.0
+                    220.0
                 },
             ])
             .with_always_on_top(),
@@ -134,7 +140,13 @@ pub fn run(text: String) -> i32 {
     let shown = eframe::run_native(
         "xtemir-askpass",
         options,
-        Box::new(move |_| {
+        Box::new(move |cc| {
+            // The look of the main window: the same theme, font size and skin.
+            let sessions = crate::config::Store::default_path();
+            let settings = crate::settings::Settings::load(&crate::settings::Settings::path_for(&sessions));
+            let _ = crate::theme::load_custom(&crate::theme::dir_of(&sessions));
+            let _ = crate::lang::select(&settings.language, &crate::lang::dir_of(&sessions));
+            crate::theme::apply(&cc.egui_ctx, &settings);
             Ok(Box::new(Prompt {
                 text,
                 input: Zeroizing::default(),
