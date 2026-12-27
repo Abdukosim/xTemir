@@ -641,6 +641,12 @@ impl App {
             read_only: false,
             settings: {
                 let mut loaded = Settings::load(&settings_path);
+                if crate::plugin::take_autoenable(
+                    &crate::plugin::dir_of(&settings_path),
+                    &mut loaded.plugins_enabled,
+                ) {
+                    let _ = loaded.save(&settings_path);
+                }
                 if loaded.sessions_look.start_folded {
                     loaded.sidebar_pinned = false;
                 }
