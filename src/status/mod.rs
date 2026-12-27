@@ -550,6 +550,26 @@ fn card<R>(ui: &mut egui::Ui, w: f32, h: f32, body: impl FnOnce(&mut egui::Ui) -
     .inner
 }
 
+/// A cross, drawn (a font may not have the glyph).
+fn close_button(ui: &mut egui::Ui, tip: &str) -> bool {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
+    let r = r.on_hover_text(tr(tip));
+    let col = if r.hovered() {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let p = ui.painter();
+    if r.hovered() {
+        p.rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let c = rect.center();
+    let st = Stroke::new(1.6, col);
+    p.line_segment([c + egui::vec2(-4.5, -4.5), c + egui::vec2(4.5, 4.5)], st);
+    p.line_segment([c + egui::vec2(-4.5, 4.5), c + egui::vec2(4.5, -4.5)], st);
+    r.clicked()
+}
+
 /// A small text button with a drawn pin: `on` fills it.
 fn pin_button(ui: &mut egui::Ui, on: bool, tip: &str) -> bool {
     let (rect, r) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
@@ -644,7 +664,7 @@ pub fn banner(
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("✕").on_hover_text(tr("Close")).clicked() {
+                    if close_button(ui, "Close") {
                         cfg.pinned = false;
                         out.changed = true;
                         out.close = true;
