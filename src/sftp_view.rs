@@ -2332,7 +2332,7 @@ impl SftpView {
         {
             save = true;
         }
-        let modal = egui::Modal::new(egui::Id::NULL.with("sftp editor")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::NULL.with("sftp editor")).frame(crate::ui::dialog_frame(ctx)).show(ctx, |ui| {
             let width = (size.x - 120.0).clamp(300.0, 1100.0);
             let height = (size.y - 220.0).clamp(150.0, 800.0);
             ui.set_width(width);
@@ -2352,7 +2352,7 @@ impl SftpView {
                         save = true;
                     }
                 }
-                if ui.button(crate::lang::tr("Close")).clicked() {
+                if crate::ui::secondary(ui, crate::lang::tr("Close")).clicked() {
                     close = true;
                 }
                 if editor.saving {
@@ -2369,10 +2369,10 @@ impl SftpView {
             if editor.confirm_close {
                 ui.horizontal(|ui| {
                     ui.colored_label(ui.visuals().warn_fg_color, "Unsaved changes.");
-                    if ui.button(crate::lang::tr("Discard")).clicked() {
+                    if crate::ui::danger(ui, crate::lang::tr("Discard")).clicked() {
                         discard = true;
                     }
-                    if ui.button(crate::lang::tr("Keep editing")).clicked() {
+                    if crate::ui::primary(ui, crate::lang::tr("Keep editing")).clicked() {
                         editor.confirm_close = false;
                     }
                 });
@@ -3909,7 +3909,7 @@ impl SftpView {
         let green = egui::Color32::from_rgb(0x3f, 0xb9, 0x50);
         let red = RED;
         let upload = conflict.upload;
-        let modal = egui::Modal::new(egui::Id::unique("sftp overwrite")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("sftp overwrite")).frame(crate::ui::dialog_frame(ctx)).show(ctx, |ui| {
             ui.set_width(560.0);
             ui.heading(crate::lang::tr("File exists"));
             ui.add_space(4.0);
@@ -4026,11 +4026,11 @@ impl SftpView {
                 {
                     choice = Some(Choice::Resume);
                 }
-                if ui.button(crate::lang::tr("Rename")).clicked() {
+                if crate::ui::primary(ui, crate::lang::tr("Rename")).clicked() {
                     choice = Some(Choice::Rename);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(crate::lang::tr("Abort")).clicked() {
+                    if crate::ui::danger(ui, crate::lang::tr("Abort")).clicked() {
                         choice = Some(Choice::Abort);
                     }
                 });
@@ -4062,7 +4062,7 @@ impl SftpView {
         }
         let mut keep = true;
         let mut accepted = false;
-        let modal = egui::Modal::new(egui::Id::unique("sftp prompt")).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("sftp prompt")).frame(crate::ui::dialog_frame(ctx)).show(ctx, |ui| {
             ui.set_width(340.0);
             let names = |ui: &mut egui::Ui, names: &[String]| {
                 egui::ScrollArea::vertical()

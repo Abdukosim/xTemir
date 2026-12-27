@@ -742,48 +742,7 @@ impl App {
     }
 
     pub fn apply_theme(&self, ctx: &egui::Context) {
-        let s = &self.settings;
-        let custom = theme::CustomColors {
-            accent: s.custom_accent.clone(),
-            background: s.custom_background.clone(),
-            panel: s.custom_panel.clone(),
-        };
-        let p = theme::palette(&s.ui_theme, &custom);
-        ctx.set_theme(if p.dark {
-            egui::ThemePreference::Dark
-        } else {
-            egui::ThemePreference::Light
-        });
-        let size = s.ui_font_size.clamp(8.0, 32.0);
-        let widget = theme::Widget::from_key(&s.widget_style);
-        ctx.all_styles_mut(|style| {
-            // Both the dark and the light style get the colours of the theme.
-            style.visuals = if p.dark {
-                egui::Visuals::dark()
-            } else {
-                egui::Visuals::light()
-            };
-            theme::style_interface(style, &p, size, widget);
-        });
-        let look = if p.dark {
-            &s.frame_dark
-        } else {
-            &s.frame_light
-        };
-        theme::set_skin(
-            ctx,
-            theme::Skin {
-                dark: p.dark,
-                accent: p.accent,
-                line: p.line,
-                panel: p.panel,
-                frame_style: look.style.clamp(1, 5),
-                thickness: look.thickness.clamp(0.0, 4.0),
-                radius: look.radius.clamp(0.0, 24.0),
-                frame_color: crate::tabcolor::parse(&look.color),
-                widget,
-            },
-        );
+        theme::apply(ctx, &self.settings);
     }
 
     /// The fonts the user imported.
@@ -4621,7 +4580,7 @@ impl App {
                                     egui::RichText::new(crate::lang::tr("Typing is locked"))
                                         .color(Color32::WHITE),
                                 );
-                                if ui.button(crate::lang::tr("Unlock")).clicked() {
+                                if crate::ui::secondary(ui, crate::lang::tr("Unlock")).clicked() {
                                     unlock = true;
                                 }
                             }
@@ -5067,7 +5026,7 @@ impl App {
                 if !lock.error.is_empty() {
                     ui.colored_label(ui.visuals().error_fg_color, &lock.error);
                 }
-                if ui.button(crate::lang::tr("Unlock")).clicked() || enter {
+                if crate::ui::primary(ui, crate::lang::tr("Unlock")).clicked() || enter {
                     if vault.matches(&lock.password) {
                         open = true;
                     } else {
@@ -5107,7 +5066,7 @@ impl App {
                 if !locked.error.is_empty() {
                     ui.colored_label(ui.visuals().error_fg_color, &locked.error);
                 }
-                if ui.button(crate::lang::tr("Unlock")).clicked() || enter {
+                if crate::ui::primary(ui, crate::lang::tr("Unlock")).clicked() || enter {
                     match Store::unlock(&locked.envelope, &locked.password) {
                         Ok(result) => unlocked = Some(result),
                         Err(e) => {

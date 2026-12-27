@@ -905,3 +905,48 @@ mod tests {
         assert!(is_dark("midnight", &custom));
     }
 }
+
+/// Sets the style and the skin of the interface from the settings.
+pub fn apply(ctx: &egui::Context, s: &crate::settings::Settings) {
+    let custom = CustomColors {
+        accent: s.custom_accent.clone(),
+        background: s.custom_background.clone(),
+        panel: s.custom_panel.clone(),
+    };
+    let p = palette(&s.ui_theme, &custom);
+    ctx.set_theme(if p.dark {
+        egui::ThemePreference::Dark
+    } else {
+        egui::ThemePreference::Light
+    });
+    let size = s.ui_font_size.clamp(8.0, 32.0);
+    let widget = Widget::from_key(&s.widget_style);
+    ctx.all_styles_mut(|style| {
+        // Both the dark and the light style get the colours of the theme.
+        style.visuals = if p.dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        style_interface(style, &p, size, widget);
+    });
+    let look = if p.dark {
+        &s.frame_dark
+    } else {
+        &s.frame_light
+    };
+    set_skin(
+        ctx,
+        Skin {
+            dark: p.dark,
+            accent: p.accent,
+            line: p.line,
+            panel: p.panel,
+            frame_style: look.style.clamp(1, 5),
+            thickness: look.thickness.clamp(0.0, 4.0),
+            radius: look.radius.clamp(0.0, 24.0),
+            frame_color: crate::tabcolor::parse(&look.color),
+            widget,
+        },
+    );
+}

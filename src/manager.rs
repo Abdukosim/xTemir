@@ -217,18 +217,19 @@ impl App {
     /// Import / Export / Manage at the bottom of the panel: icons only.
     fn manager_footer(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let level = usize::from(self.settings.sessions_look.controls_size.min(2));
-        let side = [24.0, 30.0, 38.0][level];
+        let side: f32 = [24.0, 30.0, 38.0][level];
         let font = [14.0, 17.0, 22.0][level];
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let flat = |ui: &mut egui::Ui, icon: &str, tip: String| {
-                ui.add(
-                    egui::Button::new(egui::RichText::new(icon).size(font))
-                        .frame(false)
-                        .min_size(egui::vec2(side, side)),
+                let b = crate::ui::styled(
+                    ui,
+                    egui::RichText::new(icon).size(font),
+                    crate::ui::Kind::Secondary,
                 )
-                .on_hover_text(tip)
+                .min_size(egui::vec2(side.max(crate::ui::BUTTON_H), side.max(crate::ui::BUTTON_H)));
+                ui.add(b).on_hover_text(tip)
             };
             // Three menus; every entry carries its own icon.
             let item = |ui: &mut egui::Ui, icon: &str, name: &str| -> bool {
