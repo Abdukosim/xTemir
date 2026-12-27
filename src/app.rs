@@ -3096,12 +3096,6 @@ impl App {
             if tool(ui, "▦", sky, size, "Modern Hub", true) {
                 actions.push(Action::Hub);
             }
-            if tool(ui, "🔑", gray, size, "Key generator", true) {
-                actions.push(Action::Options(Page::Tools));
-            }
-            if tool(ui, "⚙", gray, size, "Global Options", true) {
-                actions.push(Action::Options(Page::Credentials));
-            }
             // The drawn padlock is the line icon; other styles have a picture.
             let lock_tip = "Lock (Ctrl+Shift+L)";
             let locked = if !crate::iconset::is_plain(&icons.style)
@@ -3113,6 +3107,12 @@ impl App {
             };
             if locked {
                 actions.push(Action::Lock);
+            }
+            if tool(ui, "🔑", gray, size, "Key generator", true) {
+                actions.push(Action::Options(Page::Tools));
+            }
+            if tool(ui, "⚙", gray, size, "Global Options", true) {
+                actions.push(Action::Options(Page::Credentials));
             }
             ui.add_space(8.0);
             self.host_box(ui, actions);
