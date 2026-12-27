@@ -25,6 +25,8 @@ pub struct Mount {
     pub kind: MountKind,
     pub used: u64,
     pub total: u64,
+    /// The file system type (`ext4`, `nfs4`, ...); empty when not known.
+    pub fs: String,
     /// A network mount that did not answer in time.
     pub slow: bool,
 }
@@ -56,6 +58,24 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Every local disk, fullest first. A mount of the same disk at another
+    /// path (a bind mount) is listed once.
+    pub fn disks(&self) -> Vec<&Mount> {
+        let mut out: Vec<&Mount> = Vec::new();
+        for m in &self.mounts {
+            if m.kind == MountKind::Local
+                && m.total > 0
+                && !out
+                    .iter()
+                    .any(|o| o.total == m.total && o.used == m.used && o.fs == m.fs)
+            {
+                out.push(m);
+            }
+        }
+        out.sort_by(|a, b| b.pct().total_cmp(&a.pct()));
+        out
+    }
+
     /// The disk the banner shows as "Disk": the root, else the biggest local one.
     pub fn main_disk(&self) -> Option<&Mount> {
         self.mounts
@@ -121,7 +141,19 @@ fn sh_quote(s: &str) -> String {
 /// The loop that runs on the server. It only reads; the numbers are worked
 /// out here. Every network mount is read with `timeout 2 stat -f`, so a dead
 /// NFS server cannot freeze it.
-pub fn script(interval: u32, custom: &[String]) -> String {
+pub fn script(interval: u32, custom: &[String], virtual_disks: bool) -> String {
+    // Memory-only and kernel file systems are hidden unless asked for.
+    let (skip_fs, skip_path) = if virtual_disks {
+        (
+            "proc|sysfs|devpts|cgroup2?|autofs|mqueue|hugetlbfs|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|binfmt_misc|nsfs|efivarfs|rpc_pipefs|nfsd",
+            "proc|sys",
+        )
+    } else {
+        (
+            "proc|sysfs|tmpfs|devtmpfs|devpts|cgroup2?|overlay|squashfs|autofs|mqueue|hugetlbfs|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|binfmt_misc|ramfs|nsfs|efivarfs|rpc_pipefs|nfsd",
+            "proc|sys|dev|run|snap",
+        )
+    };
     let mut s = String::from(
         r#"T=""; command -v timeout >/dev/null 2>&1 && T="timeout 2"
 "#,
@@ -139,11 +171,11 @@ echo "ncpu=$(grep -c '^processor' /proc/cpuinfo)"
 awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{{gsub(":","",$1);printf "%s=%s\n",$1,$2}}' /proc/meminfo
 awk 'NR>2{{gsub(":"," ");if($1!="lo"){{r+=$2;t+=$10}}}}END{{print "net="r+0" "t+0}}' /proc/net/dev
 for f in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp*_input; do [ -r "$f" ] && {{ read v < "$f"; echo "$v"; }}; done 2>/dev/null | sort -n | tail -n1 | sed 's/^/temp=/'
-awk '$3!~/^(proc|sysfs|tmpfs|devtmpfs|devpts|cgroup2?|overlay|squashfs|autofs|mqueue|hugetlbfs|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|binfmt_misc|ramfs|nsfs|efivarfs|rpc_pipefs|nfsd)$/ && $2!~/^\/(proc|sys|dev|run|snap)/ {{print $2" "$3}}' /proc/mounts | head -n 40 | while read mp fs; do
+awk '$3!~/^({skip_fs})$/ && $2!~/^\/({skip_path})/ {{print $2" "$3}}' /proc/mounts | head -n 60 | while read mp fs; do
   mp=$(printf '%b' "$mp")
   case "$fs" in nfs*|cifs|smb*|*sshfs|ceph|*glusterfs|9p|afs|lustre|davfs|fuse.rclone) k=n;; *) k=l;; esac
   out=$($T stat -f -c '%S %b %f' "$mp" 2>/dev/null); rc=$?
-  if [ $rc -eq 0 ]; then echo "mnt=$k|$mp|$out"; else echo "mnt=$k|$mp|slow"; fi
+  if [ $rc -eq 0 ]; then echo "mnt=$k|$mp|$fs|$out"; else echo "mnt=$k|$mp|$fs|slow"; fi
 done
 "#
     ));
@@ -227,10 +259,13 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
                 }
             }
             "mnt" => {
-                let mut p = v.splitn(3, '|');
-                let (Some(kind), Some(path), Some(rest)) = (p.next(), p.next(), p.next()) else {
+                let mut p = v.splitn(4, '|');
+                let (Some(kind), Some(path), Some(fs), Some(rest)) =
+                    (p.next(), p.next(), p.next(), p.next())
+                else {
                     continue;
                 };
+                let fs: String = fs.chars().take(24).collect();
                 let kind = if kind == "n" {
                     MountKind::Network
                 } else {
@@ -243,6 +278,7 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
                             kind,
                             used: 0,
                             total: 0,
+                            fs: fs.clone(),
                             slow: true,
                         });
                     }
@@ -256,6 +292,7 @@ pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snap
                         kind,
                         used: blocks.saturating_sub(free).saturating_mul(bs),
                         total: blocks.saturating_mul(bs),
+                        fs: fs.clone(),
                         slow: false,
                     });
                 }
@@ -338,6 +375,7 @@ impl Collector {
         interval: u32,
         custom: Vec<(String, String)>,
         keep: usize,
+        virtual_disks: bool,
         ctx: egui::Context,
     ) {
         let mut args = match crate::ssh::args(session) {
@@ -367,7 +405,7 @@ impl Collector {
         args.extend(["-T".into(), "--".into(), host, "sh".into(), "-s".into()]);
         let labels: Vec<String> = custom.iter().map(|c| c.0.clone()).collect();
         let cmds: Vec<String> = custom.iter().map(|c| c.1.clone()).collect();
-        let text = script(interval, &cmds);
+        let text = script(interval, &cmds, virtual_disks);
 
         let mut command = Command::new("ssh");
         command
@@ -469,9 +507,9 @@ mod tests {
             "SwapFree=3000000".into(),
             format!("net={rx} 2000"),
             "temp=54000".into(),
-            "mnt=l|/|4096 1000 400".into(),
-            "mnt=n|/mnt/nfs|slow".into(),
-            "mnt=n|/mnt/ok|4096 100 50".into(),
+            "mnt=l|/|ext4|4096 1000 400".into(),
+            "mnt=n|/mnt/nfs|nfs4|slow".into(),
+            "mnt=n|/mnt/ok|nfs4|4096 100 50".into(),
             "c0=active".into(),
         ]
         .to_vec()
@@ -513,7 +551,7 @@ mod tests {
 
     #[test]
     fn the_script_quotes_custom_commands() {
-        let s = script(5, &["echo 'a b'".into()]);
+        let s = script(5, &["echo 'a b'".into()], false);
         assert!(s.contains("C0='echo '\\''a b'\\'''"));
         assert!(s.contains("sleep 5"));
         assert!(s.contains("timeout 2"));
@@ -523,7 +561,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_script_runs_and_parses_here() {
-        let text = script(30, &["echo hello 'x'".into()]);
+        let text = script(30, &["echo hello 'x'".into()], true);
         let mut child = Command::new("sh")
             .arg("-s")
             .stdin(Stdio::piped())
@@ -560,5 +598,34 @@ mod tests {
         assert!(!s.mounts.is_empty(), "no mounts read");
         assert_eq!(s.custom, vec![("Hi".to_string(), "hello x".to_string())]);
         eprintln!("{s:#?}");
+    }
+
+    #[test]
+    fn disks_are_listed_fullest_first_without_bind_copies() {
+        let m = |path: &str, used: u64, total: u64| Mount {
+            path: path.into(),
+            kind: MountKind::Local,
+            used,
+            total,
+            fs: "ext4".into(),
+            slow: false,
+        };
+        let s = Snapshot {
+            mounts: vec![
+                m("/", 50, 100),
+                m("/bind", 50, 100),
+                m("/home/backup", 98, 100),
+                m("/var", 96, 100),
+            ],
+            ..Default::default()
+        };
+        let paths: Vec<_> = s.disks().iter().map(|d| d.path.clone()).collect();
+        assert_eq!(paths, ["/home/backup", "/var", "/"]);
+    }
+
+    #[test]
+    fn virtual_mounts_are_hidden_unless_asked() {
+        assert!(script(5, &[], false).contains("|tmpfs|"));
+        assert!(!script(5, &[], true).contains("|tmpfs|"));
     }
 }

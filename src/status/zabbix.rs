@@ -181,6 +181,7 @@ pub fn snapshot(items: &[(String, f64, String)]) -> Snapshot {
                 kind: MountKind::Local,
                 used: used as u64,
                 total: total as u64,
+                fs: String::new(),
                 slow: false,
             });
         }

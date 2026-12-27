@@ -19,6 +19,14 @@ Network mounts (NFS, SMB, sshfs, ...) are read with `timeout 2 stat -f`, so a
 dead server cannot freeze the reader. A mount that does not answer shows a
 yellow "NFS slow". Network disks are listed under "+N more", not in Disk.
 
+## Disks
+
+The Disk card shows the root disk and the fullest one. Under the cards every
+local disk has its own row (name, bar, used / total, percent), fullest first;
+"+N disks" opens the rest. Yellow from 80%, red from 90% (`disk_warn`,
+`disk_crit`). tmpfs, udev, overlay and similar mounts are hidden; set
+`virtual_disks = true` in `[general]` to list them.
+
 ## status_theme.toml
 
 Lives next to the settings file, reloads when saved. Choose which metrics show

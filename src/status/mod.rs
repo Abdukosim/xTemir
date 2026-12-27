@@ -62,6 +62,8 @@ pub struct State {
     run: Option<Run>,
     /// "+N more" is open.
     more: bool,
+    /// The whole disk list is open.
+    disks_all: bool,
 }
 
 impl State {
@@ -71,6 +73,7 @@ impl State {
             open: HashSet::new(),
             run: None,
             more: false,
+            disks_all: false,
         }
     }
 
@@ -187,7 +190,7 @@ impl App {
             .map(|c| (c.label.clone(), c.command.clone()))
             .collect();
         let key = format!(
-            "{tab}|{}|{}|{}|{}|{}|{}|{}|{:?}",
+            "{tab}|{}|{}|{}|{}|{}|{}|{}|{:?}|{}",
             cfg.source,
             cfg.interval,
             theme.general.history,
@@ -195,7 +198,8 @@ impl App {
             cfg.zabbix_token.len(),
             cfg.zabbix_insecure,
             session.host,
-            custom
+            custom,
+            theme.general.virtual_disks
         );
         if let Some(run) = &self.status.run
             && run.tab == tab
@@ -206,6 +210,7 @@ impl App {
         self.status.run = None;
         let shared = std::sync::Arc::new(std::sync::Mutex::new(Shared::default()));
         let keep = theme.general.history;
+        let virt = theme.general.virtual_disks;
         let interval = cfg.interval.clamp(2, 300);
         if cfg.source == "zabbix" {
             let col = Collector::new(key, shared.clone(), None);
@@ -237,7 +242,7 @@ impl App {
         let offer = self.offer(&eff);
         let envs = offer.as_ref().map_or(Vec::new(), |o| o.envs().to_vec());
         let mut col = Collector::new(key, shared, offer);
-        col.start_ssh(&eff, envs, interval, custom, keep, ctx.clone());
+        col.start_ssh(&eff, envs, interval, custom, keep, virt, ctx.clone());
         self.status.run = Some(Run { tab, col });
     }
 }
@@ -442,26 +447,28 @@ fn metric(ui: &mut egui::Ui, key: &str, d: &Data, t: &StatusTheme, w: f32) {
                     vs * 0.85,
                     ui.visuals().text_color(),
                 );
-                bar(ui, w, bh, p, t.color("disk", t.level(p)));
-                let mut others: Vec<_> = s
-                    .mounts
-                    .iter()
-                    .filter(|o| o.kind == MountKind::Local && o.path != m.path && o.total > 0)
-                    .collect();
-                others.sort_by(|a, b| b.pct().total_cmp(&a.pct()));
-                let more: Vec<String> = others
-                    .iter()
-                    .take(2)
-                    .map(|o| format!("{} {:.0}%", o.path, o.pct()))
-                    .collect();
-                small(
-                    ui,
-                    &if more.is_empty() {
-                        format!("{} {p:.0}%", m.path)
-                    } else {
-                        format!("{} {p:.0}% · {}", m.path, more.join(" · "))
-                    },
-                );
+                bar(ui, w, bh, p, t.color("disk", t.disk_level(p)));
+                // The fullest disk is the one to watch.
+                let disks = s.disks();
+                let text = match disks.first() {
+                    Some(f) if disks.len() > 1 => {
+                        format!(
+                            "{} {} · {} {:.0}%",
+                            disks.len(),
+                            tr("disks"),
+                            f.path,
+                            f.pct()
+                        )
+                    }
+                    _ => format!("{} {p:.0}%", m.path),
+                };
+                let worst = disks.first().map_or(p, |f| f.pct());
+                let col = if t.disk_level(worst) == Level::Ok {
+                    ui.visuals().weak_text_color()
+                } else {
+                    t.color("disk", t.disk_level(worst))
+                };
+                ui.label(RichText::new(text).size(10.5).color(col));
             }
         }
         "net" => {
@@ -820,6 +827,71 @@ pub fn banner(
                     }
                 },
             );
+            // One row per disk: name, bar, used / total, percent.
+            let disks = s.disks();
+            if t.general.disk_list && !disks.is_empty() {
+                ui.add_space(6.0);
+                ui.separator();
+                let more = disks.len().saturating_sub(t.general.disks_visible);
+                let rows = if st.disks_all {
+                    disks.len()
+                } else {
+                    disks.len().min(t.general.disks_visible)
+                };
+                ui.horizontal(|ui| {
+                    small(ui, &tr("Disks"));
+                    if more > 0 {
+                        let label = if st.disks_all {
+                            tr("fewer")
+                        } else {
+                            format!("+{more} {}", tr("disks"))
+                        };
+                        if ui.small_button(label).clicked() {
+                            st.disks_all = !st.disks_all;
+                        }
+                    }
+                });
+                egui::Grid::new("status disks")
+                    .num_columns(4)
+                    .spacing([16.0, 3.0])
+                    .show(ui, |ui| {
+                        for m in disks.iter().take(rows) {
+                            let p = m.pct();
+                            let col = t.color("disk", t.disk_level(p));
+                            let name = if m.path.chars().count() > 38 {
+                                let tail: String = m
+                                    .path
+                                    .chars()
+                                    .rev()
+                                    .take(37)
+                                    .collect::<Vec<_>>()
+                                    .into_iter()
+                                    .rev()
+                                    .collect();
+                                format!("…{tail}")
+                            } else {
+                                m.path.clone()
+                            };
+                            let r = ui.label(RichText::new(name).size(12.0));
+                            if !m.fs.is_empty() {
+                                r.on_hover_text(format!("{} · {}", m.path, m.fs));
+                            }
+                            bar(ui, 200.0, t.look.bar_height, p, col);
+                            ui.label(
+                                RichText::new(format!("{} / {}", bytes(m.used), bytes(m.total)))
+                                    .size(12.0)
+                                    .color(weak),
+                            );
+                            ui.label(
+                                RichText::new(format!("{p:.0}%"))
+                                    .size(12.0)
+                                    .strong()
+                                    .color(col),
+                            );
+                            ui.end_row();
+                        }
+                    });
+            }
         });
     out
 }

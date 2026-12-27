@@ -17,6 +17,9 @@ visible = 5           # how many show at once; the rest sit behind "+N more"
 graphs = true         # small history graphs under CPU and Net
 history = 60          # points kept for the graphs (about history x interval seconds)
 network_disks = true  # list NFS/SMB/sshfs mounts in the "more" part (never in Disk)
+disk_list = true      # one row per disk under the cards (name, bar, used / total, %)
+disks_visible = 4     # rows shown before "+N disks" (the fullest come first)
+virtual_disks = false # also list tmpfs, udev, overlay and other memory/kernel mounts
 
 # Your own metrics: the first line of the command's output is shown.
 # It runs on the server on every update, so keep it fast.
@@ -44,5 +47,7 @@ slow = "#ebcb8b"      # the "NFS slow" mark
 [thresholds]
 warn = 70.0           # percent
 crit = 90.0
+disk_warn = 80.0      # disks turn yellow here ...
+disk_crit = 90.0      # ... and red here
 temp_warn = 70.0      # degrees C
 temp_crit = 85.0

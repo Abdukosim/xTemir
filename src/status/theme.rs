@@ -44,6 +44,12 @@ pub struct General {
     pub graphs: bool,
     pub history: usize,
     pub network_disks: bool,
+    /// List every disk under the cards.
+    pub disk_list: bool,
+    /// Disks shown before "+N disks".
+    pub disks_visible: usize,
+    /// Also list tmpfs, udev, overlay and other memory or kernel file systems.
+    pub virtual_disks: bool,
 }
 
 impl Default for General {
@@ -54,6 +60,9 @@ impl Default for General {
             graphs: true,
             history: 60,
             network_disks: true,
+            disk_list: true,
+            disks_visible: 4,
+            virtual_disks: false,
         }
     }
 }
@@ -113,6 +122,8 @@ impl Default for Colors {
 pub struct Thresholds {
     pub warn: f32,
     pub crit: f32,
+    pub disk_warn: f32,
+    pub disk_crit: f32,
     pub temp_warn: f32,
     pub temp_crit: f32,
 }
@@ -122,6 +133,8 @@ impl Default for Thresholds {
         Self {
             warn: 70.0,
             crit: 90.0,
+            disk_warn: 80.0,
+            disk_crit: 90.0,
             temp_warn: 70.0,
             temp_crit: 85.0,
         }
@@ -143,6 +156,7 @@ impl StatusTheme {
         let g = &mut self.general;
         g.visible = g.visible.clamp(1, 12);
         g.history = g.history.clamp(10, 600);
+        g.disks_visible = g.disks_visible.clamp(1, 50);
         let mut seen = Vec::new();
         g.metrics.retain(|m| {
             let ok = BUILTIN.contains(&m.as_str()) && !seen.contains(m);
@@ -163,6 +177,8 @@ impl StatusTheme {
         let t = &mut self.thresholds;
         t.warn = t.warn.clamp(1.0, 100.0);
         t.crit = t.crit.clamp(t.warn, 100.0);
+        t.disk_warn = t.disk_warn.clamp(1.0, 100.0);
+        t.disk_crit = t.disk_crit.clamp(t.disk_warn, 100.0);
         t.temp_crit = t.temp_crit.clamp(1.0, 150.0);
         t.temp_warn = t.temp_warn.clamp(1.0, t.temp_crit);
     }
@@ -191,6 +207,17 @@ impl StatusTheme {
         if pct >= self.thresholds.crit {
             Level::Crit
         } else if pct >= self.thresholds.warn {
+            Level::Warn
+        } else {
+            Level::Ok
+        }
+    }
+
+    /// The level of a disk: yellow from 80%, red from 90% by default.
+    pub fn disk_level(&self, pct: f32) -> Level {
+        if pct >= self.thresholds.disk_crit {
+            Level::Crit
+        } else if pct >= self.thresholds.disk_warn {
             Level::Warn
         } else {
             Level::Ok
