@@ -661,6 +661,8 @@ pub struct Settings {
     pub tag_cfg: TagSettings,
     pub sessions_look: SessionsLook,
     pub hub: HubSettings,
+    /// The server status banner.
+    pub status: crate::status::StatusSettings,
     /// Session name to the time (seconds since 1970) it was last opened.
     pub last_connected: std::collections::BTreeMap<String, u64>,
     /// Groups that were closed in the Sessions panel (when remembered).
@@ -820,6 +822,7 @@ impl Default for Settings {
             tag_cfg: TagSettings::default(),
             sessions_look: SessionsLook::default(),
             hub: HubSettings::default(),
+            status: Default::default(),
             last_connected: Default::default(),
             closed_groups: Vec::new(),
             keepalive: 30,

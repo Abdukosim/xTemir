@@ -1,0 +1,48 @@
+# xTemir — Server status banner theme.
+#
+# Edit and save: the banner reloads this file by itself (about once a second).
+# Delete a line to get its default back; delete the whole file to start over.
+# A broken file is ignored (the last good one stays) and the reason is shown
+# in Options > Window > Server status.
+#
+# Colours are "#rrggbb" or "#rrggbbaa"; "" means automatic (follows the app theme).
+# Sizes are in points.
+
+[general]
+# What the banner shows, in this order. Delete a name to hide it.
+# Built in: cpu, memory, disk, net, temp, load, uptime
+# Your own commands go in [[custom]] below and are added after these.
+metrics = ["cpu", "memory", "disk", "net", "temp", "load", "uptime"]
+visible = 5           # how many show at once; the rest sit behind "+N more"
+graphs = true         # small history graphs under CPU and Net
+history = 60          # points kept for the graphs (about history x interval seconds)
+network_disks = true  # list NFS/SMB/sshfs mounts in the "more" part (never in Disk)
+
+# Your own metrics: the first line of the command's output is shown.
+# It runs on the server on every update, so keep it fast.
+# [[custom]]
+# label = "Nginx"
+# command = "systemctl is-active nginx"
+
+[look]
+fill = ""             # background of the banner
+border = ""           # its outline
+radius = 8.0
+title_size = 15.0     # server name
+value_size = 17.0     # big numbers
+graph_height = 38.0
+bar_height = 7.0
+
+[colors]
+ok = "#a3be8c"        # below the warning level
+warn = "#ebcb8b"
+crit = "#bf616a"
+down = "#88c0d0"      # network in
+up = "#b48ead"        # network out
+slow = "#ebcb8b"      # the "NFS slow" mark
+
+[thresholds]
+warn = 70.0           # percent
+crit = 90.0
+temp_warn = 70.0      # degrees C
+temp_crit = 85.0

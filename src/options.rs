@@ -37,6 +37,8 @@ pub enum Page {
     Layout,
     /// Looks of the tab bar module.
     TabBar,
+    /// The server status banner.
+    Status,
     Tags,
     SessionsPanel,
     Logging,
@@ -76,6 +78,7 @@ const TREE: [Group; 8] = [
             (Page::Appearance, "Theme and colors"),
             (Page::Layout, "Tabs and panels"),
             (Page::TabBar, "Tab bar"),
+            (Page::Status, "Server status"),
             (Page::Icons, "Icons"),
         ],
     ),
@@ -1423,6 +1426,11 @@ impl App {
                                         Page::Audit => self.page_audit(ui),
                                         Page::Layout => self.page_layout(ui),
                                         Page::TabBar => self.page_tabbar(ui),
+                                        Page::Status => crate::status::page(
+                                            ui,
+                                            &mut self.settings.status,
+                                            &mut self.status.live,
+                                        ),
                                         Page::Logging => self.page_logging(ui),
                                         Page::SshOptions => self.page_ssh(ui),
                                         Page::SshKex => self.page_kex(ui),
@@ -2479,6 +2487,33 @@ impl App {
         });
     }
 
+    /// The server status module, listed with the plugins: on/off, its theme file.
+    fn builtin_status_module(&mut self, ui: &mut egui::Ui) {
+        let tr = crate::lang::tr;
+        let before = self.settings.status.enabled;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                switch(ui, &mut self.settings.status.enabled, "");
+                ui.label(RichText::new(tr("Server status")).strong());
+                helper(ui, tr("built-in module"));
+            });
+            helper(
+                ui,
+                tr("CPU, memory, disks, network and more above the terminal of an SSH tab, from SSH or Zabbix. Settings: Window > Server status. Look: status_theme.toml."),
+            );
+            ui.horizontal(|ui| {
+                if ui.button(tr("Open theme file")).clicked() {
+                    let _ = crate::sftp_view::open_default(self.status.live.path());
+                }
+                helper(ui, &self.status.live.path().display().to_string());
+            });
+        });
+        if self.settings.status.enabled != before {
+            self.save_settings();
+        }
+    }
+
     fn builtin_hub_module(&mut self, ui: &mut egui::Ui) {
         let tr = crate::lang::tr;
         let theme = crate::plugin::dir_of(&self.path)
@@ -2619,6 +2654,8 @@ impl App {
         self.builtin_hub_module(ui);
         ui.add_space(4.0);
         self.builtin_tabbar_module(ui);
+        ui.add_space(4.0);
+        self.builtin_status_module(ui);
         ui.add_space(4.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
@@ -5188,6 +5225,7 @@ fn flat_card_title(page: Page) -> Option<&'static str> {
         Page::Scrolling => "Scrolling & Mouse",
         Page::Tools => "Key Generator",
         Page::Plugins => "Plugins",
+        Page::Status => "Server status",
         Page::Snippets => "Snippets",
         Page::Proxies => "Proxies",
         Page::SshCiphers => "Ciphers",

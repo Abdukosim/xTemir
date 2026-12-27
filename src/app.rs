@@ -509,6 +509,12 @@ pub enum Action {
     Dashboard,
     /// Opens the Modern Hub tab.
     Hub,
+    /// The Status button: show or hide the banner of this tab.
+    Status,
+    /// Settings of the status banner changed.
+    StatusSaved,
+    /// Restart the status reader.
+    StatusRefresh,
     Import,
     LocalTerminal,
     ImportSshConfig,
@@ -625,6 +631,8 @@ pub struct App {
     show_manager: bool,
     pub dash: crate::dashboard::DashState,
     pub hub: crate::sessions::hub::HubState,
+    /// The server status banner: theme, open tabs, the running reader.
+    pub status: crate::status::State,
     /// The Dashboard tab was opened for this run.
     dashboard_done: bool,
     /// Sessions panel: only sessions of this protocol label (`SSH`, `RDP`, ...).
@@ -706,6 +714,9 @@ impl App {
                 loaded
             },
             sessions_theme: crate::sessions::theme::Live::load(
+                settings_path.parent().unwrap_or(std::path::Path::new("")),
+            ),
+            status: crate::status::State::new(
                 settings_path.parent().unwrap_or(std::path::Path::new("")),
             ),
             settings_path,
@@ -1206,7 +1217,7 @@ impl App {
 
     /// The saved passwords of a session (and of its proxy), ready for the
     /// helpers of `ssh` to collect.
-    fn offer(&mut self, session: &Session) -> Option<Offer> {
+    pub(crate) fn offer(&mut self, session: &Session) -> Option<Offer> {
         let proxy = proxy::find(&self.settings.proxies, session).ok().flatten();
         let proxy_entry = proxy
             .filter(|p| !p.user.is_empty())
@@ -1359,7 +1370,7 @@ impl App {
 
     /// The gateway of an SSH session and its plugin, when both exist and the
     /// plugin is switched on.
-    fn gateway_of(&self, session: &Session) -> Option<(Gateway, crate::plugin::Plugin)> {
+    pub(crate) fn gateway_of(&self, session: &Session) -> Option<(Gateway, crate::plugin::Plugin)> {
         if !session.is_ssh() || session.gateway.is_empty() {
             return None;
         }
@@ -1377,7 +1388,7 @@ impl App {
     }
 
     /// The session as it is reached: through its gateway, when it has one.
-    fn routed(&self, session: &Session) -> Session {
+    pub(crate) fn routed(&self, session: &Session) -> Session {
         let Some((gateway, _)) = self.gateway_of(session) else {
             return session.clone();
         };
@@ -1420,7 +1431,7 @@ impl App {
     }
 
     /// The session as `ssh` should see it, with the program wide options.
-    fn effective(&self, session: &Session) -> Result<Session, String> {
+    pub(crate) fn effective(&self, session: &Session) -> Result<Session, String> {
         let mut session = session.clone();
         // A shared login: the user name comes from the KeePass entry.
         if session.user.trim().is_empty()
@@ -2264,6 +2275,14 @@ impl App {
             Action::LocalTerminal => self.connect(local_session(), ctx),
             Action::Pane(cmd) => self.pane_command(cmd, ctx),
             Action::Dashboard => self.open_dashboard(),
+            Action::Status => {
+                if let Some(id) = self.tabs.get(self.active).map(|t| t.id) {
+                    self.status.toggle(&mut self.settings.status, id);
+                    self.save_settings();
+                }
+            }
+            Action::StatusSaved => self.save_settings(),
+            Action::StatusRefresh => self.status.restart(),
             Action::Hub => {
                 if self.settings.hub.enabled {
                     self.open_hub();
@@ -3217,6 +3236,15 @@ impl App {
             };
             if locked {
                 actions.push(Action::Lock);
+            }
+            // Server status: before the Sessions Hub button.
+            if self.settings.status.enabled {
+                ui.add_space(4.0);
+                let id = self.tabs.get(self.active).map(|t| t.id);
+                let on = id.is_some_and(|id| self.status.visible(&self.settings.status, id));
+                if crate::status::button(ui, size * 0.8 + 4.0, green, "Server status", on) {
+                    actions.push(Action::Status);
+                }
             }
             // The Sessions Hub sits at the right end, beside the host box and the lock.
             if self.settings.hub.enabled {
@@ -5041,6 +5069,28 @@ impl App {
         if unlock {
             tab.typing_ok = true;
         }
+        // Server status banner, above the terminal of a connected SSH tab.
+        if is_shell
+            && tab.session.is_ssh()
+            && self.status.visible(&self.settings.status, id)
+            && tab.session.gateway.is_empty()
+        {
+            let detail = menu_detail(&tab.session);
+            let title = tab.title();
+            let out = crate::status::banner(ui, &mut self.status, &mut self.settings.status, &title, &detail);
+            if out.close {
+                self.status.close(id);
+            }
+            if out.changed {
+                actions.push(Action::StatusSaved);
+            }
+            if out.refresh {
+                actions.push(Action::StatusRefresh);
+            }
+            if out.options {
+                actions.push(Action::Options(Page::Status));
+            }
+        }
         let blocked = blocked || locked && !unlock;
         match &mut tab.content {
             Content::Shell {
@@ -5804,6 +5854,7 @@ impl eframe::App for App {
             self.settings.audit_max_mb,
         );
         self.tray_tick(&ctx);
+        self.status_tick(&ctx);
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quit_confirmed
             && self.tabs.iter().any(Tab::is_running)
