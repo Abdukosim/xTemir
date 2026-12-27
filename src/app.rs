@@ -366,9 +366,6 @@ pub fn unescape(text: &str) -> Vec<u8> {
 
 /// How often a lost connection is tried again, and how long to wait between.
 const AUTO_TRIES: u32 = 5;
-/// Narrowest and widest the Session Manager can be dragged, in points.
-const MANAGER_MIN: f32 = 170.0;
-const MANAGER_MAX: f32 = 480.0;
 const AUTO_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// A connection that held this long was really lost, not refused.
 const AUTO_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(20);
@@ -560,6 +557,8 @@ pub struct App {
     read_only: bool,
     pub settings: Settings,
     pub settings_path: PathBuf,
+    /// Look of the Sessions panel, from `sessions_theme.toml`.
+    pub sessions_theme: crate::sessions::theme::Live,
     pub plugins: Vec<crate::plugin::Plugin>,
     pub plugin_problems: Vec<String>,
     /// The login script for the tab that is about to be opened.
@@ -654,6 +653,9 @@ impl App {
                 }
                 loaded
             },
+            sessions_theme: crate::sessions::theme::Live::load(
+                settings_path.parent().unwrap_or(std::path::Path::new("")),
+            ),
             settings_path,
             plugins: Vec::new(),
             plugin_problems: Vec::new(),
@@ -4399,49 +4401,8 @@ impl App {
         });
     }
 
-    /// The title bar of the Session Manager with its pin and close buttons.
-    fn manager_title(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(crate::lang::tr("Sessions"))
-                    .size(15.0)
-                    .strong(),
-            );
-            if self.settings.sessions_look.show_total {
-                egui::Frame::new()
-                    .fill(ui.visuals().faint_bg_color)
-                    .corner_radius(9.0)
-                    .inner_margin(egui::Margin::symmetric(7, 1))
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(self.store.sessions.len().to_string())
-                                .small()
-                                .color(ui.visuals().weak_text_color()),
-                        );
-                    });
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
-                let resp = resp.on_hover_text(crate::lang::tr("Hide the Session Manager"));
-                let c = if resp.hovered() {
-                    ui.visuals().strong_text_color()
-                } else {
-                    ui.visuals().weak_text_color()
-                };
-                for dx in [-3.0, 3.0] {
-                    Self::chevron(ui, r.center() + egui::vec2(dx, 0.0), true, c);
-                }
-                if resp.clicked() {
-                    self.settings.sidebar_pinned = false;
-                    self.save_settings();
-                }
-            });
-        });
-        ui.add_space(4.0);
-    }
-
     /// Paints a chevron pointing left or right.
-    fn chevron(ui: &egui::Ui, center: egui::Pos2, left: bool, color: Color32) {
+    pub(crate) fn chevron(ui: &egui::Ui, center: egui::Pos2, left: bool, color: Color32) {
         let d = if left { -1.0 } else { 1.0 };
         let points = vec![
             center + egui::vec2(-2.0 * d, -4.0),
@@ -4450,60 +4411,6 @@ impl App {
         ];
         ui.painter()
             .add(egui::Shape::line(points, egui::Stroke::new(1.6, color)));
-    }
-
-    /// The thin strip at the inner edge of the Session Manager: a click folds
-    /// it to the narrow rail.
-    fn manager_handle(&mut self, ui: &mut egui::Ui, max_width: f32) {
-        let rect = ui.max_rect();
-        let response = ui
-            .interact(rect, ui.scope_id().with("handle"), Sense::click_and_drag())
-            .on_hover_text(crate::lang::tr("Drag to resize, click to hide the Session Manager"));
-        if response.dragged() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                // The panel's outer edge is at the window side; the pointer
-                // gives the new width directly.
-                let edge = ui.ctx().content_rect();
-                let new = if self.settings.manager_right {
-                    edge.right() - pos.x
-                } else {
-                    pos.x - edge.left()
-                };
-                self.settings.sessions_look.width = new.clamp(MANAGER_MIN, max_width);
-            }
-            ui.ctx().request_repaint();
-        }
-        if response.drag_stopped() {
-            self.save_settings();
-        }
-        if response.hovered() || response.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        }
-        let visuals = ui.visuals();
-        let hovered = response.hovered();
-        if hovered {
-            ui.painter()
-                .rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
-        }
-        let color = if hovered {
-            visuals.strong_text_color()
-        } else {
-            visuals.weak_text_color().gamma_multiply(0.7)
-        };
-        // A grip in the middle, with an arrow towards the edge it folds to.
-        let mid = rect.center();
-        let grip = egui::Rect::from_center_size(mid, egui::vec2(3.0, 36.0));
-        ui.painter()
-            .rect_filled(grip, 1.5, color.gamma_multiply(0.6));
-        if hovered {
-            let arrow = mid + egui::vec2(0.0, -30.0);
-            Self::chevron(ui, arrow, !self.settings.manager_right, color);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.clicked() {
-            self.settings.sidebar_pinned = false;
-            self.save_settings();
-        }
     }
 
     /// The narrow strip that stands for a folded Session Manager: a click
@@ -5496,39 +5403,7 @@ impl eframe::App for App {
         };
         if rdp_full {
         } else if self.show_manager && self.settings.sidebar_pinned {
-            let visuals = ui.visuals().clone();
-            // A little apart from the panels around it.
-            let fill = visuals
-                .panel_fill
-                .lerp_to_gamma(visuals.faint_bg_color, 0.6);
-            // The width is ours, not egui's: the panel is exactly this wide and
-            // the handle at its inner edge drags it, so the content can never
-            // push it wider and it shrinks again when dragged back.
-            let max_width = (ui.available_width() * 0.6).clamp(MANAGER_MIN, MANAGER_MAX);
-            let width = self
-                .settings
-                .sessions_look
-                .width
-                .clamp(MANAGER_MIN, max_width);
-            side_panel("sessions")
-                .resizable(false)
-                .exact_size(width)
-                .frame(
-                    egui::Frame::new()
-                        .fill(fill)
-                        .inner_margin(egui::Margin::symmetric(10, 8)),
-                )
-                .show(ui, |ui| {
-                    ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                    self.manager_title(ui);
-                    self.manager(ui, &mut actions);
-                });
-            side_panel("sessions handle")
-                .exact_size(10.0)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(egui::Frame::new().fill(fill))
-                .show(ui, |ui| self.manager_handle(ui, max_width));
+            self.sessions_panel(ui, &mut actions);
         } else if self.show_manager {
             side_panel("rail")
                 .exact_size(30.0)
