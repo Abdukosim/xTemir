@@ -79,6 +79,10 @@ pub struct Session {
     /// sudo in the SFTP window): empty = the default of the Options,
     /// `rhel`, `oracle`, `ubuntu`, `debian`, `freebsd`, `openbsd` or `custom`.
     pub server_os: String,
+    /// The operating system of the server for the Status panel: empty = detect
+    /// with `uname -s` on connecting, or `linux`, `openbsd`, `freebsd`,
+    /// `netbsd`, `macos`, `other` (see `status::collect::OS_TYPES`).
+    pub os_type: String,
     /// The path of `sftp-server` when `server_os` is `custom`.
     pub sftp_server: String,
     /// How the SFTP window starts: empty = normally (sudo is offered when
@@ -268,6 +272,7 @@ impl Default for Session {
             escalation: String::new(),
             escalation_prompt: String::new(),
             server_os: String::new(),
+            os_type: String::new(),
             sftp_server: String::new(),
             sftp_mode: String::new(),
             term_type: String::new(),
