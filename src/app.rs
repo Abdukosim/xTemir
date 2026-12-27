@@ -791,8 +791,6 @@ pub struct App {
     pub hub: crate::sessions::hub::HubState,
     /// The server status banner: theme, open tabs, the running reader.
     pub status: crate::status::State,
-    /// The Dashboard tab was opened for this run.
-    dashboard_done: bool,
     /// Sessions panel: only sessions of this protocol label (`SSH`, `RDP`, ...).
     pub proto_filter: Option<String>,
     /// Sessions panel: only favorites.
@@ -889,7 +887,6 @@ impl App {
             show_manager: true,
             dash: Default::default(),
             hub: Default::default(),
-            dashboard_done: false,
             proto_filter: None,
             fav_only: false,
             collapse_cmd: None,
@@ -5662,13 +5659,6 @@ impl eframe::App for App {
             size: self.settings.icon_size.clone(),
         };
         ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, menu_icons));
-        // The Dashboard opens once the program is unlocked.
-        if !self.dashboard_done {
-            self.dashboard_done = true;
-            if self.settings.dashboard_on_start && self.tabs.is_empty() {
-                self.open_dashboard();
-            }
-        }
         self.watch_idle(&ctx);
         if self.screen_lock.is_some() {
             self.lock_screen_ui(ui);

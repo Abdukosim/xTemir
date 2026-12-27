@@ -415,84 +415,6 @@ impl App {
         });
     }
 
-    /// Import / Export / Manage at the bottom of the panel: icons only.
-    fn manager_footer(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let level = usize::from(self.settings.sessions_look.controls_size.min(2));
-        let th = &self.sessions_theme.theme.controls;
-        let side = th.footer_icon_side[level];
-        let font = th.footer_icon_font[level];
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let flat = |ui: &mut egui::Ui, icon: &str, tip: String| {
-                let b = crate::ui::styled(
-                    ui,
-                    egui::RichText::new(icon).size(font),
-                    crate::ui::Kind::Secondary,
-                )
-                .min_size(egui::vec2(side.max(crate::ui::BUTTON_H), side.max(crate::ui::BUTTON_H)));
-                ui.add(b).on_hover_text(tip)
-            };
-            // Three menus; every entry carries its own icon.
-            let item = |ui: &mut egui::Ui, icon: &str, name: &str| -> bool {
-                let clicked = ui
-                    .button(format!("{icon}  {}", crate::lang::tr(name)))
-                    .clicked();
-                if clicked {
-                    ui.close();
-                }
-                clicked
-            };
-            let r = flat(ui, "📂", crate::lang::tr("Import"));
-            egui::Popup::menu(&r).show(|ui| {
-                if item(ui, "🖥", "Import PuTTY Sessions") {
-                    actions.push(Action::Import);
-                }
-                if item(ui, "🔑", "Import from ~/.ssh/config") {
-                    actions.push(Action::ImportSshConfig);
-                }
-                if item(ui, "📄", "Import settings file…") {
-                    actions.push(Action::Options(crate::options::Page::Backup));
-                }
-            });
-            let r = flat(ui, "⬇", crate::lang::tr("Export"));
-            egui::Popup::menu(&r).show(|ui| {
-                if item(ui, "💾", "Export settings file…") {
-                    actions.push(Action::Options(crate::options::Page::Backup));
-                }
-            });
-            let r = flat(ui, "⚙", crate::lang::tr("Manage"));
-            egui::Popup::menu(&r).show(|ui| {
-                use crate::options::Page;
-                if item(ui, "🎨", "Edit panel theme file…") {
-                    let _ = crate::sftp_view::open_default(self.sessions_theme.path());
-                }
-                if item(ui, "↺", "Reset panel theme") {
-                    self.sessions_theme.reset();
-                }
-                ui.separator();
-                if item(ui, "➕", "New Session…") {
-                    actions.push(Action::New(String::new()));
-                }
-                if item(ui, "📁", "New Group…") {
-                    actions.push(Action::NewFolder(String::new(), Vec::new()));
-                }
-                ui.separator();
-                for (page, icon, name) in [
-                    (Page::SessionsPanel, "🗂", "Sessions panel settings…"),
-                    (Page::Tags, "🏷", "Tags…"),
-                    (Page::Credentials, "🔐", "Credentials…"),
-                    (Page::Backup, "💾", "Export / Import Settings…"),
-                ] {
-                    if item(ui, icon, name) {
-                        actions.push(Action::Options(page));
-                    }
-                }
-            });
-        });
-        ui.add_space(2.0);
-    }
-
     pub fn manager(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // The filter and the two buttons share one look: same height and
         // corners.
@@ -634,13 +556,6 @@ impl App {
         }
         let folders = self.store.all_folders();
 
-        if self.settings.sessions_look.show_footer {
-            egui::Panel::bottom("sessions footer")
-                .frame(egui::Frame::new())
-                .show_separator_line(true)
-                .show(ui, |ui| self.manager_footer(ui, actions));
-        }
-        // A bar of its own beside the list, not floating over the rows.
         ui.spacing_mut().scroll.floating = false;
         ui.spacing_mut().scroll.bar_inner_margin = 2.0;
         egui::ScrollArea::vertical()
