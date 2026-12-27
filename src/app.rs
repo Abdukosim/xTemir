@@ -506,6 +506,8 @@ pub enum Action {
     GraphMinutes(u32),
     /// The cipher choice of the active tab's session (key of `ssh::CIPHERS`).
     SetCipher(String),
+    /// A TERM type chosen in the status bar for the session of the active tab.
+    SetTerm(String),
     /// Allow the legacy algorithms the server offers, for this host, and reconnect.
     AllowLegacy(u64),
     /// The favorite folders of a server (`user@host:port`).
@@ -626,7 +628,10 @@ impl App {
                     gl.get_parameter_string(eframe::glow::VERSION),
                 )
             };
-            crate::frames::log(&format!("OpenGL: {renderer} ({version}), xTemir {}", env!("CARGO_PKG_VERSION")));
+            crate::frames::log(&format!(
+                "OpenGL: {renderer} ({version}), xTemir {}",
+                env!("CARGO_PKG_VERSION")
+            ));
         }
         let path = Store::default_path();
         let settings_path = Settings::path_for(&path);
@@ -752,6 +757,7 @@ impl App {
             accent: s.custom_accent.clone(),
             background: s.custom_background.clone(),
             panel: s.custom_panel.clone(),
+            accent_override: s.accent_override.clone(),
         };
         let p = theme::palette(&s.ui_theme, &custom);
         ctx.set_theme(if p.dark {
@@ -934,7 +940,8 @@ impl App {
             let ended = t.ended_by_server();
             match t.exit_code() {
                 None if ended => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES => {
+                    // A login that never held (cancelled or wrong password) is not retried.
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
@@ -952,8 +959,7 @@ impl App {
                     tab.retry_at = None;
                 }
                 Some(255) => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES && tab.held =>
-                    {
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
@@ -1150,7 +1156,12 @@ impl App {
             .filter(|p| !p.user.is_empty())
             .map(|p| p.keepass_entry.clone())
             .unwrap_or_default();
-        if session.keepass_entry.is_empty() && proxy_entry.is_empty() {
+        // A typed password may be saved when the database is open and writable.
+        let can_save = session.is_ssh()
+            && session.keepass_entry.is_empty()
+            && self.keepass.as_ref().is_some_and(|k| k.writable())
+            && self.saved_index(session).is_some();
+        if session.keepass_entry.is_empty() && proxy_entry.is_empty() && !can_save {
             return None;
         }
         let keepass = self.keepass.as_mut()?;
@@ -1175,7 +1186,40 @@ impl App {
         };
         let password = get(&session.keepass_entry, &format!("\"{}\"", session.name));
         let proxy_password = get(&proxy_entry, "the proxy");
-        Offer::new(session, password, proxy_password, otp).ok()
+        Offer::new(session, password, proxy_password, otp, can_save).ok()
+    }
+
+    /// Saves passwords that were typed in the prompt window with "Save
+    /// password" ticked, and links the session to the new KeePass entry.
+    fn save_typed_passwords(&mut self) {
+        for saved in crate::offer::take_saved() {
+            let Some(i) =
+                self.store.sessions.iter().position(|s| {
+                    s.name == saved.name && s.host == saved.host && s.user == saved.user
+                })
+            else {
+                continue;
+            };
+            let mut session = self.store.sessions[i].clone();
+            if !session.keepass_entry.is_empty() {
+                continue;
+            }
+            match self.save_password(&mut session, &saved.password) {
+                Ok(()) => {
+                    let entry = session.keepass_entry.clone();
+                    self.store.sessions[i].keepass_entry.clone_from(&entry);
+                    for tab in &mut self.tabs {
+                        if tab.session.name == saved.name && tab.session.host == saved.host {
+                            tab.session.keepass_entry.clone_from(&entry);
+                        }
+                    }
+                    self.save();
+                }
+                Err(e) => {
+                    self.dialog = Some(Dialog::Message(format!("Cannot save the password: {e:#}")));
+                }
+            }
+        }
     }
 
     fn needs_unlock<'a>(&self, mut sessions: impl Iterator<Item = &'a Session>) -> bool {
@@ -1478,14 +1522,20 @@ impl App {
                         match crate::frames::Frames::start(ctx) {
                             Ok(f) => {
                                 envs.push(("XTEMIR_FRAMES".to_string(), f.env()));
-                                let label = if session.name.is_empty() || session.name == session.host {
-                                    session.host.clone()
-                                } else {
-                                    format!("{} ({})", session.name, session.host)
-                                };
+                                let label =
+                                    if session.name.is_empty() || session.name == session.host {
+                                        session.host.clone()
+                                    } else {
+                                        format!("{} ({})", session.name, session.host)
+                                    };
                                 let tags = session.tag_list();
                                 envs.extend(crate::frames::profile_env(&session.rdp));
-                                f.configure(label, crate::rdpbar::Env::from_tags(&tags), session.rdp.clone(), plugin.manifest.protocol == "rdp");
+                                f.configure(
+                                    label,
+                                    crate::rdpbar::Env::from_tags(&tags),
+                                    session.rdp.clone(),
+                                    plugin.manifest.protocol == "rdp",
+                                );
                                 frames = Some(f);
                             }
                             Err(e) => crate::frames::log(&format!("cannot listen: {e}")),
@@ -1504,7 +1554,8 @@ impl App {
                         }
                     }
                     crate::plugin::command_for(plugin, session).and_then(|(program, args)| {
-                        let t = Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
+                        let t =
+                            Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
                         if let (Some(f), Some(pid)) = (frames, t.pid()) {
                             crate::frames::register(pid, f);
                         }
@@ -2325,6 +2376,22 @@ impl App {
                     .find(|s| s.name == name && s.folder == folder)
                 {
                     s.cipher = key;
+                    self.save();
+                }
+            }
+            Action::SetTerm(term) => {
+                let Some(tab) = self.tabs.get_mut(self.active) else {
+                    return;
+                };
+                tab.session.term_type = term.clone();
+                let (name, folder) = (tab.session.name.clone(), tab.session.folder.clone());
+                if let Some(s) = self
+                    .store
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.name == name && s.folder == folder)
+                {
+                    s.term_type = term;
                     self.save();
                 }
             }
@@ -4213,7 +4280,7 @@ impl App {
         }
     }
 
-    fn status_bar(&self, ui: &mut egui::Ui) {
+    fn status_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             let Some(tab) = self.tabs.get(self.active) else {
                 ui.label(crate::lang::tr("Ready"));
@@ -4296,7 +4363,19 @@ impl App {
             if transfer.is_some() || terminal.is_some() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(size) = terminal {
-                        ui.label(self.term_type_of(Some(&tab.session)));
+                        let current = self.term_type_of(Some(&tab.session));
+                        ui.menu_button(current.clone(), |ui| {
+                            for t in crate::config::TERM_TYPES {
+                                if ui.selectable_label(current == *t, *t).clicked() {
+                                    actions.push(Action::SetTerm(t.to_string()));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(crate::lang::tr(
+                            "Terminal type (TERM); applies on the next connect or Reconnect",
+                        ));
                         ui.separator();
                         ui.label(format!("{} Rows, {} Cols", size.rows, size.cols));
                     }
@@ -5258,6 +5337,7 @@ impl eframe::App for App {
         self.open_keepass_with_master();
         self.poll_update();
         self.poll_key_job();
+        self.save_typed_passwords();
         self.auto_reconnect(&ctx);
         self.anti_idle(&ctx);
         // A program left open for days looks again now and then.
@@ -5311,7 +5391,7 @@ impl eframe::App for App {
         // and the tool bar above stay.
         let rdp_full = crate::frames::take_full();
         if !rdp_full {
-            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &mut actions));
         }
         let right = self.settings.manager_right;
         let side_panel = |id: &str| {

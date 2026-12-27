@@ -283,10 +283,8 @@ pub struct Palette {
 /// The interface themes of Options: key and name.
 pub const THEMES: &[(&str, &str)] = &[
     ("dark", "Dark"),
-    ("light_clean", "Light Clean"),
-    ("light_soft", "Light Soft"),
     ("refined_dark", "Dark (refined)"),
-    ("refined_light", "Light Soft (refined)"),
+    ("refined_light", "Warm Light"),
     ("refined_nord", "Nord (refined)"),
     ("midnight", "Midnight"),
     ("nord", "Nord / Slate"),
@@ -299,6 +297,31 @@ pub struct CustomColors {
     pub accent: String,
     pub background: String,
     pub panel: String,
+    /// Accent colour picked for any theme (`#rrggbb`); empty keeps the theme's own.
+    pub accent_override: String,
+}
+
+/// Quick accent colours offered next to the colour picker.
+pub const ACCENTS: &[(&str, &str)] = &[
+    ("#b06d32", "Copper"),
+    ("#4c7093", "Slate blue"),
+    ("#5b7b7a", "Teal"),
+    ("#3a76b8", "Blue"),
+    ("#7a6bb0", "Violet"),
+    ("#b0505a", "Rose"),
+    ("#6b8f4e", "Green"),
+];
+
+/// The theme to use for a saved name: a removed or unknown theme falls back
+/// to the default (the warm light one for the removed light themes).
+pub fn known_theme(name: &str) -> &'static str {
+    if let Some((k, _)) = THEMES.iter().find(|(k, _)| *k == name) {
+        return k;
+    }
+    match name {
+        "light_clean" | "light_soft" | "kde_oxygen" | "kde_breeze_light" => "refined_light",
+        _ => "refined_dark",
+    }
 }
 
 fn rgb3(r: u8, g: u8, b: u8) -> Color32 {
@@ -324,6 +347,17 @@ pub fn is_dark(theme: &str, custom: &CustomColors) -> bool {
 }
 
 pub fn palette(theme: &str, custom: &CustomColors) -> Palette {
+    let theme = known_theme(theme);
+    let mut p = base_palette(theme, custom);
+    if theme != "custom" {
+        if let Some(a) = parse_hex(&custom.accent_override) {
+            p.accent = a;
+        }
+    }
+    p
+}
+
+fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
     let c = rgb3;
     match theme {
         "refined_dark" => Palette {
@@ -364,32 +398,6 @@ pub fn palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x36, 0x3c, 0x4a),
             button_hover: c(0x3d, 0x45, 0x58),
             accent: c(0x88, 0xc0, 0xd0),
-        },
-        "light_clean" => Palette {
-            dark: false,
-            panel: c(0xf8, 0xf9, 0xfb),
-            window: c(0xee, 0xf1, 0xf6),
-            sunken: c(0xf8, 0xf9, 0xfb),
-            faint: c(0xe6, 0xea, 0xf1),
-            text: c(0x1f, 0x24, 0x30),
-            weak_text: c(0x4f, 0x58, 0x68),
-            line: c(0xb4, 0xbd, 0xcb),
-            button: c(0xf8, 0xf9, 0xfb),
-            button_hover: c(0xd9, 0xe6, 0xf8),
-            accent: c(0x2f, 0x6f, 0xde),
-        },
-        "light_soft" => Palette {
-            dark: false,
-            panel: c(0xec, 0xe9, 0xe4),
-            window: c(0xf3, 0xf0, 0xeb),
-            sunken: c(0xf5, 0xf3, 0xef),
-            faint: c(0xe3, 0xdf, 0xd8),
-            text: c(0x2b, 0x28, 0x24),
-            weak_text: c(0x5c, 0x56, 0x4d),
-            line: c(0xbd, 0xb6, 0xab),
-            button: c(0xf4, 0xf1, 0xec),
-            button_hover: c(0xec, 0xe3, 0xd4),
-            accent: c(0xd1, 0x7a, 0x3a),
         },
         "midnight" => Palette {
             dark: true,
@@ -882,7 +890,7 @@ mod tests {
 
     #[test]
     fn light_themes_are_never_pure_white() {
-        for name in ["light_clean", "light_soft"] {
+        for name in ["refined_light"] {
             let p = palette(name, &CustomColors::default());
             assert!(!p.dark);
             for c in [p.panel, p.window, p.sunken, p.faint, p.button] {
@@ -893,11 +901,39 @@ mod tests {
     }
 
     #[test]
+    fn removed_themes_fall_back_without_error() {
+        for old in ["light_clean", "light_soft", "kde_oxygen", "kde_breeze_light"] {
+            assert_eq!(known_theme(old), "refined_light");
+        }
+        assert_eq!(known_theme("kde_breeze_dark"), "refined_dark");
+        assert_eq!(known_theme("midnight"), "midnight");
+        assert!(!palette("light_soft", &CustomColors::default()).dark);
+    }
+
+    #[test]
+    fn the_accent_override_changes_only_the_accent() {
+        let plain = palette("refined_light", &CustomColors::default());
+        let custom = CustomColors {
+            accent_override: "#112233".into(),
+            ..Default::default()
+        };
+        let p = palette("refined_light", &custom);
+        assert_eq!(p.accent, Color32::from_rgb(0x11, 0x22, 0x33));
+        assert_eq!(p.window, plain.window);
+        let bad = CustomColors {
+            accent_override: "nope".into(),
+            ..Default::default()
+        };
+        assert_eq!(palette("refined_light", &bad).accent, plain.accent);
+    }
+
+    #[test]
     fn a_custom_theme_follows_its_background() {
         let mut custom = CustomColors {
             accent: "#ff8800".into(),
             background: "#f0f0f0".into(),
             panel: "#e8e8e8".into(),
+            accent_override: String::new(),
         };
         assert!(!is_dark("custom", &custom));
         custom.background = "#101820".into();

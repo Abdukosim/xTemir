@@ -14,6 +14,16 @@ pub mod theme;
 /// Marks a drag of the selected sessions.
 struct Dragged;
 
+/// Panel colour pushed towards the text colour: works in dark and light themes.
+fn lift(v: &egui::Visuals, amount: f32) -> Color32 {
+    v.panel_fill.lerp_to_gamma(v.text_color(), amount)
+}
+
+/// Fill of a selected row: the accent, softened so the text stays readable.
+fn selected_fill(v: &egui::Visuals) -> Color32 {
+    v.panel_fill.lerp_to_gamma(v.selection.bg_fill, 0.45)
+}
+
 fn drop_target(ui: &egui::Ui, response: &egui::Response) -> bool {
     if response.dnd_hover_payload::<Dragged>().is_some() {
         let stroke = Stroke::new(1.5, ui.visuals().selection.stroke.color);
@@ -194,11 +204,18 @@ impl App {
                 .panel_fill
                 .lerp_to_gamma(visuals.faint_bg_color, 0.6)
         });
-        let look = &self.settings.sessions_look;
-        side_panel(&format!("sessions{}", look.width_rev))
-            .resizable(true)
-            .default_size(look.width.clamp(th.min_width + 30.0, th.max_width - 30.0).max(th.min_width))
-            .size_range(th.min_width..=th.max_width)
+        // The width is ours, not egui's: the panel is exactly this wide and
+        // the handle at its inner edge drags it, so the content can never
+        // push it wider and it shrinks again when dragged back.
+        let max_width = (ui.available_width() * 0.6).clamp(th.min_width, th.max_width);
+        let width = self
+            .settings
+            .sessions_look
+            .width
+            .clamp(th.min_width, max_width);
+        side_panel("sessions")
+            .resizable(false)
+            .exact_size(width)
             .frame(
                 egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(
                     th.margin_x.round() as i8,
@@ -206,6 +223,7 @@ impl App {
                 )),
             )
             .show(ui, |ui| {
+                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                 self.manager_title(ui);
                 self.manager(ui, actions);
             });
@@ -214,7 +232,7 @@ impl App {
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(fill))
-            .show(ui, |ui| self.manager_handle(ui));
+            .show(ui, |ui| self.manager_handle(ui, max_width, th.min_width));
     }
 
     /// The title bar of the Session Manager with its pin and close buttons.
@@ -260,11 +278,31 @@ impl App {
 
     /// The thin strip at the inner edge of the Session Manager: a click folds
     /// it to the narrow rail.
-    fn manager_handle(&mut self, ui: &mut egui::Ui) {
+    fn manager_handle(&mut self, ui: &mut egui::Ui, max_width: f32, min_width: f32) {
         let rect = ui.max_rect();
         let response = ui
-            .interact(rect, ui.scope_id().with("handle"), Sense::click())
-            .on_hover_text(crate::lang::tr("Hide the Session Manager"));
+            .interact(rect, ui.scope_id().with("handle"), Sense::click_and_drag())
+            .on_hover_text(crate::lang::tr("Drag to resize, click to hide the Session Manager"));
+        if response.dragged() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                // The panel's outer edge is at the window side; the pointer
+                // gives the new width directly.
+                let edge = ui.ctx().content_rect();
+                let new = if self.settings.manager_right {
+                    edge.right() - pos.x
+                } else {
+                    pos.x - edge.left()
+                };
+                self.settings.sessions_look.width = new.clamp(min_width, max_width);
+            }
+            ui.ctx().request_repaint();
+        }
+        if response.drag_stopped() {
+            self.save_settings();
+        }
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
         let visuals = ui.visuals();
         let hovered = response.hovered();
         if hovered {
@@ -323,13 +361,11 @@ impl App {
         labels.sort();
         labels.dedup();
         let active = self.proto_filter.is_some() || self.fav_only;
-        let button = egui::Button::new(
-            egui::RichText::new("☰").color(if active {
-                crate::menu::ACCENT
-            } else {
-                ui.visuals().text_color()
-            }),
-        )
+        let button = egui::Button::new(egui::RichText::new("☰").color(if active {
+            crate::menu::ACCENT
+        } else {
+            ui.visuals().text_color()
+        }))
         .min_size(size);
         let r = ui
             .add(button)
@@ -479,7 +515,8 @@ impl App {
             if self.settings.sessions_look.show_search {
                 ui.horizontal(|ui| {
                     let side = egui::vec2(height, height);
-                    let room = ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
+                    let room =
+                        ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
@@ -489,7 +526,11 @@ impl App {
                     );
                     self.filter_button(ui, side);
                     let any_open = !self.groups_folded;
-                    let tip = if any_open { "Collapse all groups" } else { "Expand all groups" };
+                    let tip = if any_open {
+                        "Collapse all groups"
+                    } else {
+                        "Expand all groups"
+                    };
                     if ui
                         .add(egui::Button::new(if any_open { "⏶" } else { "⏷" }).min_size(side))
                         .on_hover_text(crate::lang::tr(tip))
@@ -588,6 +629,10 @@ impl App {
             .id_salt(("sessions list", self.settings.sessions_look.width_rev))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+              // Room left and right, so group headers and the scrollbar are not cut.
+              egui::Frame::new()
+                .inner_margin(egui::Margin { left: 6, right: 8, top: 0, bottom: 0 })
+                .show(ui, |ui| {
                 ui.visuals_mut().indent_has_left_vline = self.settings.sessions_look.guide_lines;
                 ui.add_space(4.0);
                 let mut order = Vec::new();
@@ -642,6 +687,7 @@ impl App {
                     let moved = self.selected.iter().copied().collect();
                     actions.push(Action::Move(moved, String::new()));
                 }
+              });
             });
     }
 
@@ -739,9 +785,18 @@ impl App {
                 name,
                 ui.visuals().text_color(),
             );
-            ui.painter()
-                .galley(egui::pos2(wx, rect.center().y - when.size().y / 2.0), when, weak);
-            if r.on_hover_text(format!("{} — {}", s.name, crate::lang::tr("click to connect"))).clicked() {
+            ui.painter().galley(
+                egui::pos2(wx, rect.center().y - when.size().y / 2.0),
+                when,
+                weak,
+            );
+            if r.on_hover_text(format!(
+                "{} — {}",
+                s.name,
+                crate::lang::tr("click to connect")
+            ))
+            .clicked()
+            {
                 actions.push(Action::Connect(vec![s]));
             }
         }
@@ -938,10 +993,7 @@ impl App {
                 let visuals = ui.visuals();
                 let fill = match color {
                     Some(c) => c.gamma_multiply(self.settings.sessions_look.group_tint),
-                    None => th
-                        .group
-                        .fill
-                        .unwrap_or(visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.0)),
+                    None => th.group.fill.unwrap_or(lift(visuals, 0.08)),
                 };
                 ui.painter().set(
                     back,
@@ -959,7 +1011,7 @@ impl App {
                                     .noninteractive
                                     .bg_stroke
                                     .color
-                                    .gamma_multiply(1.5),
+                                    .lerp_to_gamma(visuals.text_color(), 0.25),
                             ),
                         ),
                         egui::StrokeKind::Inside,
@@ -1152,7 +1204,7 @@ impl App {
         let width = ui.available_width();
         let mut height =
             size + th.row.height_add[usize::from(self.settings.sessions_look.density.min(2))]
-                + self.settings.sessions_look.row_pad * 2.0;
+                + (self.settings.sessions_look.row_pad + 2.0) * 2.0;
         let look_now = self.settings.sessions_look.clone();
         let icon_room = if look_now.proto_badge {
             42.0
@@ -1188,9 +1240,9 @@ impl App {
                 Sense::click()
             },
         );
-        ui.add_space(look_now.row_gap);
+        ui.add_space(look_now.row_gap + 2.0);
         let hit = rect;
-        let rect = rect.shrink2(egui::vec2(look_now.row_margin, 0.0));
+        let rect = rect.shrink2(egui::vec2(look_now.row_margin + 3.0, 0.0));
         let _ = hit;
         let status = if open { "connected" } else { "disconnected" };
         let who = if session.user.is_empty() {
@@ -1216,16 +1268,28 @@ impl App {
             let painter = ui.painter();
             let rad = self.settings.sessions_look.row_radius;
             if selected {
-                painter.rect_filled(rect, rad, th.row.selected_fill.unwrap_or(visuals.selection.bg_fill));
+                painter.rect_filled(
+                    rect,
+                    rad,
+                    th.row.selected_fill.unwrap_or(selected_fill(visuals)),
+                );
+                painter.rect_stroke(
+                    rect.shrink(0.5),
+                    rad,
+                    Stroke::new(1.0, visuals.selection.bg_fill),
+                    StrokeKind::Inside,
+                );
             } else if response.hovered() {
                 painter.rect_filled(
                     rect,
                     rad,
-                    th.row.hover_fill.unwrap_or(visuals.widgets.hovered.weak_bg_fill),
+                    th.row.hover_fill.unwrap_or(lift(visuals, 0.10)),
                 );
             } else if self.settings.sessions_look.row_bg_on {
                 let [r, g, b, a] = self.settings.sessions_look.row_bg;
                 painter.rect_filled(rect, rad, Color32::from_rgba_unmultiplied(r, g, b, a));
+            } else {
+                painter.rect_filled(rect, rad, lift(visuals, 0.035));
             }
             if self.settings.sessions_look.prod_highlight && session.has_prod_tag() {
                 let red = if self.settings.sessions_look.prod_color_on {
@@ -1275,20 +1339,18 @@ impl App {
                 );
                 painter.rect_filled(bar, th.row.stripe_width / 2.0, color);
             }
-            let rect = egui::Rect::from_min_max(
-                rect.min,
-                egui::pos2(rect.max.x - dots_w, rect.max.y),
-            );
+            let rect =
+                egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x - dots_w, rect.max.y));
             let text = if selected {
-                th.row.selected_text.unwrap_or(visuals.selection.stroke.color)
+                th.row.selected_text.unwrap_or(visuals.text_color())
             } else {
                 th.row.name_color.unwrap_or(visuals.text_color())
             };
-            let weak = if selected {
-                text.gamma_multiply(0.75)
-            } else {
-                th.row.host_color.unwrap_or(visuals.weak_text_color())
-            };
+            let weak = th.row.host_color.unwrap_or(
+                visuals
+                    .weak_text_color()
+                    .lerp_to_gamma(visuals.text_color(), 0.35),
+            );
             let dot = if self.settings.sessions_look.dot_right {
                 rect.right_center() - egui::vec2(12.0, 0.0)
             } else {
