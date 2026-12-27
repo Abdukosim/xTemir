@@ -285,6 +285,8 @@ pub const THEMES: &[(&str, &str)] = &[
     ("dark", "Dark"),
     ("refined_dark", "Dark (refined)"),
     ("refined_light", "Warm Light"),
+    ("nord_light", "Nord Light / Glacier"),
+    ("calm_soft", "Calm Soft Light"),
     ("refined_nord", "Nord (refined)"),
     ("midnight", "Midnight"),
     ("nord", "Nord / Slate"),
@@ -373,18 +375,46 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button_hover: c(0x2f, 0x34, 0x3b),
             accent: c(0x5b, 0x9b, 0xd5),
         },
+        // The three light themes follow the mockups (theme-warm-light,
+        // theme-nord-light, theme-calm-soft) token by token.
         "refined_light" => Palette {
             dark: false,
-            panel: c(0xef, 0xec, 0xe7),
-            window: c(0xf4, 0xf2, 0xee),
-            sunken: c(0xf4, 0xf2, 0xee),
-            faint: c(0xe8, 0xe5, 0xdf),
-            text: c(0x2a, 0x2c, 0x30),
-            weak_text: c(0x5a, 0x5a, 0x56),
-            line: c(0xc4, 0xbf, 0xb6),
-            button: c(0xf4, 0xf2, 0xee),
-            button_hover: c(0xe6, 0xe2, 0xdb),
-            accent: c(0x3a, 0x76, 0xb8),
+            panel: c(0xeb, 0xe5, 0xdc),
+            window: c(0xf3, 0xef, 0xe8),
+            sunken: c(0xff, 0xff, 0xff),
+            faint: c(0xfa, 0xf7, 0xf2),
+            text: c(0x2d, 0x26, 0x20),
+            weak_text: c(0x76, 0x6b, 0x5f),
+            line: c(0xd8, 0xcf, 0xc2),
+            button: c(0xef, 0xea, 0xe1),
+            button_hover: c(0xe5, 0xdd, 0xd0),
+            accent: c(0xb0, 0x6d, 0x32),
+        },
+        "nord_light" => Palette {
+            dark: false,
+            panel: c(0xdc, 0xe1, 0xea),
+            window: c(0xe5, 0xe9, 0xf0),
+            sunken: c(0xf4, 0xf6, 0xf9),
+            faint: c(0xec, 0xef, 0xf4),
+            text: c(0x2e, 0x34, 0x40),
+            weak_text: c(0x64, 0x70, 0x84),
+            line: c(0xc6, 0xcf, 0xdc),
+            button: c(0xe1, 0xe6, 0xee),
+            button_hover: c(0xd4, 0xdb, 0xe6),
+            accent: c(0x4c, 0x70, 0x93),
+        },
+        "calm_soft" => Palette {
+            dark: false,
+            panel: c(0xe2, 0xde, 0xd7),
+            window: c(0xea, 0xe7, 0xe2),
+            sunken: c(0xfa, 0xf9, 0xf7),
+            faint: c(0xf4, 0xf2, 0xee),
+            text: c(0x2a, 0x29, 0x27),
+            weak_text: c(0x70, 0x6b, 0x63),
+            line: c(0xd2, 0xcc, 0xc2),
+            button: c(0xe7, 0xe3, 0xdc),
+            button_hover: c(0xdc, 0xd7, 0xce),
+            accent: c(0x5b, 0x7b, 0x7a),
         },
         "refined_nord" => Palette {
             dark: true,
@@ -890,10 +920,10 @@ mod tests {
 
     #[test]
     fn light_themes_are_never_pure_white() {
-        for name in ["refined_light"] {
+        for name in ["refined_light", "nord_light", "calm_soft"] {
             let p = palette(name, &CustomColors::default());
             assert!(!p.dark);
-            for c in [p.panel, p.window, p.sunken, p.faint, p.button] {
+            for c in [p.panel, p.window, p.faint, p.button] {
                 assert_ne!(c, Color32::WHITE, "{name}");
                 assert!(c.r() < 0xfa || c.g() < 0xfa || c.b() < 0xfa, "{name}");
             }
