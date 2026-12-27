@@ -399,6 +399,7 @@ pub(crate) fn hub_button(
     color: Color32,
     tip: &str,
     enabled: bool,
+    active: bool,
 ) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(size + 6.0, size + 6.0), Sense::click());
@@ -413,8 +414,14 @@ pub(crate) fn hub_button(
         color.gamma_multiply(0.4)
     };
     let painter = ui.painter();
-    if response.hovered() && enabled {
+    if active {
         painter.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    } else if response.hovered() && enabled {
+        painter.rect_filled(
+            rect,
+            3.0,
+            ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6),
+        );
     }
     let cell = size * 0.34;
     let gap = size * 0.1;
@@ -2279,7 +2286,14 @@ impl App {
             Action::StatusRefresh => self.status.restart(),
             Action::Hub => {
                 if self.settings.hub.enabled {
-                    self.open_hub();
+                    let open = self
+                        .tabs
+                        .get(self.active)
+                        .map(|t| (t.id, matches!(t.content, Content::Hub)));
+                    match open {
+                        Some((id, true)) => self.close_tab(id),
+                        _ => self.open_hub(),
+                    }
                 }
             }
             Action::QuickConnect => {
@@ -3217,21 +3231,13 @@ impl App {
                 actions.push(Action::Options(Page::Credentials));
             }
             ui.add_space(8.0);
-            // The lock, the server status and the Sessions Hub sit at the right
-            // end, in this order from the left.
+            // The Sessions Hub, the server status and the lock sit at the right
+            // end, in this order from the left (added right to left).
+            let hub_open = self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| matches!(t.content, Content::Hub));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if self.settings.hub.enabled
-                    && hub_button(ui, size * 0.8 + 4.0, sky, "Modern Hub", true)
-                {
-                    actions.push(Action::Hub);
-                }
-                if self.settings.status.enabled {
-                    let id = self.tabs.get(self.active).map(|t| t.id);
-                    let on = id.is_some_and(|id| self.status.visible(&self.settings.status, id));
-                    if crate::status::button(ui, size * 0.8 + 4.0, green, "Server status", on) {
-                        actions.push(Action::Status);
-                    }
-                }
                 // The drawn padlock is the line icon; other styles have a picture.
                 let lock_tip = "Lock (Ctrl+Shift+L)";
                 let locked = if !crate::iconset::is_plain(&icons.style)
@@ -3243,6 +3249,18 @@ impl App {
                 };
                 if locked {
                     actions.push(Action::Lock);
+                }
+                if self.settings.status.enabled {
+                    let id = self.tabs.get(self.active).map(|t| t.id);
+                    let on = id.is_some_and(|id| self.status.visible(&self.settings.status, id));
+                    if crate::status::button(ui, size * 0.8 + 4.0, green, "Server status", on) {
+                        actions.push(Action::Status);
+                    }
+                }
+                if self.settings.hub.enabled
+                    && hub_button(ui, size * 0.8 + 4.0, sky, "Modern Hub", true, hub_open)
+                {
+                    actions.push(Action::Hub);
                 }
             });
         });

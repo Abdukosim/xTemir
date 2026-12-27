@@ -376,19 +376,29 @@ impl App {
                 .max_rect(bar)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        if right
-            .add(
-                egui::Button::new(
-                    RichText::new(format!("＋ {}", tr("New Session")))
-                        .strong()
-                        .color(Color32::WHITE),
-                )
-                .fill(accent)
-                .min_size(egui::vec2(0.0, 30.0))
-                .corner_radius(th.button_radius),
+        let new_button = right.add(
+            egui::Button::new(
+                RichText::new(format!("    {}", tr("New Session")))
+                    .strong()
+                    .color(Color32::WHITE),
             )
-            .clicked()
+            .fill(accent)
+            .min_size(egui::vec2(0.0, 30.0))
+            .corner_radius(th.button_radius),
+        );
         {
+            // A drawn plus: no font is sure to have the glyph.
+            let r = new_button.rect;
+            let c = egui::pos2(r.left() + 17.0, r.center().y);
+            let stroke = egui::Stroke::new(2.0, Color32::WHITE);
+            right
+                .painter()
+                .line_segment([c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)], stroke);
+            right
+                .painter()
+                .line_segment([c - egui::vec2(0.0, 5.0), c + egui::vec2(0.0, 5.0)], stroke);
+        }
+        if new_button.clicked() {
             actions.push(Action::New(self.hub.group.clone().unwrap_or_default()));
         }
         right.add_space(6.0);
