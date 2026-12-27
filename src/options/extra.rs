@@ -595,6 +595,14 @@ impl App {
         });
         options_card(ui, "Group headers", |ui| {
             let look = &mut self.settings.sessions_look;
+            row(ui, &tr("Style"), |ui| {
+                seg_group(ui, |ui| {
+                    for (n, name) in ["Cards", "Flat", "Compact"].into_iter().enumerate() {
+                        seg(ui, &mut look.group_style, n as u8, tr(name));
+                    }
+                });
+            });
+            switch(ui, &mut look.group_bg, tr("Background behind group headers"));
             row(ui, &tr("Corner radius"), |ui| {
                 slider(
                     ui,

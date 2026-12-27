@@ -87,7 +87,10 @@ pub struct Section {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Group {
-    pub radius_border: f32,
+    /// "cards", "flat" or "compact"; empty = the choice in Options.
+    pub style: String,
+    /// Overrides the Options switch when set.
+    pub background: Option<bool>,
     pub border: bool,
     #[serde(with = "hex")]
     pub border_color: Col,
@@ -237,7 +240,8 @@ impl Default for Section {
 impl Default for Group {
     fn default() -> Self {
         Self {
-            radius_border: 7.0,
+            style: String::new(),
+            background: None,
             border: true,
             border_color: None,
             fill: None,
@@ -349,7 +353,6 @@ impl SessionsTheme {
         limit(&mut s.space_above, 0.0, 60.0, 6.0);
         limit(&mut s.space_below, 0.0, 60.0, 2.0);
         let g = &mut self.group;
-        limit(&mut g.radius_border, 0.0, 30.0, 7.0);
         limit(&mut g.accent_width, 0.0, 20.0, 3.0);
         limit(&mut g.accent_radius, 0.0, 30.0, 6.0);
         limit(&mut g.extra_height, 0.0, 60.0, 10.0);

@@ -464,6 +464,10 @@ pub struct SessionsLook {
     /// Added to the size of the icon in front of a name.
     pub icon_delta: f32,
     pub group_radius: f32,
+    /// Group header style: 0 cards, 1 flat, 2 compact.
+    pub group_style: u8,
+    /// Fill, shine and colour bar behind a group header; off = none of them.
+    pub group_bg: bool,
     /// How strongly a group header takes its colour (0..1).
     pub group_tint: f32,
     /// Icon of a new group, saved as `kind:<name> #rrggbb`; empty = by name.
@@ -528,6 +532,8 @@ impl Default for SessionsLook {
             prod_color: [0xe5, 0x48, 0x4d],
             icon_delta: 0.0,
             group_radius: 7.0,
+            group_style: 0,
+            group_bg: true,
             group_tint: 0.18,
             new_group_icon: String::new(),
             proto_badge: true,
