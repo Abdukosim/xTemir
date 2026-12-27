@@ -347,8 +347,10 @@ impl Default for TagSettings {
 pub struct HubSettings {
     /// The Hub module is on (toolbar button and tab).
     pub enabled: bool,
-    /// The Hub opens as cards (true) or as rows.
+    /// The Hub opens as cards (true) or as rows. Replaced by `style`.
     pub default_grid: bool,
+    /// Look: 0 tree + cards, 1 table, 2 filter chips + cards.
+    pub style: u8,
     /// The narrowest a card may get, in points (more cards per row when smaller).
     pub card_min_width: f32,
     /// The Sessions panel stays open beside the Hub tab.
@@ -372,8 +374,9 @@ impl Default for HubSettings {
         Self {
             enabled: true,
             default_grid: true,
+            style: 1,
             card_min_width: 280.0,
-            panel_open: true,
+            panel_open: false,
             show_address: true,
             show_folder: true,
             show_tags: true,
