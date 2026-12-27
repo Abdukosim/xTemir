@@ -4456,6 +4456,14 @@ impl App {
             }
             let s = &tab.session;
             let at = if s.user.is_empty() { "" } else { "@" };
+            if !s.is_local() {
+                // Connection state: green connected, yellow connecting, red lost.
+                let phase = tab.phase();
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, phase.dot_color());
+                resp.on_hover_text(crate::lang::tr(phase.label()));
+            }
             if s.is_local() {
                 ui.label(crate::lang::tr("Local terminal"));
             } else if s.is_serial() {
