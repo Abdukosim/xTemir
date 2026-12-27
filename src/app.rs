@@ -392,6 +392,40 @@ pub struct ScreenLock {
 }
 
 /// A padlock button; drawn, because no font is sure to have one.
+/// The Hub button: four rounded squares, drawn (no font glyph needed).
+pub(crate) fn hub_button(ui: &mut egui::Ui, size: f32, color: Color32, tip: &str, enabled: bool) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(size + 6.0, size + 6.0), Sense::click());
+    let response = response.on_hover_text(crate::lang::tr(tip));
+    let color = if enabled {
+        if response.hovered() {
+            ui.visuals().strong_text_color()
+        } else {
+            color
+        }
+    } else {
+        color.gamma_multiply(0.4)
+    };
+    let painter = ui.painter();
+    if response.hovered() && enabled {
+        painter.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let cell = size * 0.34;
+    let gap = size * 0.1;
+    let c = rect.center();
+    for dx in [-1.0, 1.0] {
+        for dy in [-1.0, 1.0] {
+            let center = c + egui::vec2(dx, dy) * (cell + gap) / 2.0;
+            painter.rect_filled(
+                egui::Rect::from_center_size(center, egui::vec2(cell, cell)),
+                cell * 0.22,
+                color,
+            );
+        }
+    }
+    response.clicked() && enabled
+}
+
 fn lock_button(ui: &mut egui::Ui, size: f32, color: Color32, tip: &str, enabled: bool) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(size + 6.0, size + 6.0), Sense::click());
@@ -3111,9 +3145,6 @@ impl App {
             {
                 actions.push(Action::Files(session));
             }
-            if tool(ui, "▦", sky, size, "Modern Hub", self.settings.hub.enabled) {
-                actions.push(Action::Hub);
-            }
             if tool(ui, "🔑", gray, size, "Key generator", true) {
                 actions.push(Action::Options(Page::Tools));
             }
@@ -3134,6 +3165,13 @@ impl App {
             };
             if locked {
                 actions.push(Action::Lock);
+            }
+            // The Sessions Hub sits at the right end, beside the host box and the lock.
+            if self.settings.hub.enabled {
+                ui.add_space(4.0);
+                if hub_button(ui, size * 0.8 + 4.0, sky, "Modern Hub", true) {
+                    actions.push(Action::Hub);
+                }
             }
             // The state of the connection of this tab, top right.
             if let Some(tab) = self.tabs.get(self.active)

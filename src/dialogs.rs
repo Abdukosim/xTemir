@@ -318,7 +318,7 @@ impl App {
         let mut quit = false;
         let folders = self.store.all_folders();
         // The default modal frame uses the narrow menu margin; dialogs need air.
-        let margin = if matches!(dialog, Dialog::Options(_)) {
+        let margin = if matches!(dialog, Dialog::Options(_) | Dialog::About) {
             0
         } else {
             14
@@ -2028,15 +2028,7 @@ let (ssh, serial, local) =
                         keep = self.options_ui(ui, state);
                     }
                     Dialog::About => {
-                        ui.heading(concat!("xTemir ", env!("CARGO_PKG_VERSION")));
-                        ui.label(crate::lang::tr("Tabbed SSH session manager. PolyForm Noncommercial 1.0.0."));
-                        ui.label(
-                            crate::lang::tr("No telemetry. Passwords are saved only in your KeePass database."),
-                        );
-                        ui.label(format!("Sessions file: {}", self.path.display()));
-                        if ui.button(crate::lang::tr("OK")).clicked() {
-                            keep = false;
-                        }
+                        keep = self.about_ui(ui);
                     }
                 }
             });

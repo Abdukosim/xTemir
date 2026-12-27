@@ -274,10 +274,8 @@ impl App {
                 }
                 // Opens the Sessions as cards, in a tab.
                 if self.settings.hub.enabled {
-                    let hub = ui
-                        .add(egui::Button::new("▦").frame(false).min_size(egui::vec2(22.0, 22.0)))
-                        .on_hover_text(crate::lang::tr("Open the Modern Hub"));
-                    if hub.clicked() {
+                    let color = ui.visuals().weak_text_color();
+                    if crate::app::hub_button(ui, 16.0, color, "Open the Modern Hub", true) {
                         actions.push(Action::Hub);
                     }
                 }
