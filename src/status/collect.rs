@@ -1,0 +1,559 @@
+//! Reads the state of a server: what the data looks like, how the SSH reader
+//! turns the output of a small shell loop into it, and the shared box the
+//! banner reads from. The Zabbix reader fills the same box (see `zabbix`).
+
+use eframe::egui;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use crate::config::Session;
+use crate::offer::Offer;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MountKind {
+    Local,
+    Network,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Mount {
+    pub path: String,
+    pub kind: MountKind,
+    pub used: u64,
+    pub total: u64,
+    /// A network mount that did not answer in time.
+    pub slow: bool,
+}
+
+impl Mount {
+    pub fn pct(&self) -> f32 {
+        if self.total == 0 {
+            0.0
+        } else {
+            (self.used as f64 * 100.0 / self.total as f64) as f32
+        }
+    }
+}
+
+/// One reading of a server. Everything is optional: a server may not have it.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Snapshot {
+    pub cpu: Option<f32>,
+    pub cpus: Option<u32>,
+    pub mem: Option<(u64, u64)>,
+    pub swap: Option<(u64, u64)>,
+    pub mounts: Vec<Mount>,
+    /// Bytes per second in and out.
+    pub net: Option<(f64, f64)>,
+    pub temp: Option<f32>,
+    pub load: Option<[f32; 3]>,
+    pub uptime: Option<u64>,
+    pub custom: Vec<(String, String)>,
+}
+
+impl Snapshot {
+    /// The disk the banner shows as "Disk": the root, else the biggest local one.
+    pub fn main_disk(&self) -> Option<&Mount> {
+        self.mounts
+            .iter()
+            .find(|m| m.path == "/" && m.kind == MountKind::Local && m.total > 0)
+            .or_else(|| {
+                self.mounts
+                    .iter()
+                    .filter(|m| m.kind == MountKind::Local && m.total > 0)
+                    .max_by_key(|m| m.total)
+            })
+    }
+}
+
+/// What the readers write and the banner reads.
+#[derive(Default)]
+pub struct Shared {
+    pub snap: Option<Snapshot>,
+    pub cpu_hist: VecDeque<f32>,
+    pub rx_hist: VecDeque<f32>,
+    pub tx_hist: VecDeque<f32>,
+    pub error: Option<String>,
+    /// The reader stopped by itself (connection lost).
+    pub ended: bool,
+    pub updated: Option<Instant>,
+}
+
+pub type Box_ = Arc<Mutex<Shared>>;
+
+pub fn lock(b: &Box_) -> std::sync::MutexGuard<'_, Shared> {
+    b.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn push(h: &mut VecDeque<f32>, v: f32, keep: usize) {
+    h.push_back(v);
+    while h.len() > keep.max(10) {
+        h.pop_front();
+    }
+}
+
+/// Stores a new reading and the history points that come from it.
+pub fn publish(b: &Box_, snap: Snapshot, keep: usize) {
+    let mut s = lock(b);
+    if let Some(c) = snap.cpu {
+        push(&mut s.cpu_hist, c, keep);
+    }
+    if let Some((rx, tx)) = snap.net {
+        push(&mut s.rx_hist, rx as f32, keep);
+        push(&mut s.tx_hist, tx as f32, keep);
+    }
+    s.snap = Some(snap);
+    s.error = None;
+    s.updated = Some(Instant::now());
+}
+
+// ---- the remote script -----------------------------------------------------
+
+/// Single-quotes a value for `sh`.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// The loop that runs on the server. It only reads; the numbers are worked
+/// out here. Every network mount is read with `timeout 2 stat -f`, so a dead
+/// NFS server cannot freeze it.
+pub fn script(interval: u32, custom: &[String]) -> String {
+    let mut s = String::from(
+        r#"T=""; command -v timeout >/dev/null 2>&1 && T="timeout 2"
+"#,
+    );
+    for (i, c) in custom.iter().enumerate() {
+        s.push_str(&format!("C{i}={}\n", sh_quote(c)));
+    }
+    s.push_str(&format!(
+        r#"while :; do
+echo "@@B"
+echo "cpu=$(head -n1 /proc/stat)"
+echo "up=$(cut -d' ' -f1 /proc/uptime)"
+echo "load=$(cut -d' ' -f1-3 /proc/loadavg)"
+echo "ncpu=$(grep -c '^processor' /proc/cpuinfo)"
+awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{{gsub(":","",$1);printf "%s=%s\n",$1,$2}}' /proc/meminfo
+awk 'NR>2{{gsub(":"," ");if($1!="lo"){{r+=$2;t+=$10}}}}END{{print "net="r+0" "t+0}}' /proc/net/dev
+for f in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp*_input; do [ -r "$f" ] && {{ read v < "$f"; echo "$v"; }}; done 2>/dev/null | sort -n | tail -n1 | sed 's/^/temp=/'
+awk '$3!~/^(proc|sysfs|tmpfs|devtmpfs|devpts|cgroup2?|overlay|squashfs|autofs|mqueue|hugetlbfs|debugfs|tracefs|securityfs|pstore|bpf|configfs|fusectl|binfmt_misc|ramfs|nsfs|efivarfs|rpc_pipefs|nfsd)$/ && $2!~/^\/(proc|sys|dev|run|snap)/ {{print $2" "$3}}' /proc/mounts | head -n 40 | while read mp fs; do
+  mp=$(printf '%b' "$mp")
+  case "$fs" in nfs*|cifs|smb*|*sshfs|ceph|*glusterfs|9p|afs|lustre|davfs|fuse.rclone) k=n;; *) k=l;; esac
+  out=$($T stat -f -c '%S %b %f' "$mp" 2>/dev/null); rc=$?
+  if [ $rc -eq 0 ]; then echo "mnt=$k|$mp|$out"; else echo "mnt=$k|$mp|slow"; fi
+done
+"#
+    ));
+    for i in 0..custom.len() {
+        s.push_str(&format!(
+            "echo \"c{i}=$( (eval \"$C{i}\") </dev/null 2>&1 | head -n1 | cut -c1-200)\"\n"
+        ));
+    }
+    s.push_str(&format!("echo \"@@E\"\nsleep {interval}\ndone\n"));
+    s
+}
+
+// ---- parsing ---------------------------------------------------------------
+
+/// What is kept between two readings to work out rates.
+#[derive(Default, Clone)]
+pub struct Prev {
+    cpu: Option<(u64, u64)>,
+    net: Option<(u64, u64, f64)>,
+}
+
+fn num<T: std::str::FromStr>(s: &str) -> Option<T> {
+    s.trim().parse().ok()
+}
+
+/// Turns the lines between `@@B` and `@@E` into a reading.
+pub fn parse_block(lines: &[String], labels: &[String], prev: &mut Prev) -> Snapshot {
+    let mut snap = Snapshot::default();
+    let mut up_secs: Option<f64> = None;
+    let (mut mem_total, mut mem_avail, mut sw_total, mut sw_free) = (None, None, None, None);
+    let mut net_now: Option<(u64, u64)> = None;
+    for line in lines {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        match k {
+            "cpu" => {
+                let f: Vec<u64> = v.split_whitespace().skip(1).filter_map(num).collect();
+                if f.len() >= 4 {
+                    let total: u64 = f.iter().take(8).sum();
+                    let idle = f[3] + f.get(4).copied().unwrap_or(0);
+                    if let Some((pt, pi)) = prev.cpu
+                        && total > pt
+                    {
+                        let busy = (total - pt).saturating_sub(idle.saturating_sub(pi));
+                        snap.cpu = Some((busy as f64 * 100.0 / (total - pt) as f64) as f32);
+                    }
+                    prev.cpu = Some((total, idle));
+                }
+            }
+            "up" => {
+                up_secs = num::<f64>(v);
+                snap.uptime = up_secs.map(|u| u as u64);
+            }
+            "load" => {
+                let f: Vec<f32> = v.split_whitespace().filter_map(num).collect();
+                if f.len() == 3 {
+                    snap.load = Some([f[0], f[1], f[2]]);
+                }
+            }
+            "ncpu" => snap.cpus = num::<u32>(v).filter(|n| *n > 0),
+            "MemTotal" => mem_total = num::<u64>(v.trim_end_matches("kB")),
+            "MemAvailable" => mem_avail = num::<u64>(v.trim_end_matches("kB")),
+            "SwapTotal" => sw_total = num::<u64>(v.trim_end_matches("kB")),
+            "SwapFree" => sw_free = num::<u64>(v.trim_end_matches("kB")),
+            "net" => {
+                let f: Vec<u64> = v.split_whitespace().filter_map(num).collect();
+                if f.len() == 2 {
+                    net_now = Some((f[0], f[1]));
+                }
+            }
+            "temp" => {
+                // Millidegrees; some sensors report whole degrees.
+                if let Some(t) = num::<f32>(v) {
+                    let t = if t.abs() > 300.0 { t / 1000.0 } else { t };
+                    if (-40.0..150.0).contains(&t) && t != 0.0 {
+                        snap.temp = Some(t);
+                    }
+                }
+            }
+            "mnt" => {
+                let mut p = v.splitn(3, '|');
+                let (Some(kind), Some(path), Some(rest)) = (p.next(), p.next(), p.next()) else {
+                    continue;
+                };
+                let kind = if kind == "n" {
+                    MountKind::Network
+                } else {
+                    MountKind::Local
+                };
+                if rest == "slow" {
+                    if kind == MountKind::Network {
+                        snap.mounts.push(Mount {
+                            path: path.chars().take(120).collect(),
+                            kind,
+                            used: 0,
+                            total: 0,
+                            slow: true,
+                        });
+                    }
+                    continue;
+                }
+                let f: Vec<u64> = rest.split_whitespace().filter_map(num).collect();
+                if f.len() == 3 && f[1] > 0 {
+                    let (bs, blocks, free) = (f[0], f[1], f[2]);
+                    snap.mounts.push(Mount {
+                        path: path.chars().take(120).collect(),
+                        kind,
+                        used: blocks.saturating_sub(free).saturating_mul(bs),
+                        total: blocks.saturating_mul(bs),
+                        slow: false,
+                    });
+                }
+            }
+            _ if k.starts_with('c') && k[1..].chars().all(|c| c.is_ascii_digit()) => {
+                if let Ok(i) = k[1..].parse::<usize>()
+                    && let Some(label) = labels.get(i)
+                {
+                    snap.custom.push((label.clone(), v.trim().to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let (Some(t), Some(a)) = (mem_total, mem_avail) {
+        snap.mem = Some((t.saturating_sub(a) * 1024, t * 1024));
+    }
+    if let (Some(t), Some(f)) = (sw_total, sw_free)
+        && t > 0
+    {
+        snap.swap = Some((t.saturating_sub(f) * 1024, t * 1024));
+    }
+    if let (Some((rx, tx)), Some(now)) = (net_now, up_secs) {
+        if let Some((prx, ptx, pt)) = prev.net
+            && now > pt
+            && rx >= prx
+            && tx >= ptx
+        {
+            let dt = now - pt;
+            snap.net = Some(((rx - prx) as f64 / dt, (tx - ptx) as f64 / dt));
+        }
+        prev.net = Some((rx, tx, now));
+    }
+    snap
+}
+
+// ---- the SSH reader --------------------------------------------------------
+
+/// A running reader: dropping it stops it.
+pub struct Collector {
+    pub shared: Box_,
+    stop: Arc<AtomicBool>,
+    child: Arc<Mutex<Option<Child>>>,
+    /// What it was started with; a different key means start again.
+    pub key: String,
+    _offer: Option<Offer>,
+}
+
+impl Drop for Collector {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(mut c) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+impl Collector {
+    pub fn new(key: String, shared: Box_, offer: Option<Offer>) -> Self {
+        Self {
+            shared,
+            stop: Arc::new(AtomicBool::new(false)),
+            child: Arc::new(Mutex::new(None)),
+            key,
+            _offer: offer,
+        }
+    }
+
+    pub fn stop_flag(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
+    }
+
+    /// Opens its own `ssh` connection (a second channel to the host, never
+    /// the terminal's) and reads the loop's output on a thread.
+    pub fn start_ssh(
+        &mut self,
+        session: &Session,
+        envs: Vec<(String, String)>,
+        interval: u32,
+        custom: Vec<(String, String)>,
+        keep: usize,
+        ctx: egui::Context,
+    ) {
+        let mut args = match crate::ssh::args(session) {
+            Ok(a) => a,
+            Err(e) => {
+                lock(&self.shared).error = Some(format!("{e:#}"));
+                return;
+            }
+        };
+        let host = args.pop().unwrap_or_default();
+        args.pop(); // "--"
+        let batch = envs.is_empty();
+        args.retain(|a| a != "-t" && a != "-tt");
+        for option in [
+            "ClearAllForwardings=yes",
+            "ForwardX11=no",
+            "ConnectTimeout=15",
+            "ServerAliveInterval=15",
+            "ServerAliveCountMax=3",
+        ] {
+            args.extend(["-o".into(), option.into()]);
+        }
+        if batch {
+            // No saved password to hand over: keys and the agent only.
+            args.extend(["-o".into(), "BatchMode=yes".into()]);
+        }
+        args.extend(["-T".into(), "--".into(), host, "sh".into(), "-s".into()]);
+        let labels: Vec<String> = custom.iter().map(|c| c.0.clone()).collect();
+        let cmds: Vec<String> = custom.iter().map(|c| c.1.clone()).collect();
+        let text = script(interval, &cmds);
+
+        let mut command = Command::new("ssh");
+        command
+            .args(&args)
+            .envs(envs)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let mut child = match command.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                lock(&self.shared).error = Some(format!("ssh: {e}"));
+                return;
+            }
+        };
+        let (stdin, stdout, stderr) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        *self.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+        let shared = self.shared.clone();
+        let stop = self.stop.clone();
+        // The script goes in on stdin; stdin stays open so `sh` keeps running.
+        let mut stdin = stdin;
+        if let Some(w) = stdin.as_mut() {
+            let _ = w.write_all(text.as_bytes());
+            let _ = w.flush();
+        }
+        let err_shared = shared.clone();
+        if let Some(stderr) = stderr {
+            std::thread::spawn(move || {
+                let mut msg = String::new();
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    if msg.len() < 400 && !line.starts_with("Warning: Permanently added") {
+                        msg.push_str(line.trim());
+                        msg.push(' ');
+                    }
+                }
+                if !msg.is_empty() {
+                    let mut s = lock(&err_shared);
+                    s.error = Some(msg.trim().to_string());
+                }
+            });
+        }
+        let Some(stdout) = stdout else { return };
+        std::thread::spawn(move || {
+            let _keep_open = stdin;
+            let mut prev = Prev::default();
+            let mut block: Vec<String> = Vec::new();
+            let mut inside = false;
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                match line.as_str() {
+                    "@@B" => {
+                        inside = true;
+                        block.clear();
+                    }
+                    "@@E" if inside => {
+                        inside = false;
+                        let snap = parse_block(&block, &labels, &mut prev);
+                        if snap.mem.is_none() && snap.load.is_none() && snap.uptime.is_none() {
+                            lock(&shared).error =
+                                Some("This server has no /proc (not Linux?)".into());
+                        } else {
+                            publish(&shared, snap, keep);
+                        }
+                        ctx.request_repaint();
+                    }
+                    l if inside && block.len() < 400 => block.push(l.chars().take(400).collect()),
+                    _ => {}
+                }
+            }
+            if !stop.load(Ordering::Relaxed) {
+                lock(&shared).ended = true;
+                ctx.request_repaint();
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(cpu: &str, rx: u64, up: &str) -> Vec<String> {
+        [
+            format!("cpu={cpu}"),
+            format!("up={up}"),
+            "load=0.84 0.71 0.66".into(),
+            "ncpu=8".into(),
+            "MemTotal=32000000".into(),
+            "MemAvailable=8000000".into(),
+            "SwapTotal=4000000".into(),
+            "SwapFree=3000000".into(),
+            format!("net={rx} 2000"),
+            "temp=54000".into(),
+            "mnt=l|/|4096 1000 400".into(),
+            "mnt=n|/mnt/nfs|slow".into(),
+            "mnt=n|/mnt/ok|4096 100 50".into(),
+            "c0=active".into(),
+        ]
+        .to_vec()
+    }
+
+    #[test]
+    fn rates_need_two_readings() {
+        let labels = vec!["Nginx".to_string()];
+        let mut prev = Prev::default();
+        let a = parse_block(
+            &block("cpu  100 0 100 800 0 0 0 0", 1000, "100.0"),
+            &labels,
+            &mut prev,
+        );
+        assert!(a.cpu.is_none() && a.net.is_none());
+        let b = parse_block(
+            &block("cpu  200 0 200 1000 0 0 0 0", 6000, "105.0"),
+            &labels,
+            &mut prev,
+        );
+        assert!((b.cpu.unwrap() - 50.0).abs() < 0.1);
+        assert!((b.net.unwrap().0 - 1000.0).abs() < 0.1);
+        assert_eq!(b.mem.unwrap().0, 24_000_000 * 1024);
+        assert_eq!(b.load.unwrap()[0], 0.84);
+        assert_eq!(b.temp, Some(54.0));
+        assert_eq!(b.custom, vec![("Nginx".to_string(), "active".to_string())]);
+    }
+
+    #[test]
+    fn mounts_keep_network_apart_and_mark_slow() {
+        let mut prev = Prev::default();
+        let s = parse_block(&block("cpu 1 1 1 1", 0, "1"), &[], &mut prev);
+        assert_eq!(s.main_disk().unwrap().path, "/");
+        let slow: Vec<_> = s.mounts.iter().filter(|m| m.slow).collect();
+        assert_eq!(slow.len(), 1);
+        assert_eq!(slow[0].kind, MountKind::Network);
+        assert_eq!(s.mounts.len(), 3);
+    }
+
+    #[test]
+    fn the_script_quotes_custom_commands() {
+        let s = script(5, &["echo 'a b'".into()]);
+        assert!(s.contains("C0='echo '\\''a b'\\'''"));
+        assert!(s.contains("sleep 5"));
+        assert!(s.contains("timeout 2"));
+    }
+
+    /// Runs the real script with the local `sh` and reads two blocks.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_script_runs_and_parses_here() {
+        let text = script(1, &["echo hello 'x'".into()]);
+        let mut child = Command::new("sh")
+            .arg("-s")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        let out = child.stdout.take().unwrap();
+        let (mut prev, mut block, mut snaps) = (Prev::default(), Vec::new(), Vec::new());
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            match line.as_str() {
+                "@@B" => block.clear(),
+                "@@E" => {
+                    snaps.push(parse_block(&block, &["Hi".to_string()], &mut prev));
+                    if snaps.len() == 2 {
+                        break;
+                    }
+                }
+                l => block.push(l.to_string()),
+            }
+        }
+        let _ = child.kill();
+        let s = &snaps[1];
+        assert!(s.mem.is_some() && s.uptime.is_some() && s.load.is_some());
+        assert!(s.cpu.is_some());
+        assert!(!s.mounts.is_empty(), "no mounts read");
+        assert_eq!(s.custom, vec![("Hi".to_string(), "hello x".to_string())]);
+        eprintln!("{s:#?}");
+    }
+}

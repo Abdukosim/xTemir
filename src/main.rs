@@ -25,6 +25,7 @@ mod keystore;
 mod kindicon;
 mod lang;
 mod sessions;
+mod status;
 mod menu;
 mod offer;
 mod options;
