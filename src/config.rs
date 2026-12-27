@@ -70,10 +70,19 @@ pub struct Session {
     pub anti_idle: bool,
     /// Answers a one-time code prompt from the KeePass entry's TOTP secret.
     pub totp: bool,
+    /// The tool that asks for a password after login: empty = sudo, `su`,
+    /// `doas`, `custom` or `off` (see `escalate`).
+    pub escalation: String,
+    /// `custom`: text that the prompt of the tool contains.
+    pub escalation_prompt: String,
     /// The system of the server, which tells where its `sftp-server` is (for
     /// sudo in the SFTP window): empty = the default of the Options,
     /// `rhel`, `oracle`, `ubuntu`, `debian`, `freebsd`, `openbsd` or `custom`.
     pub server_os: String,
+    /// The operating system of the server for the Status panel: empty = detect
+    /// with `uname -s` on connecting, or `linux`, `openbsd`, `freebsd`,
+    /// `netbsd`, `macos`, `other` (see `status::collect::OS_TYPES`).
+    pub os_type: String,
     /// The path of `sftp-server` when `server_os` is `custom`.
     pub sftp_server: String,
     /// How the SFTP window starts: empty = normally (sudo is offered when
@@ -260,7 +269,10 @@ impl Default for Session {
             cipher: String::new(),
             anti_idle: false,
             totp: false,
+            escalation: String::new(),
+            escalation_prompt: String::new(),
             server_os: String::new(),
+            os_type: String::new(),
             sftp_server: String::new(),
             sftp_mode: String::new(),
             term_type: String::new(),
@@ -360,11 +372,15 @@ pub fn normalize_folder(path: &str) -> String {
 impl Store {
     pub fn default_path() -> PathBuf {
         // `TABTERM_CONFIG` is the name from before the rename to xTemir.
-        if let Some(path) = std::env::var_os("XTEMIR_CONFIG").or_else(|| std::env::var_os("TABTERM_CONFIG")) {
+        if let Some(path) =
+            std::env::var_os("XTEMIR_CONFIG").or_else(|| std::env::var_os("TABTERM_CONFIG"))
+        {
             return path.into();
         }
-        let new = directories::ProjectDirs::from("", "", "xtemir").map(|d| d.config_dir().to_path_buf());
-        let old = directories::ProjectDirs::from("", "", "tabterm").map(|d| d.config_dir().to_path_buf());
+        let new =
+            directories::ProjectDirs::from("", "", "xtemir").map(|d| d.config_dir().to_path_buf());
+        let old =
+            directories::ProjectDirs::from("", "", "tabterm").map(|d| d.config_dir().to_path_buf());
         match (new, old) {
             (Some(new), old) => {
                 // First start after the rename: move the old folder (sessions,

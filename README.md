@@ -1,6 +1,7 @@
 # xTemir
 
-A tabbed SSH session manager for Windows and Linux, written in Rust.
+Terminal and sessions in one place: a tabbed SSH/SFTP session manager for Windows and Linux, written in Rust.
+No telemetry. Passwords stay strictly in your KeePass database.
 Sessions are kept in a folder tree on the left, connections open in tabs.
 
 ![xTemir: session manager on the left, htop in a tab](docs/screenshot.png)
@@ -67,6 +68,30 @@ bug reports are welcome.
 Rust 1.95 or newer.
 
     cargo build --release
+
+### Windows installer with RDP and VNC (one Setup.exe)
+
+Needs Rust, [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`)
+and the plugin repositories next to this one:
+
+    git clone https://github.com/Abdukosim/xTemir-rdp ..\xTemir-rdp
+    git clone https://github.com/Abdukosim/xTemir-vnc ..\xTemir-vnc
+    powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
+
+The result is `dist\xtemir-<version>-windows-x64-setup.exe`. Send that one file to
+your friends. It installs xTemir and, as options, the RDP and VNC plugins into
+`%APPDATA%\xtemir\config\plugins`; both are switched on at the first start
+(a plugin you switch off later stays off after an upgrade). Use `-RdpDir`,
+`-VncDir`, or `-RdpExe` / `-VncExe` (ready exe files) for other places.
+The exe is not signed, so Windows SmartScreen shows a warning: "More info" > "Run anyway".
+
+**O'zbekcha (Windows'da setup.exe yig'ish).** Rust va Inno Setup 6 o'rnating
+(`winget install Rustlang.Rustup JRSoftware.InnoSetup`), keyin shu papkada
+`build-setup.bat` ni ikki marta bosing (yoki `build-setup.bat -NoPlugins`: RDP/VNC'siz).
+Skript RDP va VNC plugin'larini o'zi `..\xTemir-rdp` va `..\xTemir-vnc` ga yuklab,
+yig'adi. Natija: `dist\xtemir-<versiya>-windows-x64-setup.exe`. O'rnatuvchi Start
+menyu yorlig'i, ixtiyoriy desktop yorlig'i va o'chirish (Uninstall) bilan keladi.
+GitHub Actions kerak emas.
 
 On Debian or Ubuntu the window system libraries are needed at run time
 (`libxkbcommon-x11-0` for X11) as well as a Vulkan or OpenGL driver.

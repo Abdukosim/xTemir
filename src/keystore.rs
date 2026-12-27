@@ -227,6 +227,15 @@ impl KeePass {
         entry.get_password().map(|p| Zeroizing::new(p.to_string()))
     }
 
+    /// A custom field of an entry (e.g. `sudo`), when it is not empty.
+    pub fn custom(&self, id: &str, name: &str) -> Option<Zeroizing<String>> {
+        let entry = self.db.entry(id_of(id)?)?;
+        entry
+            .get(name)
+            .filter(|v| !v.is_empty())
+            .map(|v| Zeroizing::new(v.to_string()))
+    }
+
     /// The one-time code generator of an entry (its `TimeOtp-Secret-Base32`
     /// field, and `TimeOtp-Length`, `TimeOtp-Period`, `TimeOtp-Algorithm`).
     pub fn otp(&self, id: &str) -> Option<crate::totp::Totp> {

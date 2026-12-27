@@ -36,6 +36,8 @@ pub enum Content {
     Split(Box<Panes>),
     /// The start page: Quick Connect, recent hosts, shortcuts.
     Dashboard,
+    /// The Sessions as cards (Modern Hub).
+    Hub,
 }
 
 impl Content {
@@ -44,7 +46,7 @@ impl Content {
         match self {
             Content::Shell { terminal, .. } => terminal.as_ref().ok(),
             Content::Split(p) => p.focused().and_then(|p| p.terminal.as_ref().ok()),
-            Content::Files(_) | Content::Dashboard => None,
+            Content::Files(_) | Content::Dashboard | Content::Hub => None,
         }
     }
 }
@@ -84,6 +86,7 @@ fn tab_title(session: &Session, content: &Content) -> String {
     match content {
         Content::Shell { .. } | Content::Split(_) => session.name.clone(),
         Content::Dashboard => "Dashboard".into(),
+        Content::Hub => "Sessions Hub".into(),
         Content::Files(_) if session.is_ftp() => format!("FTP: {}", session.name),
         Content::Files(_) => format!("SFTP: {}", session.name),
     }
@@ -254,7 +257,7 @@ impl Tab {
                 .focused()
                 .map_or(Phase::Aborted, |p| terminal_phase(&p.terminal, ssh)),
             Content::Files(files) => files.phase(),
-            Content::Dashboard => Phase::Connected,
+            Content::Dashboard | Content::Hub => Phase::Connected,
         }
     }
 
@@ -264,7 +267,7 @@ impl Tab {
             Content::Shell { terminal, .. } => terminal.as_ref().is_ok_and(Terminal::is_running),
             Content::Split(p) => p.any_running(),
             Content::Files(files) => files.is_transferring(),
-            Content::Dashboard => false,
+            Content::Dashboard | Content::Hub => false,
         }
     }
 
@@ -284,7 +287,7 @@ impl Tab {
             Content::Shell { .. } => !self.is_running(),
             Content::Split(_) => !self.is_running(),
             Content::Files(files) => !files.is_alive(),
-            Content::Dashboard => false,
+            Content::Dashboard | Content::Hub => false,
         }
     }
 
@@ -323,6 +326,7 @@ impl Tab {
                 }
             }
             Content::Dashboard => (Color32::GRAY, "Dashboard".into()),
+            Content::Hub => (Color32::GRAY, "Sessions Hub".into()),
         }
     }
 }
@@ -385,9 +389,214 @@ pub enum PaneCmd {
 pub struct ScreenLock {
     password: Zeroizing<String>,
     error: String,
+    reveal: bool,
+}
+
+/// The lock screen: a centred card. Colours come from the active theme.
+/// Returns true when the user asks to unlock (Unlock button or Enter).
+fn lock_card(
+    ui: &mut egui::Ui,
+    subtitle: &str,
+    password: &mut Zeroizing<String>,
+    reveal: &mut bool,
+    error: &str,
+) -> bool {
+    let v = ui.visuals().clone();
+    let text = v.text_color();
+    let weak = v.weak_text_color();
+    let accent = v.hyperlink_color;
+    let on_accent = if accent.r() as u32 * 299 + accent.g() as u32 * 587 + accent.b() as u32 * 114
+        > 150_000
+    {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    let logo = {
+        let ctx = ui.ctx().clone();
+        let id = egui::Id::NULL.with("unlock-logo");
+        match ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+            Some(t) => Some(t),
+            None => image::load_from_memory(include_bytes!("../assets/unlock_logo.png"))
+                .ok()
+                .map(|img| {
+                    let img = img.to_rgba8();
+                    let size = [img.width() as usize, img.height() as usize];
+                    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                    let t = ctx.load_texture("unlock-logo", color, egui::TextureOptions::LINEAR);
+                    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+                    t
+                }),
+        }
+    };
+    let mut submit = false;
+    let area = ui.available_rect_before_wrap();
+    let card_w = 380.0_f32.min(area.width() - 24.0);
+    let top = (area.height() - 400.0).max(0.0) / 2.0;
+    ui.add_space(top);
+    ui.vertical_centered(|ui| {
+        egui::Frame::new()
+            .fill(v.window_fill)
+            .stroke(v.window_stroke)
+            .corner_radius(egui::CornerRadius::same(16))
+            .shadow(egui::Shadow {
+                offset: [0, 12],
+                blur: 40,
+                spread: 0,
+                color: Color32::from_black_alpha(90),
+            })
+            .inner_margin(egui::Margin::symmetric(34, 32))
+            .show(ui, |ui| {
+                ui.set_width(card_w - 68.0);
+                if let Some(t) = &logo {
+                    ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(80.0, 80.0)));
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(crate::lang::tr("xTemir"))
+                        .size(24.0)
+                        .strong()
+                        .color(text),
+                );
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(subtitle).color(weak));
+                ui.add_space(18.0);
+                let w = ui.available_width();
+                let bad = !error.is_empty();
+                let stroke = if bad {
+                    egui::Stroke::new(1.5, v.error_fg_color)
+                } else {
+                    egui::Stroke::new(1.5, v.widgets.inactive.bg_stroke.color)
+                };
+                let mut toggle = false;
+                egui::Frame::new()
+                    .fill(v.extreme_bg_color)
+                    .stroke(stroke)
+                    .corner_radius(egui::CornerRadius::same(9))
+                    .inner_margin(egui::Margin::symmetric(10, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(w - 22.0);
+                        ui.horizontal(|ui| {
+                            let field = ui.add(
+                                egui::TextEdit::singleline(&mut **password)
+                                    .password(!*reveal)
+                                    .hint_text(crate::lang::tr("Master password"))
+                                    .frame(egui::Frame::NONE)
+                                    .desired_width(w - 60.0),
+                            );
+                            if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                submit = true;
+                            }
+                            if ui.memory(|m| m.focused().is_none()) && !submit {
+                                field.request_focus();
+                            }
+                            let (r, resp) = ui.allocate_exact_size(
+                                egui::vec2(24.0, 28.0),
+                                Sense::click(),
+                            );
+                            let c = if resp.hovered() { text } else { weak };
+                            let p = ui.painter();
+                            let m = r.center();
+                            let st = egui::Stroke::new(1.6, c);
+                            // an eye: two arcs and a pupil
+                            let pts = |sign: f32| {
+                                (0..=12)
+                                    .map(|i| {
+                                        let t = i as f32 / 12.0 * 2.0 - 1.0;
+                                        egui::pos2(m.x + t * 9.0, m.y + sign * (1.0 - t * t) * 5.5)
+                                    })
+                                    .collect::<Vec<_>>()
+                            };
+                            p.add(egui::Shape::line(pts(-1.0), st));
+                            p.add(egui::Shape::line(pts(1.0), st));
+                            p.circle_stroke(m, 2.6, st);
+                            if !*reveal {
+                                p.line_segment(
+                                    [m + egui::vec2(-8.0, 8.0), m + egui::vec2(8.0, -8.0)],
+                                    st,
+                                );
+                            }
+                            if resp.clicked() {
+                                toggle = true;
+                            }
+                        });
+                    });
+                if toggle {
+                    *reveal = !*reveal;
+                }
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, 22.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        if bad {
+                            ui.label(egui::RichText::new(error).size(12.5).color(v.error_fg_color));
+                        }
+                    },
+                );
+                let btn = egui::Button::new(
+                    egui::RichText::new(crate::lang::tr("Unlock"))
+                        .strong()
+                        .color(on_accent),
+                )
+                .fill(accent)
+                .corner_radius(egui::CornerRadius::same(9))
+                .min_size(egui::vec2(w, 42.0));
+                if ui.add(btn).clicked() {
+                    submit = true;
+                }
+            });
+    });
+    submit
 }
 
 /// A padlock button; drawn, because no font is sure to have one.
+/// The Hub button: four rounded squares, drawn (no font glyph needed).
+pub(crate) fn hub_button(
+    ui: &mut egui::Ui,
+    size: f32,
+    color: Color32,
+    tip: &str,
+    enabled: bool,
+    active: bool,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(size + 6.0, size + 6.0), Sense::click());
+    let response = response.on_hover_text(crate::lang::tr(tip));
+    let color = if enabled {
+        if response.hovered() {
+            ui.visuals().strong_text_color()
+        } else {
+            color
+        }
+    } else {
+        color.gamma_multiply(0.4)
+    };
+    let painter = ui.painter();
+    if active {
+        painter.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    } else if response.hovered() && enabled {
+        painter.rect_filled(
+            rect,
+            3.0,
+            ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6),
+        );
+    }
+    let cell = size * 0.34;
+    let gap = size * 0.1;
+    let c = rect.center();
+    for dx in [-1.0, 1.0] {
+        for dy in [-1.0, 1.0] {
+            let center = c + egui::vec2(dx, dy) * (cell + gap) / 2.0;
+            painter.rect_filled(
+                egui::Rect::from_center_size(center, egui::vec2(cell, cell)),
+                cell * 0.22,
+                color,
+            );
+        }
+    }
+    response.clicked() && enabled
+}
+
 fn lock_button(ui: &mut egui::Ui, size: f32, color: Color32, tip: &str, enabled: bool) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(size + 6.0, size + 6.0), Sense::click());
@@ -442,6 +651,8 @@ pub enum Action {
     SaveRdp(Session, crate::rdpbar::RdpProfile),
     /// Hide everything behind the master password.
     Lock,
+    /// Type the sudo password of the active tab from KeePass.
+    SendSudo,
     Pane(PaneCmd),
     Connect(Vec<Session>),
     Files(Session),
@@ -467,6 +678,14 @@ pub enum Action {
     DeleteFolder(String),
     QuickConnect,
     Dashboard,
+    /// Opens the Modern Hub tab.
+    Hub,
+    /// The Status button: show or hide the banner of this tab.
+    Status,
+    /// Settings of the status banner changed.
+    StatusSaved,
+    /// Restart the status reader.
+    StatusRefresh,
     Import,
     LocalTerminal,
     ImportSshConfig,
@@ -506,6 +725,8 @@ pub enum Action {
     GraphMinutes(u32),
     /// The cipher choice of the active tab's session (key of `ssh::CIPHERS`).
     SetCipher(String),
+    /// A TERM type chosen in the status bar for the session of the active tab.
+    SetTerm(String),
     /// Allow the legacy algorithms the server offers, for this host, and reconnect.
     AllowLegacy(u64),
     /// The favorite folders of a server (`user@host:port`).
@@ -534,6 +755,7 @@ struct Locked {
     envelope: Envelope,
     password: Zeroizing<String>,
     error: String,
+    reveal: bool,
 }
 
 pub struct App {
@@ -555,7 +777,12 @@ pub struct App {
     read_only: bool,
     pub settings: Settings,
     pub settings_path: PathBuf,
+    /// Look of the Sessions panel, from `sessions_theme.toml`.
+    pub sessions_theme: crate::sessions::theme::Live,
     pub plugins: Vec<crate::plugin::Plugin>,
+    /// Colours of the tab bar (tabs_theme.toml) and a problem reading them.
+    pub tab_theme: crate::tabstyle::TabTheme,
+    pub tab_theme_problem: Option<String>,
     pub plugin_problems: Vec<String>,
     /// The login script for the tab that is about to be opened.
     pub pending_script: Option<crate::script::LoginScript>,
@@ -575,6 +802,9 @@ pub struct App {
     pub tag_filter: Option<String>,
     show_manager: bool,
     pub dash: crate::dashboard::DashState,
+    pub hub: crate::sessions::hub::HubState,
+    /// The server status banner: theme, open tabs, the running reader.
+    pub status: crate::status::State,
     /// The Dashboard tab was opened for this run.
     dashboard_done: bool,
     /// Sessions panel: only sessions of this protocol label (`SSH`, `RDP`, ...).
@@ -584,8 +814,6 @@ pub struct App {
     /// "Collapse all" / "Expand all" of the Sessions panel: the choice and how many frames it lasts.
     pub collapse_cmd: Option<(bool, u8)>,
     pub groups_folded: bool,
-    /// The "Enter host" box of the toolbar.
-    quick_host: String,
     pub dialog: Option<Dialog>,
     /// A running check for a newer version.
     update_rx: Option<std::sync::mpsc::Receiver<Result<Option<Release>, String>>>,
@@ -595,11 +823,6 @@ pub struct App {
     update_note: String,
     pub update_available: Option<Release>,
     update_hidden: bool,
-    /// Highlighted suggestion under "Enter host".
-    quick_sel: Option<usize>,
-    quick_rect: Option<egui::Rect>,
-    host_id: egui::Id,
-    suggest_id: egui::Id,
     pub focus_terminal: bool,
     /// Set after the pane prefix key (like Ctrl+B of tmux): the next key is a command.
     pub prefix_until: Option<std::time::Instant>,
@@ -624,7 +847,10 @@ impl App {
                     gl.get_parameter_string(eframe::glow::VERSION),
                 )
             };
-            crate::frames::log(&format!("OpenGL: {renderer} ({version}), xTemir {}", env!("CARGO_PKG_VERSION")));
+            crate::frames::log(&format!(
+                "OpenGL: {renderer} ({version}), xTemir {}",
+                env!("CARGO_PKG_VERSION")
+            ));
         }
         let path = Store::default_path();
         let settings_path = Settings::path_for(&path);
@@ -641,13 +867,27 @@ impl App {
             read_only: false,
             settings: {
                 let mut loaded = Settings::load(&settings_path);
+                if crate::plugin::take_autoenable(
+                    &crate::plugin::dir_of(&settings_path),
+                    &mut loaded.plugins_enabled,
+                ) {
+                    let _ = loaded.save(&settings_path);
+                }
                 if loaded.sessions_look.start_folded {
                     loaded.sidebar_pinned = false;
                 }
                 loaded
             },
+            sessions_theme: crate::sessions::theme::Live::load(
+                settings_path.parent().unwrap_or(std::path::Path::new("")),
+            ),
+            status: crate::status::State::new(
+                settings_path.parent().unwrap_or(std::path::Path::new("")),
+            ),
             settings_path,
             plugins: Vec::new(),
+            tab_theme: Default::default(),
+            tab_theme_problem: None,
             plugin_problems: Vec::new(),
             pending_script: None,
             script_last: std::collections::HashMap::new(),
@@ -662,22 +902,18 @@ impl App {
             tag_filter: None,
             show_manager: true,
             dash: Default::default(),
+            hub: Default::default(),
             dashboard_done: false,
             proto_filter: None,
             fav_only: false,
             collapse_cmd: None,
             groups_folded: false,
-            quick_host: String::new(),
             dialog: None,
             update_rx: None,
             update_last: std::time::Instant::now(),
             update_note: String::new(),
             update_available: None,
             update_hidden: false,
-            quick_sel: None,
-            quick_rect: None,
-            host_id: egui::Id::unique("enter host"),
-            suggest_id: egui::Id::unique("host suggestions"),
             focus_terminal: false,
             prefix_until: None,
             quit_confirmed: false,
@@ -686,6 +922,7 @@ impl App {
             path,
         };
         app.reload_plugins();
+        app.reload_tab_theme();
         match Store::load(&app.path) {
             Ok(Loaded::Plain(store)) => app.store = store,
             Ok(Loaded::Locked(envelope)) => {
@@ -693,6 +930,7 @@ impl App {
                     envelope,
                     password: Zeroizing::default(),
                     error: String::new(),
+                    reveal: false,
                 });
             }
             Err(e) => {
@@ -747,6 +985,7 @@ impl App {
             accent: s.custom_accent.clone(),
             background: s.custom_background.clone(),
             panel: s.custom_panel.clone(),
+            accent_override: s.accent_override.clone(),
         };
         let p = theme::palette(&s.ui_theme, &custom);
         ctx.set_theme(if p.dark {
@@ -929,7 +1168,8 @@ impl App {
             let ended = t.ended_by_server();
             match t.exit_code() {
                 None if ended => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES => {
+                    // A login that never held (cancelled or wrong password) is not retried.
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
@@ -947,8 +1187,7 @@ impl App {
                     tab.retry_at = None;
                 }
                 Some(255) => match tab.retry_at {
-                    None if tab.retries < AUTO_TRIES && tab.held =>
-                    {
+                    None if tab.retries < AUTO_TRIES && tab.held => {
                         tab.retry_at = Some(now + AUTO_WAIT);
                         waiting = true;
                     }
@@ -1139,13 +1378,18 @@ impl App {
 
     /// The saved passwords of a session (and of its proxy), ready for the
     /// helpers of `ssh` to collect.
-    fn offer(&mut self, session: &Session) -> Option<Offer> {
+    pub(crate) fn offer(&mut self, session: &Session) -> Option<Offer> {
         let proxy = proxy::find(&self.settings.proxies, session).ok().flatten();
         let proxy_entry = proxy
             .filter(|p| !p.user.is_empty())
             .map(|p| p.keepass_entry.clone())
             .unwrap_or_default();
-        if session.keepass_entry.is_empty() && proxy_entry.is_empty() {
+        // A typed password may be saved when the database is open and writable.
+        let can_save = session.is_ssh()
+            && session.keepass_entry.is_empty()
+            && self.keepass.as_ref().is_some_and(|k| k.writable())
+            && self.saved_index(session).is_some();
+        if session.keepass_entry.is_empty() && proxy_entry.is_empty() && !can_save {
             return None;
         }
         let keepass = self.keepass.as_mut()?;
@@ -1170,7 +1414,80 @@ impl App {
         };
         let password = get(&session.keepass_entry, &format!("\"{}\"", session.name));
         let proxy_password = get(&proxy_entry, "the proxy");
-        Offer::new(session, password, proxy_password, otp).ok()
+        Offer::new(session, password, proxy_password, otp, can_save).ok()
+    }
+
+    /// Types the sudo password into the active terminal, only when a
+    /// password prompt is on the cursor line. A "sudo" custom field of the
+    /// KeePass entry wins over the login password. Never logged or copied.
+    fn send_sudo(&mut self) {
+        let msg = |s: &str| Dialog::Message(crate::lang::tr(s));
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let entry = tab.session.keepass_entry.clone();
+        let kind = tab.session.escalation.clone();
+        let Some(t) = tab.content.terminal() else {
+            return;
+        };
+        if !crate::escalate::is_prompt(&kind, &tab.session.escalation_prompt, &t.cursor_line()) {
+            self.dialog = Some(msg(
+                "No password prompt is shown. Type the command first, then use this item when it asks for the password.",
+            ));
+            return;
+        }
+        let Some(keepass) = self.keepass.as_ref() else {
+            self.dialog = Some(msg("KeePass is not open."));
+            return;
+        };
+        let password = (!entry.is_empty())
+            .then(|| {
+                keepass
+                    .custom(&entry, crate::escalate::field(&kind))
+                    .or_else(|| keepass.password(&entry))
+            })
+            .flatten();
+        let Some(password) = password else {
+            self.dialog = Some(msg("This session has no KeePass entry with a password."));
+            return;
+        };
+        let mut bytes = password.as_bytes().to_vec();
+        bytes.push(b'\r');
+        t.send(bytes);
+        crate::audit::log("password entered for escalation", "");
+    }
+
+    /// Saves passwords that were typed in the prompt window with "Save
+    /// password" ticked, and links the session to the new KeePass entry.
+    fn save_typed_passwords(&mut self) {
+        for saved in crate::offer::take_saved() {
+            let Some(i) =
+                self.store.sessions.iter().position(|s| {
+                    s.name == saved.name && s.host == saved.host && s.user == saved.user
+                })
+            else {
+                continue;
+            };
+            let mut session = self.store.sessions[i].clone();
+            if !session.keepass_entry.is_empty() {
+                continue;
+            }
+            match self.save_password(&mut session, &saved.password) {
+                Ok(()) => {
+                    let entry = session.keepass_entry.clone();
+                    self.store.sessions[i].keepass_entry.clone_from(&entry);
+                    for tab in &mut self.tabs {
+                        if tab.session.name == saved.name && tab.session.host == saved.host {
+                            tab.session.keepass_entry.clone_from(&entry);
+                        }
+                    }
+                    self.save();
+                }
+                Err(e) => {
+                    self.dialog = Some(Dialog::Message(format!("Cannot save the password: {e:#}")));
+                }
+            }
+        }
     }
 
     fn needs_unlock<'a>(&self, mut sessions: impl Iterator<Item = &'a Session>) -> bool {
@@ -1214,7 +1531,7 @@ impl App {
 
     /// The gateway of an SSH session and its plugin, when both exist and the
     /// plugin is switched on.
-    fn gateway_of(&self, session: &Session) -> Option<(Gateway, crate::plugin::Plugin)> {
+    pub(crate) fn gateway_of(&self, session: &Session) -> Option<(Gateway, crate::plugin::Plugin)> {
         if !session.is_ssh() || session.gateway.is_empty() {
             return None;
         }
@@ -1232,7 +1549,7 @@ impl App {
     }
 
     /// The session as it is reached: through its gateway, when it has one.
-    fn routed(&self, session: &Session) -> Session {
+    pub(crate) fn routed(&self, session: &Session) -> Session {
         let Some((gateway, _)) = self.gateway_of(session) else {
             return session.clone();
         };
@@ -1275,7 +1592,7 @@ impl App {
     }
 
     /// The session as `ssh` should see it, with the program wide options.
-    fn effective(&self, session: &Session) -> Result<Session, String> {
+    pub(crate) fn effective(&self, session: &Session) -> Result<Session, String> {
         let mut session = session.clone();
         // A shared login: the user name comes from the KeePass entry.
         if session.user.trim().is_empty()
@@ -1422,6 +1739,13 @@ impl App {
         self.focus_terminal = true;
     }
 
+    /// Reads tabs_theme.toml again.
+    pub fn reload_tab_theme(&mut self) {
+        let (theme, problem) = crate::tabstyle::load(&crate::tabstyle::theme_path(&self.path));
+        self.tab_theme = theme;
+        self.tab_theme_problem = problem;
+    }
+
     pub fn reload_plugins(&mut self) {
         let (plugins, problems) = crate::plugin::load(&crate::plugin::dir_of(&self.path));
         self.plugins = plugins;
@@ -1473,14 +1797,20 @@ impl App {
                         match crate::frames::Frames::start(ctx) {
                             Ok(f) => {
                                 envs.push(("XTEMIR_FRAMES".to_string(), f.env()));
-                                let label = if session.name.is_empty() || session.name == session.host {
-                                    session.host.clone()
-                                } else {
-                                    format!("{} ({})", session.name, session.host)
-                                };
+                                let label =
+                                    if session.name.is_empty() || session.name == session.host {
+                                        session.host.clone()
+                                    } else {
+                                        format!("{} ({})", session.name, session.host)
+                                    };
                                 let tags = session.tag_list();
                                 envs.extend(crate::frames::profile_env(&session.rdp));
-                                f.configure(label, crate::rdpbar::Env::from_tags(&tags), session.rdp.clone(), plugin.manifest.protocol == "rdp");
+                                f.configure(
+                                    label,
+                                    crate::rdpbar::Env::from_tags(&tags),
+                                    session.rdp.clone(),
+                                    plugin.manifest.protocol == "rdp",
+                                );
                                 frames = Some(f);
                             }
                             Err(e) => crate::frames::log(&format!("cannot listen: {e}")),
@@ -1499,7 +1829,8 @@ impl App {
                         }
                     }
                     crate::plugin::command_for(plugin, session).and_then(|(program, args)| {
-                        let t = Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
+                        let t =
+                            Terminal::spawn(&program, &args, &envs, scrollback, log, ctx.clone())?;
                         if let (Some(f), Some(pid)) = (frames, t.pid()) {
                             crate::frames::register(pid, f);
                         }
@@ -1819,6 +2150,26 @@ impl App {
         self.add_tab(session, content);
     }
 
+    /// Opens the Modern Hub tab, or goes to it when it is open already.
+    pub fn open_hub(&mut self) {
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| matches!(t.content, Content::Hub))
+        {
+            self.active = i;
+            return;
+        }
+        let session = Session {
+            name: "Sessions Hub".into(),
+            protocol: "hub".into(),
+            ..Default::default()
+        };
+        self.hub.grid = self.settings.hub.default_grid;
+        self.add_tab(session, Content::Hub);
+        self.focus_terminal = false;
+    }
+
     /// Opens the Dashboard tab, or goes to it when it is open already.
     pub fn open_dashboard(&mut self) {
         if let Some(i) = self
@@ -1897,6 +2248,9 @@ impl App {
         let locked = match &action {
             Action::Connect(sessions) => self.needs_unlock(sessions.iter()),
             Action::Files(session) => self.needs_unlock(std::iter::once(session)),
+            Action::SendSudo => {
+                self.keepass.is_none() && !self.settings.keepass_database.is_empty()
+            }
             Action::Reconnect => {
                 self.needs_unlock(self.tabs.get(self.active).map(|t| &t.session).into_iter())
             }
@@ -2082,6 +2436,26 @@ impl App {
             Action::LocalTerminal => self.connect(local_session(), ctx),
             Action::Pane(cmd) => self.pane_command(cmd, ctx),
             Action::Dashboard => self.open_dashboard(),
+            Action::Status => {
+                if let Some(id) = self.tabs.get(self.active).map(|t| t.id) {
+                    self.status.toggle(&mut self.settings.status, id);
+                    self.save_settings();
+                }
+            }
+            Action::StatusSaved => self.save_settings(),
+            Action::StatusRefresh => self.status.restart(),
+            Action::Hub => {
+                if self.settings.hub.enabled {
+                    let open = self
+                        .tabs
+                        .get(self.active)
+                        .map(|t| (t.id, matches!(t.content, Content::Hub)));
+                    match open {
+                        Some((id, true)) => self.close_tab(id),
+                        _ => self.open_hub(),
+                    }
+                }
+            }
             Action::QuickConnect => {
                 self.dialog = Some(Dialog::QuickConnect {
                     target: String::new(),
@@ -2323,6 +2697,22 @@ impl App {
                     self.save();
                 }
             }
+            Action::SetTerm(term) => {
+                let Some(tab) = self.tabs.get_mut(self.active) else {
+                    return;
+                };
+                tab.session.term_type = term.clone();
+                let (name, folder) = (tab.session.name.clone(), tab.session.folder.clone());
+                if let Some(s) = self
+                    .store
+                    .sessions
+                    .iter_mut()
+                    .find(|s| s.name == name && s.folder == folder)
+                {
+                    s.term_type = term;
+                    self.save();
+                }
+            }
             Action::GraphMinutes(m) => {
                 self.settings.sftp_graph_minutes = m.clamp(1, 720);
                 crate::transfer::set_graph_minutes(self.settings.sftp_graph_minutes);
@@ -2363,6 +2753,7 @@ impl App {
                     ctx.copy_text(terminal.connection_log());
                 }
             }
+            Action::SendSudo => self.send_sudo(),
             Action::Reconnect => {
                 let Some(tab) = self.tabs.get(self.active) else {
                     return;
@@ -2390,7 +2781,7 @@ impl App {
                 }
                 let content = match tab.content {
                     Content::Shell { .. } | Content::Split(_) => Some(self.shell(&session, ctx)),
-                    Content::Files(_) | Content::Dashboard => None,
+                    Content::Files(_) | Content::Dashboard | Content::Hub => None,
                 };
                 if let Some(content) = content
                     && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
@@ -2838,6 +3229,7 @@ impl App {
                     "Disconnect" => "Stop",
                     "Open SFTP" => "Folder",
                     "Lock (Ctrl+Shift+L)" => "Lock",
+                    "Modern Hub" => "Hub",
                     "Global Options" => "Settings",
                     "Key generator" => "Key",
                     _ => "",
@@ -2992,18 +3384,6 @@ impl App {
             {
                 actions.push(Action::Files(session));
             }
-            // The drawn padlock is the line icon; other styles have a picture.
-            let lock_tip = "Lock (Ctrl+Shift+L)";
-            let locked = if !crate::iconset::is_plain(&icons.style)
-                || icons.map.contains_key("Lock xTemir")
-            {
-                tool(ui, "🔒", amber, size, lock_tip, self.vault.is_some())
-            } else {
-                lock_button(ui, size * 0.8 + 4.0, amber, lock_tip, self.vault.is_some())
-            };
-            if locked {
-                actions.push(Action::Lock);
-            }
             if tool(ui, "🔑", gray, size, "Key generator", true) {
                 actions.push(Action::Options(Page::Tools));
             }
@@ -3011,268 +3391,39 @@ impl App {
                 actions.push(Action::Options(Page::Credentials));
             }
             ui.add_space(8.0);
-            self.host_box(ui, actions);
-            // The state of the connection of this tab, top right.
-            if let Some(tab) = self.tabs.get(self.active)
-                && !matches!(tab.content, Content::Files(_) | Content::Dashboard)
-                && !tab.session.is_local()
-            {
-                let phase = tab.phase();
-                let host = if tab.session.is_serial() {
-                    tab.session.serial_port.clone()
-                } else {
-                    format!("{}@{}", tab.session.user, tab.session.host)
-                        .trim_start_matches('@')
-                        .to_string()
-                };
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let edge = ui.visuals().widgets.noninteractive.bg_stroke.color;
-                    if ui
-                        .add_enabled(
-                            phase.can_reconnect(),
-                            egui::Button::new(crate::lang::tr("Reconnect"))
-                                .stroke(egui::Stroke::new(1.0, edge))
-                                .corner_radius(6.0)
-                                .min_size(egui::vec2(0.0, 28.0)),
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::Reconnect);
-                    }
-                    crate::menu::chip_detail(
-                        ui,
-                        phase.color(),
-                        &crate::lang::tr(phase.label()),
-                        &host,
-                    );
-                });
-            }
-        });
-    }
-
-    /// Tagged KeePass entries that fit what was typed in "Enter host".
-    fn suggestions(&self) -> Vec<Session> {
-        let typed = self.quick_host.trim();
-        if typed.is_empty() {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        // Saved sessions and recent connections that fit what was typed.
-        {
-            let needle = typed.rsplit_once('@').map_or(typed, |(_, h)| h);
-            let needle = needle.split(':').next().unwrap_or(needle).to_lowercase();
-            for session in &self.store.sessions {
-                let hay =
-                    format!("{} {} {}", session.name, session.host, session.user).to_lowercase();
-                if session.is_ssh() && hay.contains(&needle) {
-                    out.push(session.clone());
-                }
-                if out.len() >= 5 {
-                    break;
-                }
-            }
-            for text in &self.settings.quick_history {
-                if text.to_lowercase().contains(&needle)
-                    && let Some(session) = ssh::parse_target(text)
-                    && !out
-                        .iter()
-                        .any(|o| o.host == session.host && o.user == session.user)
+            // The Sessions Hub, the server status and the lock sit at the right
+            // end, in this order from the left (added right to left).
+            let hub_open = self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| matches!(t.content, Content::Hub));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // The drawn padlock is the line icon; other styles have a picture.
+                let lock_tip = "Lock (Ctrl+Shift+L)";
+                let locked = if !crate::iconset::is_plain(&icons.style)
+                    || icons.map.contains_key("Lock xTemir")
                 {
-                    out.push(session);
-                }
-                if out.len() >= 8 {
-                    break;
-                }
-            }
-        }
-        let Some(keepass) = &self.keepass else {
-            return out;
-        };
-        let tag = self.settings.keepass_tag.trim();
-        if tag.is_empty() {
-            return out;
-        }
-        // "user@host:port" narrows by the host part.
-        let needle = typed.rsplit_once('@').map_or(typed, |(_, h)| h);
-        let needle = needle.split(':').next().unwrap_or(needle).to_lowercase();
-        let typed_user = typed.rsplit_once('@').map_or("", |(u, _)| u);
-        for entry in keepass.entries() {
-            if !entry.has_tag(tag) {
-                continue;
-            }
-            let Some((host, port)) = entry.target() else {
-                continue;
-            };
-            let hay = format!("{} {host} {}", entry.title, entry.user).to_lowercase();
-            if !needle.is_empty() && !hay.contains(&needle) {
-                continue;
-            }
-            out.push(Session {
-                name: if entry.title.is_empty() {
-                    host.clone()
+                    tool(ui, "🔒", amber, size, lock_tip, self.vault.is_some())
                 } else {
-                    entry.title.clone()
-                },
-                host,
-                port,
-                user: if typed_user.is_empty() {
-                    entry.user.clone()
-                } else {
-                    typed_user.to_string()
-                },
-                keepass_entry: entry.id.clone(),
-                ..Default::default()
-            });
-            if out.len() >= 12 {
-                break;
-            }
-        }
-        out
-    }
-
-    /// The "Enter host" box with a list of tagged hosts below it.
-    fn host_box(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let ctx = ui.ctx().clone();
-        let hovered_list = self
-            .quick_rect
-            .zip(ctx.pointer_interact_pos())
-            .is_some_and(|(r, p)| r.contains(p));
-        let matches = self.suggestions();
-        let had_focus = ui.memory(|m| m.has_focus(self.host_id));
-        let showing = (had_focus || hovered_list) && !matches.is_empty();
-        if showing && had_focus {
-            let count = matches.len();
-            let (down, up) = ctx.input_mut(|i| {
-                (
-                    i.consume_key(Modifiers::NONE, Key::ArrowDown),
-                    i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                )
-            });
-            if down {
-                self.quick_sel = Some(self.quick_sel.map_or(0, |i| (i + 1).min(count - 1)));
-            }
-            if up {
-                self.quick_sel = self.quick_sel.and_then(|i| i.checked_sub(1));
-            }
-        }
-        let host = ui
-            .scope(|ui| {
-                let v = ui.visuals_mut();
-                let edge = v.widgets.noninteractive.bg_stroke.color;
-                for w in [&mut v.widgets.inactive, &mut v.widgets.hovered] {
-                    w.corner_radius = egui::CornerRadius::same(6);
-                    w.bg_stroke = egui::Stroke::new(1.0, edge);
+                    lock_button(ui, size * 0.8 + 4.0, amber, lock_tip, self.vault.is_some())
+                };
+                if locked {
+                    actions.push(Action::Lock);
                 }
-                v.extreme_bg_color = v.extreme_bg_color.gamma_multiply(0.85);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.quick_host)
-                        .id(self.host_id)
-                        .hint_text("Enter host: [user@]host[:port]")
-                        .margin(egui::vec2(10.0, 6.0))
-                        .min_size(egui::vec2(0.0, 28.0))
-                        .desired_width(250.0),
-                )
-            })
-            .inner;
-        if host.changed() {
-            self.quick_sel = None;
-        }
-        let mut chosen = None;
-        if showing {
-            let area = egui::Area::new(self.suggest_id)
-                .order(egui::Order::Foreground)
-                .fixed_pos(host.rect.left_bottom() + egui::vec2(0.0, 2.0))
-                .show(&ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(host.rect.width().max(300.0));
-                        let mut shown_kind = None;
-                        for (i, session) in matches.iter().enumerate() {
-                            let kind = if !session.keepass_entry.is_empty() {
-                                "Tagged hosts"
-                            } else if self
-                                .store
-                                .sessions
-                                .iter()
-                                .any(|o| o.host == session.host && o.name == session.name)
-                            {
-                                "Saved sessions"
-                            } else {
-                                "Recent"
-                            };
-                            if shown_kind != Some(kind) {
-                                crate::menu::section_label(ui, kind);
-                                shown_kind = Some(kind);
-                            }
-                            let user = if session.user.is_empty() {
-                                String::new()
-                            } else {
-                                format!("{}@", session.user)
-                            };
-                            let port = if session.port == 22 {
-                                String::new()
-                            } else {
-                                format!(":{}", session.port)
-                            };
-                            let text = format!("{}    {user}{}{port}", session.name, session.host);
-                            let row = ui.selectable_label(self.quick_sel == Some(i), text);
-                            if row.clicked() {
-                                chosen = Some(i);
-                            }
-                        }
-                    });
-                });
-            self.quick_rect = Some(area.response.rect);
-        } else {
-            self.quick_rect = None;
-        }
-        let mut remember: Option<(String, Session)> = None;
-        if host.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-            if let Some(i) = self.quick_sel.filter(|&i| i < matches.len()) {
-                chosen = Some(i);
-            } else {
-                let text = std::mem::take(&mut self.quick_host);
-                match ssh::parse_target(&text).filter(|s| ssh::args(s).is_ok()) {
-                    Some(mut session) => {
-                        // A single tagged host that fits exactly is used as is.
-                        if let [only] = matches.as_slice()
-                            && only.host.eq_ignore_ascii_case(&session.host)
-                        {
-                            session.keepass_entry.clone_from(&only.keepass_entry);
-                            if session.user.is_empty() {
-                                session.user.clone_from(&only.user);
-                            }
-                            session.name.clone_from(&only.name);
-                        }
-                        remember = Some((text.clone(), session.clone()));
-                        actions.push(Action::Connect(vec![session]));
+                if self.settings.status.enabled {
+                    let id = self.tabs.get(self.active).map(|t| t.id);
+                    let on = id.is_some_and(|id| self.status.visible(&self.settings.status, id));
+                    if crate::status::button(ui, size * 0.8 + 4.0, green, "Server status", on) {
+                        actions.push(Action::Status);
                     }
-                    None if text.trim().is_empty() => {}
-                    None => self.dialog = Some(Dialog::Message(format!("Invalid host: {text}"))),
                 }
-            }
-        }
-        if let Some((text, session)) = remember {
-            self.quick_used(&text, &session);
-        }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) && had_focus {
-            self.quick_sel = None;
-        }
-        if let Some(i) = chosen
-            && let Some(session) = matches.into_iter().nth(i)
-        {
-            self.quick_host.clear();
-            self.quick_sel = None;
-            actions.push(Action::Connect(vec![session]));
-        }
-        if self.keepass.is_none()
-            && !self.settings.keepass_database.is_empty()
-            && !self.quick_host.trim().is_empty()
-            && had_focus
-        {
-            host.on_hover_text(crate::lang::tr(
-                "Unlock KeePass (Options) to see tagged hosts here.",
-            ));
-        }
+                if self.settings.hub.enabled
+                    && hub_button(ui, size * 0.8 + 4.0, sky, "Modern Hub", true, hub_open)
+                {
+                    actions.push(Action::Hub);
+                }
+            });
+        });
     }
 
     /// The names of the tabs. Tabs of one session get 1, 2, 3, ... after the name.
@@ -3566,6 +3717,25 @@ impl App {
         let ids: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
         let default_tab = crate::tabcolor::parse(&self.settings.tab_color);
         let size = self.settings.tab_size.clamp(0.7, 1.8);
+        let tb = self.settings.tabbar.clone();
+        let on = tb.enabled;
+        let tt = self.tab_theme.clone();
+        let accent = crate::tabcolor::parse(&tb.accent).unwrap_or(tt.accent);
+        let protos: Vec<String> = self
+            .tabs
+            .iter()
+            .map(|t| {
+                if matches!(t.content, Content::Dashboard) {
+                    return String::new();
+                }
+                let label = self
+                    .plugins
+                    .iter()
+                    .find(|p| p.manifest.protocol == t.session.protocol)
+                    .map(|p| p.label().to_string());
+                crate::tabstyle::proto_label(&t.session, label.as_deref())
+            })
+            .collect();
         let colors: Vec<Option<Color32>> = self
             .tabs
             .iter()
@@ -3615,25 +3785,57 @@ impl App {
                         f.size *= size;
                     }
                 }
-                let pad_y = (4.0 * size).round() as i8;
+                let pad_f = if on { tb.pad_factor() } else { 1.0 };
+                let pad_y = (4.0 * size * pad_f).round() as i8;
                 let pad_x = (9.0 * size).round() as i8;
                 let visuals = ui.visuals().clone();
-                let radius = match side {
-                    Side::Top => egui::CornerRadius {
-                        nw: 9,
-                        ne: 9,
-                        sw: 0,
-                        se: 0,
-                    },
-                    Side::Bottom => egui::CornerRadius {
-                        nw: 0,
-                        ne: 0,
-                        sw: 9,
-                        se: 9,
-                    },
-                    Side::Left | Side::Right => egui::CornerRadius::same(8),
+                let r = tt.radius.round().clamp(0.0, 20.0) as u8;
+                let radius = if on {
+                    use crate::tabstyle::Look;
+                    let top_only = |n: u8| match side {
+                        Side::Top => egui::CornerRadius {
+                            nw: n,
+                            ne: n,
+                            sw: 0,
+                            se: 0,
+                        },
+                        Side::Bottom => egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: n,
+                            se: n,
+                        },
+                        _ => egui::CornerRadius::same(n),
+                    };
+                    match tb.look {
+                        Look::Pill => {
+                            egui::CornerRadius::same((12.0 * size).round().min(40.0) as u8)
+                        }
+                        Look::Underline => egui::CornerRadius::ZERO,
+                        Look::Chrome => top_only(9),
+                        Look::Compact => egui::CornerRadius::same(r.min(5)),
+                        Look::Boxed => egui::CornerRadius::same(r),
+                    }
+                } else {
+                    match side {
+                        Side::Top => egui::CornerRadius {
+                            nw: 9,
+                            ne: 9,
+                            sw: 0,
+                            se: 0,
+                        },
+                        Side::Bottom => egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: 9,
+                            se: 9,
+                        },
+                        Side::Left | Side::Right => egui::CornerRadius::same(8),
+                    }
                 };
                 let full = ui.available_width();
+                let fixed_w = on && tb.width == crate::tabstyle::Width::Fixed;
+                let ranged = on && tb.width == crate::tabstyle::Width::Range;
                 for (i, tab) in self.tabs.iter().enumerate() {
                     let current = i == self.active;
                     let color = colors[i];
@@ -3654,14 +3856,67 @@ impl App {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 if vertical {
                                     ui.set_width(ui.available_width());
+                                } else if fixed_w {
+                                    ui.set_width(
+                                        (tb.fixed_width - 2.0 * f32::from(pad_x)).max(60.0),
+                                    );
+                                } else if ranged {
+                                    ui.set_min_width(
+                                        (tb.min_width - 2.0 * f32::from(pad_x)).max(40.0),
+                                    );
                                 }
+                                // Whether the pointer is over this tab (as of the last frame).
+                                let rect_id = egui::Id::unique(("tab rect", tab.id));
+                                let over = ui
+                                    .data(|d| d.get_temp::<egui::Rect>(rect_id))
+                                    .zip(ui.input(|i| i.pointer.hover_pos()))
+                                    .is_some_and(|(r, p)| r.contains(p));
+                                let hide_close = on
+                                    && tb.close == crate::tabstyle::Close::Hover
+                                    && !(current || over);
+                                let close_left = on && tb.close == crate::tabstyle::Close::Left;
+                                let close_fn = |ui: &mut egui::Ui| -> egui::Response {
+                                    if hide_close {
+                                        return ui
+                                            .allocate_exact_size(
+                                                egui::vec2(12.0 * size, 16.0 * size),
+                                                Sense::click(),
+                                            )
+                                            .1;
+                                    }
+                                    ui.add(
+                                        egui::Button::new(
+                                            egui::RichText::new("×").size(14.0 * size),
+                                        )
+                                        .frame(false)
+                                        .small(),
+                                    )
+                                };
+                                let mut left_close = None;
+                                if close_left {
+                                    left_close = Some(close_fn(ui));
+                                }
+                                let proto_dot = on && tb.proto == crate::tabstyle::Proto::Dot;
                                 let (dot, _) = ui.allocate_exact_size(
-                                    egui::vec2(8.0, 16.0 * size),
+                                    egui::vec2(
+                                        if on && !tb.host_dot && !proto_dot && transfer.is_none() {
+                                            0.0
+                                        } else {
+                                            8.0
+                                        },
+                                        16.0 * size,
+                                    ),
                                     Sense::hover(),
                                 );
                                 if let Some(done) = transfer {
                                     transfer_ring(ui, dot.center(), done);
-                                } else {
+                                } else if proto_dot && !protos[i].is_empty() {
+                                    ui.painter().circle_filled(
+                                        dot.center(),
+                                        3.5,
+                                        tt.proto_color(&protos[i]),
+                                    );
+                                } else if !on || tb.host_dot {
                                     ui.painter().circle_filled(
                                         dot.center(),
                                         3.5,
@@ -3709,12 +3964,22 @@ impl App {
                                 }
                                 let max = if vertical {
                                     (((full - 60.0) / 7.5) as usize).max(6)
+                                } else if ranged {
+                                    (((tb.max_width - 60.0) / 7.5) as usize).max(6)
+                                } else if fixed_w {
+                                    (((tb.fixed_width - 70.0) / 7.5) as usize).max(6)
                                 } else {
                                     24
                                 };
                                 let mut text = egui::RichText::new(shorten(&labels[i], max));
                                 if let Some(fill) = rest_fill {
                                     text = text.color(crate::tabcolor::text_on(fill));
+                                    if current {
+                                        text = text.strong();
+                                    }
+                                } else if on {
+                                    text =
+                                        text.color(if current || over { tt.text } else { tt.dim });
                                     if current {
                                         text = text.strong();
                                     }
@@ -3727,6 +3992,17 @@ impl App {
                                 if self.settings.tag_cfg.tab_show {
                                     for tag in tab.session.tag_list() {
                                         if !crate::config::tag_def(&tag).map_or(true, |d| d.on_tab)
+                                        {
+                                            continue;
+                                        }
+                                        // With the tab bar module on, the alert tag
+                                        // (PROD) is drawn once, by its own setting.
+                                        if on
+                                            && alerts[i].is_some()
+                                            && tab
+                                                .session
+                                                .alert_tag()
+                                                .is_some_and(|a| a.name.eq_ignore_ascii_case(&tag))
                                         {
                                             continue;
                                         }
@@ -3789,18 +4065,79 @@ impl App {
                                             .color(crate::menu::ACCENT),
                                     );
                                 }
-                                let close_button =
-                                    egui::Button::new(egui::RichText::new("×").size(14.0 * size))
-                                        .frame(false)
-                                        .small();
-                                let close = if vertical {
+                                if on {
+                                    let chip =
+                                        |ui: &mut egui::Ui, text: &str, c: Color32, solid: bool| {
+                                            let fill =
+                                                if solid { c } else { c.gamma_multiply(0.22) };
+                                            let ink = if solid {
+                                                Color32::from_rgb(0xff, 0xf3, 0xee)
+                                            } else {
+                                                c
+                                            };
+                                            egui::Frame::new()
+                                                .fill(fill)
+                                                .corner_radius(4.0)
+                                                .inner_margin(egui::Margin::symmetric(5, 1))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(text)
+                                                            .size(8.5 * size.max(0.9))
+                                                            .strong()
+                                                            .color(ink),
+                                                    );
+                                                });
+                                        };
+                                    if alerts[i].is_some() {
+                                        match tb.prod {
+                                            crate::tabstyle::Prod::Chip => {
+                                                let name = tab.session.alert_tag().map_or_else(
+                                                    || "PROD".to_string(),
+                                                    |t| t.name.to_uppercase(),
+                                                );
+                                                chip(ui, &name, tt.prod, true);
+                                            }
+                                            crate::tabstyle::Prod::Dot => {
+                                                let (r, _) = ui.allocate_exact_size(
+                                                    egui::vec2(8.0, 16.0 * size),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter().circle_filled(
+                                                    r.center(),
+                                                    3.5,
+                                                    tt.prod,
+                                                );
+                                            }
+                                            crate::tabstyle::Prod::Off => {}
+                                        }
+                                    }
+                                    if !protos[i].is_empty() {
+                                        let c = tt.proto_color(&protos[i]);
+                                        match tb.proto {
+                                            crate::tabstyle::Proto::Text => {
+                                                ui.label(
+                                                    egui::RichText::new(format!("• {}", protos[i]))
+                                                        .size(11.0 * size)
+                                                        .color(tt.dim),
+                                                );
+                                            }
+                                            crate::tabstyle::Proto::Badge => {
+                                                chip(ui, &protos[i].to_uppercase(), c, false);
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                let close = if let Some(left) = left_close {
+                                    left
+                                } else if vertical || fixed_w {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| ui.add(close_button),
+                                        |ui| close_fn(ui),
                                     )
                                     .inner
                                 } else {
-                                    ui.add(close_button)
+                                    close_fn(ui)
                                 };
                                 (title, close)
                             })
@@ -3826,6 +4163,17 @@ impl App {
                         let base = visuals.panel_fill;
                         let mix = alpha as f32 / 255.0;
                         base.lerp_to_gamma(c, mix)
+                    } else if on {
+                        use crate::tabstyle::Look;
+                        if current {
+                            tt.active
+                        } else if hovered {
+                            tt.hover
+                        } else if tb.look == Look::Boxed {
+                            tt.tab
+                        } else {
+                            Color32::TRANSPARENT
+                        }
                     } else if current {
                         visuals.panel_fill
                     } else if hovered {
@@ -3833,9 +4181,10 @@ impl App {
                     } else {
                         visuals.faint_bg_color
                     };
+                    ui.data_mut(|d| d.insert_temp(egui::Id::unique(("tab rect", tab.id)), rect));
                     ui.painter()
                         .set(back, egui::Shape::rect_filled(rect, radius, fill));
-                    if current || hovered {
+                    if (current || hovered) && !on {
                         theme::sheen(ui, rect, 9.0);
                     }
                     if let Some(c) = color {
@@ -3876,7 +4225,47 @@ impl App {
                             rect.right_bottom(),
                         ),
                     };
-                    if let Some(c) = alerts[i] {
+                    if on && alerts[i].is_none() {
+                        use crate::tabstyle::Look;
+                        let vline = |inset: f32, w: f32| {
+                            egui::Rect::from_min_max(
+                                egui::pos2(rect.left() + inset, rect.bottom() - w),
+                                egui::pos2(rect.right() - inset, rect.bottom()),
+                            )
+                        };
+                        match tb.look {
+                            Look::Pill if current => {
+                                ui.painter().rect_filled(vline(14.0, 2.0), 1.0, accent);
+                            }
+                            Look::Underline if current => {
+                                ui.painter().rect_filled(vline(0.0, 3.0), 0.0, accent);
+                            }
+                            Look::Underline if hovered => {
+                                ui.painter().rect_filled(vline(0.0, 2.0), 0.0, tt.border);
+                            }
+                            Look::Boxed => {
+                                ui.painter().rect_stroke(
+                                    rect.shrink(0.5),
+                                    radius,
+                                    egui::Stroke::new(
+                                        if current { 1.5 } else { 1.0 },
+                                        if current { accent } else { tt.border },
+                                    ),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            _ => {}
+                        }
+                    } else if on {
+                        // PROD tab: its red line is kept.
+                        if let Some(c) = alerts[i] {
+                            let line = egui::Rect::from_min_max(
+                                egui::pos2(rect.left(), rect.bottom() - 2.0),
+                                rect.right_bottom(),
+                            );
+                            ui.painter().rect_filled(line, 0.0, c);
+                        }
+                    } else if let Some(c) = alerts[i] {
                         // A red line under the tab, down the strip.
                         let line = egui::Rect::from_min_max(
                             egui::pos2(rect.left(), rect.bottom() - 2.0),
@@ -4215,10 +4604,10 @@ impl App {
             || self
                 .tabs
                 .get(self.active)
-                .is_some_and(|t| !matches!(t.content, Content::Dashboard))
+                .is_some_and(|t| !matches!(t.content, Content::Dashboard | Content::Hub))
     }
 
-    fn status_bar(&self, ui: &mut egui::Ui) {
+    fn status_bar(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             let Some(tab) = self.tabs.get(self.active) else {
                 return;
@@ -4230,11 +4619,19 @@ impl App {
                 );
                 return;
             }
-            if matches!(tab.content, Content::Dashboard) {
+            if matches!(tab.content, Content::Dashboard | Content::Hub) {
                 return;
             }
             let s = &tab.session;
             let at = if s.user.is_empty() { "" } else { "@" };
+            if !s.is_local() {
+                // Connection state: green connected, yellow connecting, red lost.
+                let phase = tab.phase();
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, phase.dot_color());
+                resp.on_hover_text(crate::lang::tr(phase.label()));
+            }
             if s.is_local() {
                 ui.label(crate::lang::tr("Local terminal"));
             } else if s.is_serial() {
@@ -4299,7 +4696,19 @@ impl App {
             if transfer.is_some() || terminal.is_some() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(size) = terminal {
-                        ui.label(self.term_type_of(Some(&tab.session)));
+                        let current = self.term_type_of(Some(&tab.session));
+                        ui.menu_button(current.clone(), |ui| {
+                            for t in crate::config::TERM_TYPES {
+                                if ui.selectable_label(current == *t, *t).clicked() {
+                                    actions.push(Action::SetTerm(t.to_string()));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(crate::lang::tr(
+                            "Terminal type (TERM); applies on the next connect or Reconnect",
+                        ));
                         ui.separator();
                         ui.label(format!("{} Rows, {} Cols", size.rows, size.cols));
                     }
@@ -4325,49 +4734,8 @@ impl App {
         });
     }
 
-    /// The title bar of the Session Manager with its pin and close buttons.
-    fn manager_title(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(crate::lang::tr("Sessions"))
-                    .size(15.0)
-                    .strong(),
-            );
-            if self.settings.sessions_look.show_total {
-                egui::Frame::new()
-                    .fill(ui.visuals().faint_bg_color)
-                    .corner_radius(9.0)
-                    .inner_margin(egui::Margin::symmetric(7, 1))
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(self.store.sessions.len().to_string())
-                                .small()
-                                .color(ui.visuals().weak_text_color()),
-                        );
-                    });
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
-                let resp = resp.on_hover_text(crate::lang::tr("Hide the Session Manager"));
-                let c = if resp.hovered() {
-                    ui.visuals().strong_text_color()
-                } else {
-                    ui.visuals().weak_text_color()
-                };
-                for dx in [-3.0, 3.0] {
-                    Self::chevron(ui, r.center() + egui::vec2(dx, 0.0), true, c);
-                }
-                if resp.clicked() {
-                    self.settings.sidebar_pinned = false;
-                    self.save_settings();
-                }
-            });
-        });
-        ui.add_space(4.0);
-    }
-
     /// Paints a chevron pointing left or right.
-    fn chevron(ui: &egui::Ui, center: egui::Pos2, left: bool, color: Color32) {
+    pub(crate) fn chevron(ui: &egui::Ui, center: egui::Pos2, left: bool, color: Color32) {
         let d = if left { -1.0 } else { 1.0 };
         let points = vec![
             center + egui::vec2(-2.0 * d, -4.0),
@@ -4376,40 +4744,6 @@ impl App {
         ];
         ui.painter()
             .add(egui::Shape::line(points, egui::Stroke::new(1.6, color)));
-    }
-
-    /// The thin strip at the inner edge of the Session Manager: a click folds
-    /// it to the narrow rail.
-    fn manager_handle(&mut self, ui: &mut egui::Ui) {
-        let rect = ui.max_rect();
-        let response = ui
-            .interact(rect, ui.scope_id().with("handle"), Sense::click())
-            .on_hover_text(crate::lang::tr("Hide the Session Manager"));
-        let visuals = ui.visuals();
-        let hovered = response.hovered();
-        if hovered {
-            ui.painter()
-                .rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
-        }
-        let color = if hovered {
-            visuals.strong_text_color()
-        } else {
-            visuals.weak_text_color().gamma_multiply(0.7)
-        };
-        // A grip in the middle, with an arrow towards the edge it folds to.
-        let mid = rect.center();
-        let grip = egui::Rect::from_center_size(mid, egui::vec2(3.0, 36.0));
-        ui.painter()
-            .rect_filled(grip, 1.5, color.gamma_multiply(0.6));
-        if hovered {
-            let arrow = mid + egui::vec2(0.0, -30.0);
-            Self::chevron(ui, arrow, !self.settings.manager_right, color);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.clicked() {
-            self.settings.sidebar_pinned = false;
-            self.save_settings();
-        }
     }
 
     /// The narrow strip that stands for a folded Session Manager: a click
@@ -4538,6 +4872,10 @@ impl App {
             self.dashboard(ui, actions);
             return;
         }
+        if matches!(tab.content, Content::Hub) {
+            self.hub(ui, actions);
+            return;
+        }
         let id = tab.id;
         let mut menu = None;
         // A band above the terminal of a coloured session: which one it is.
@@ -4656,6 +4994,34 @@ impl App {
         }
         if unlock {
             tab.typing_ok = true;
+        }
+        // Server status banner, above the terminal of a connected SSH tab.
+        if is_shell
+            && tab.session.is_ssh()
+            && self.status.visible(&self.settings.status, id)
+            && tab.session.gateway.is_empty()
+        {
+            let detail = menu_detail(&tab.session);
+            let title = tab.title();
+            let out = crate::status::banner(
+                ui,
+                &mut self.status,
+                &mut self.settings.status,
+                &title,
+                &detail,
+            );
+            if out.close {
+                self.status.close(id);
+            }
+            if out.changed {
+                actions.push(Action::StatusSaved);
+            }
+            if out.refresh {
+                actions.push(Action::StatusRefresh);
+            }
+            if out.options {
+                actions.push(Action::Options(Page::Status));
+            }
         }
         let blocked = blocked || locked && !unlock;
         match &mut tab.content {
@@ -4811,11 +5177,64 @@ impl App {
                     None => {}
                 }
             }
-            Content::Dashboard => {}
+            Content::Dashboard | Content::Hub => {}
         }
         // The colour of the session frames its terminal.
         if shell && let Some(color) = crate::tabcolor::tab_color(&style) {
             theme::paint_terminal_frame(ui, ui.max_rect(), color);
+        }
+        // A password prompt of sudo, su or doas: a banner offers the KeePass password.
+        if let Content::Shell {
+            terminal: Ok(t), ..
+        } = &tab.content
+            && tab.session.is_ssh()
+            && t.exit_code().is_none()
+            && !tab.session.keepass_entry.is_empty()
+            && crate::escalate::is_prompt(
+                &tab.session.escalation,
+                &tab.session.escalation_prompt,
+                &t.cursor_line(),
+            )
+        {
+            let key = egui::Id::unique(("escalation closed", id));
+            let row = t.cursor_row();
+            let closed = ui.data(|d| d.get_temp::<i64>(key)) == Some(row);
+            if !closed {
+                let area = ui.max_rect();
+                let (mut ask, mut close) = (false, false);
+                egui::Area::new(ui.make_persistent_id(("escalation banner", id)))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(egui::pos2(area.left() + 14.0, area.top() + 8.0))
+                    .show(ui.ctx(), |ui| {
+                        let fill = ui.visuals().window_fill;
+                        let full = (area.width() - 28.0 - 26.0).max(200.0);
+                        theme::card(
+                            ui,
+                            Some(egui::Color32::from_rgb(0xe0, 0xa4, 0x58)),
+                            fill,
+                            true,
+                            egui::Margin::symmetric(12, 8),
+                            |ui| {
+                                ui.set_min_width(full);
+                                ui.horizontal(|ui| {
+                                    ui.label(crate::lang::tr(
+                                        "A password is asked. Enter it from KeePass?",
+                                    ));
+                                    ask = crate::menu::tool_button(ui, "", "Enter", true, false)
+                                        .clicked();
+                                    close = crate::menu::tool_button(ui, "", "Close", true, false)
+                                        .clicked();
+                                });
+                            },
+                        );
+                    });
+                if ask {
+                    actions.push(Action::SendSudo);
+                }
+                if close {
+                    ui.data_mut(|d| d.insert_temp(key, row));
+                }
+            }
         }
         // A cut connection: a banner at the bottom of the terminal says so.
         let lost = matches!(&tab.content, Content::Shell { terminal: Ok(t), .. }
@@ -4977,6 +5396,7 @@ impl App {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
+            Some(view::Menu::Sudo) => actions.push(Action::SendSudo),
             Some(view::Menu::Reconnect) => actions.push(Action::Reconnect),
             Some(view::Menu::Log) => actions.push(Action::ShowLog(id)),
             Some(view::Menu::Color) => actions.push(Action::SetColor(ColorTarget::Tab(id))),
@@ -5057,33 +5477,21 @@ impl App {
         };
         let mut open = false;
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() / 3.0);
-                ui.heading(crate::lang::tr("xTemir is locked"));
-                ui.label(crate::lang::tr(
-                    "Your connections are still running. Enter the master password.",
-                ));
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut *lock.password)
-                        .password(true)
-                        .desired_width(260.0),
-                );
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if ui.memory(|m| m.focused().is_none()) && !enter {
-                    field.request_focus();
+            let submit = lock_card(
+                ui,
+                &crate::lang::tr("Your connections are still running. Enter the master password."),
+                &mut lock.password,
+                &mut lock.reveal,
+                &lock.error,
+            );
+            if submit {
+                if vault.matches(&lock.password) {
+                    open = true;
+                } else {
+                    lock.error = crate::lang::tr("The password is wrong.");
+                    lock.password = Zeroizing::default();
                 }
-                if !lock.error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, &lock.error);
-                }
-                if ui.button(crate::lang::tr("Unlock")).clicked() || enter {
-                    if vault.matches(&lock.password) {
-                        open = true;
-                    } else {
-                        lock.error = "The password is wrong.".into();
-                        lock.password = Zeroizing::default();
-                    }
-                }
-            });
+            }
         });
         if open {
             crate::audit::log("screen unlocked", "");
@@ -5099,32 +5507,22 @@ impl App {
         };
         let mut unlocked = None;
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() / 3.0);
-                ui.heading(crate::lang::tr("xTemir is locked"));
-                ui.label(crate::lang::tr("Enter the master password."));
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut *locked.password)
-                        .password(true)
-                        .desired_width(260.0),
-                );
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if ui.memory(|m| m.focused().is_none()) && !enter {
-                    field.request_focus();
-                }
-                if !locked.error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, &locked.error);
-                }
-                if ui.button(crate::lang::tr("Unlock")).clicked() || enter {
-                    match Store::unlock(&locked.envelope, &locked.password) {
-                        Ok(result) => unlocked = Some(result),
-                        Err(e) => {
-                            locked.error = format!("{e}");
-                            locked.password = Zeroizing::default();
-                        }
+            let submit = lock_card(
+                ui,
+                &crate::lang::tr("Enter the master password."),
+                &mut locked.password,
+                &mut locked.reveal,
+                &locked.error,
+            );
+            if submit {
+                match Store::unlock(&locked.envelope, &locked.password) {
+                    Ok(result) => unlocked = Some(result),
+                    Err(e) => {
+                        locked.error = format!("{e}");
+                        locked.password = Zeroizing::default();
                     }
                 }
-            });
+            }
         });
         if let Some((store, vault)) = unlocked {
             let password = std::mem::take(&mut self.locked.as_mut().unwrap().password);
@@ -5336,6 +5734,7 @@ impl eframe::App for App {
         self.open_keepass_with_master();
         self.poll_update();
         self.poll_key_job();
+        self.save_typed_passwords();
         self.auto_reconnect(&ctx);
         self.anti_idle(&ctx);
         // A program left open for days looks again now and then.
@@ -5367,6 +5766,7 @@ impl eframe::App for App {
             self.settings.audit_max_mb,
         );
         self.tray_tick(&ctx);
+        self.status_tick(&ctx);
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quit_confirmed
             && self.tabs.iter().any(Tab::is_running)
@@ -5389,7 +5789,7 @@ impl eframe::App for App {
         // and the tool bar above stay.
         let rdp_full = crate::frames::take_full();
         if !rdp_full && self.status_bar_wanted() {
-            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &mut actions));
         }
         let right = self.settings.manager_right;
         let side_panel = |id: &str| {
@@ -5400,32 +5800,16 @@ impl eframe::App for App {
             }
         };
         if rdp_full {
-        } else if self.show_manager && self.settings.sidebar_pinned {
-            let visuals = ui.visuals().clone();
-            // A little apart from the panels around it.
-            let fill = visuals
-                .panel_fill
-                .lerp_to_gamma(visuals.faint_bg_color, 0.6);
-            let look = &self.settings.sessions_look;
-            side_panel(&format!("sessions{}", look.width_rev))
-                .resizable(true)
-                .default_size(look.width.clamp(200.0, 450.0))
-                .size_range(170.0..=480.0)
-                .frame(
-                    egui::Frame::new()
-                        .fill(fill)
-                        .inner_margin(egui::Margin::symmetric(10, 8)),
-                )
-                .show(ui, |ui| {
-                    self.manager_title(ui);
-                    self.manager(ui, &mut actions);
-                });
-            side_panel("sessions handle")
-                .exact_size(10.0)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(egui::Frame::new().fill(fill))
-                .show(ui, |ui| self.manager_handle(ui));
+        } else if !self.settings.sessions_enabled {
+        } else if self.show_manager
+            && (self.settings.sidebar_pinned
+                || (self.settings.hub.panel_open
+                    && self
+                        .tabs
+                        .get(self.active)
+                        .is_some_and(|t| matches!(t.content, Content::Hub))))
+        {
+            self.sessions_panel(ui, &mut actions);
         } else if self.show_manager {
             side_panel("rail")
                 .exact_size(30.0)
@@ -5435,7 +5819,11 @@ impl eframe::App for App {
         }
         if !self.tabs.is_empty() && !rdp_full {
             let side = self.settings.tab_bar;
-            let fill = ui.visuals().extreme_bg_color;
+            let fill = if self.settings.tabbar.enabled {
+                self.tab_theme.bar
+            } else {
+                ui.visuals().extreme_bg_color
+            };
             let frame = |left: i8, right: i8, top: i8, bottom: i8| {
                 egui::Frame::new().fill(fill).inner_margin(egui::Margin {
                     left,
@@ -5552,6 +5940,11 @@ fn outline_icon(p: &egui::Painter, c: egui::Pos2, tip: &str, color: Color32) {
         "Lock (Ctrl+Shift+L)" => {
             boxr(-6.0, -1.0, 6.0, 7.0, 2.0);
             p.circle_stroke(pt(0.0, -3.5), 3.5, st);
+        }
+        "Modern Hub" => {
+            for (x, y) in [(-7.0, -7.0), (1.0, -7.0), (-7.0, 1.0), (1.0, 1.0)] {
+                boxr(x, y, x + 6.0, y + 6.0, 1.5);
+            }
         }
         "Key generator" => {
             p.circle_stroke(pt(-4.5, 2.5), 3.5, st);
