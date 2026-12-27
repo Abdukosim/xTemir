@@ -970,10 +970,7 @@ fn page_about(ui: &mut egui::Ui, sessions: &str) {
                 let (icon, _) =
                     ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::hover());
                 if let Some(texture) = crate::about::logo(ui.ctx()) {
-                    ui.put(
-                        icon,
-                        egui::Image::new(&texture).fit_to_exact_size(icon.size()),
-                    );
+                    ui.put(icon, egui::Image::new(&texture).fit_to_exact_size(icon.size()));
                 }
                 ui.label(RichText::new("xTemir").size(22.0).strong());
                 let text = format!(
@@ -1237,10 +1234,7 @@ impl App {
             egui::Vec2::splat(18.0),
         );
         if let Some(texture) = crate::about::logo(ui.ctx()) {
-            ui.put(
-                logo,
-                egui::Image::new(&texture).fit_to_exact_size(logo.size()),
-            );
+            ui.put(logo, egui::Image::new(&texture).fit_to_exact_size(logo.size()));
         }
         ui.painter().text(
             bar.left_center() + egui::vec2(38.0, 0.0),

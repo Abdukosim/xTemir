@@ -405,12 +405,13 @@ fn lock_card(
     let text = v.text_color();
     let weak = v.weak_text_color();
     let accent = v.hyperlink_color;
-    let on_accent =
-        if accent.r() as u32 * 299 + accent.g() as u32 * 587 + accent.b() as u32 * 114 > 150_000 {
-            Color32::BLACK
-        } else {
-            Color32::WHITE
-        };
+    let on_accent = if accent.r() as u32 * 299 + accent.g() as u32 * 587 + accent.b() as u32 * 114
+        > 150_000
+    {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
     let logo = {
         let ctx = ui.ctx().clone();
         let id = egui::Id::NULL.with("unlock-logo");
@@ -489,8 +490,10 @@ fn lock_card(
                             if ui.memory(|m| m.focused().is_none()) && !submit {
                                 field.request_focus();
                             }
-                            let (r, resp) =
-                                ui.allocate_exact_size(egui::vec2(24.0, 28.0), Sense::click());
+                            let (r, resp) = ui.allocate_exact_size(
+                                egui::vec2(24.0, 28.0),
+                                Sense::click(),
+                            );
                             let c = if resp.hovered() { text } else { weak };
                             let p = ui.painter();
                             let m = r.center();
@@ -526,11 +529,7 @@ fn lock_card(
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         if bad {
-                            ui.label(
-                                egui::RichText::new(error)
-                                    .size(12.5)
-                                    .color(v.error_fg_color),
-                            );
+                            ui.label(egui::RichText::new(error).size(12.5).color(v.error_fg_color));
                         }
                     },
                 );
@@ -579,11 +578,7 @@ pub(crate) fn hub_button(
         painter.rect_filled(
             rect,
             3.0,
-            ui.visuals()
-                .widgets
-                .hovered
-                .weak_bg_fill
-                .gamma_multiply(0.6),
+            ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6),
         );
     }
     let cell = size * 0.34;
