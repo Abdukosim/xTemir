@@ -70,6 +70,11 @@ pub struct Session {
     pub anti_idle: bool,
     /// Answers a one-time code prompt from the KeePass entry's TOTP secret.
     pub totp: bool,
+    /// The tool that asks for a password after login: empty = sudo, `su`,
+    /// `doas`, `custom` or `off` (see `escalate`).
+    pub escalation: String,
+    /// `custom`: text that the prompt of the tool contains.
+    pub escalation_prompt: String,
     /// The system of the server, which tells where its `sftp-server` is (for
     /// sudo in the SFTP window): empty = the default of the Options,
     /// `rhel`, `oracle`, `ubuntu`, `debian`, `freebsd`, `openbsd` or `custom`.
@@ -260,6 +265,8 @@ impl Default for Session {
             cipher: String::new(),
             anti_idle: false,
             totp: false,
+            escalation: String::new(),
+            escalation_prompt: String::new(),
             server_os: String::new(),
             sftp_server: String::new(),
             sftp_mode: String::new(),

@@ -4,6 +4,7 @@ mod about;
 mod app;
 mod askpass;
 mod audit;
+mod escalate;
 mod backup;
 mod config;
 mod connlog;
