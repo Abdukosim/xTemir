@@ -356,7 +356,7 @@ fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
                     sw: 0,
                     se: 0,
                 },
-                crate::menu::ACCENT,
+                ui.visuals().selection.bg_fill,
             );
         }
         if r.clicked() {
@@ -926,7 +926,7 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
                 ("Save in the editor", "Ctrl+S"),
             ] {
                 ui.label(action);
-                ui.label(RichText::new(keys).monospace().color(crate::menu::ACCENT));
+                ui.label(RichText::new(keys).monospace().color(ui.visuals().selection.bg_fill));
                 ui.end_row();
             }
         });
@@ -962,8 +962,8 @@ fn page_about(ui: &mut egui::Ui, sessions: &str) {
                 ui.painter().rect(
                     icon,
                     12.0,
-                    crate::menu::ACCENT.gamma_multiply(0.12),
-                    egui::Stroke::new(1.0, crate::menu::ACCENT.gamma_multiply(0.5)),
+                    ui.visuals().selection.bg_fill.gamma_multiply(0.12),
+                    egui::Stroke::new(1.0, ui.visuals().selection.bg_fill.gamma_multiply(0.5)),
                     egui::StrokeKind::Inside,
                 );
                 ui.painter().text(
@@ -971,7 +971,7 @@ fn page_about(ui: &mut egui::Ui, sessions: &str) {
                     egui::Align2::CENTER_CENTER,
                     ">_",
                     egui::FontId::monospace(22.0),
-                    crate::menu::ACCENT,
+                    ui.visuals().selection.bg_fill,
                 );
                 ui.label(RichText::new("xTemir").size(22.0).strong());
                 let text = format!(
@@ -982,7 +982,7 @@ fn page_about(ui: &mut egui::Ui, sessions: &str) {
                 let galley = ui.painter().layout_no_wrap(
                     text,
                     egui::FontId::proportional(11.0),
-                    crate::menu::ACCENT,
+                    ui.visuals().selection.bg_fill,
                 );
                 let (pill, _) = ui.allocate_exact_size(
                     galley.size() + egui::vec2(18.0, 6.0),
@@ -991,14 +991,14 @@ fn page_about(ui: &mut egui::Ui, sessions: &str) {
                 ui.painter().rect(
                     pill,
                     255,
-                    crate::menu::ACCENT.gamma_multiply(0.12),
-                    egui::Stroke::new(1.0, crate::menu::ACCENT.gamma_multiply(0.4)),
+                    ui.visuals().selection.bg_fill.gamma_multiply(0.12),
+                    egui::Stroke::new(1.0, ui.visuals().selection.bg_fill.gamma_multiply(0.4)),
                     egui::StrokeKind::Inside,
                 );
                 ui.painter().galley(
                     pill.center() - galley.size() / 2.0,
                     galley,
-                    crate::menu::ACCENT,
+                    ui.visuals().selection.bg_fill,
                 );
                 ui.scope(|ui| {
                     ui.set_max_width(460.0);
@@ -1106,7 +1106,7 @@ fn options_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui))
             ui.horizontal(|ui| {
                 let (bar, _) = ui.allocate_exact_size(egui::vec2(3.0, 14.0), egui::Sense::hover());
                 ui.painter()
-                    .rect_filled(bar, egui::CornerRadius::same(2), crate::menu::ACCENT);
+                    .rect_filled(bar, egui::CornerRadius::same(2), ui.visuals().selection.bg_fill);
                 ui.label(
                     RichText::new(crate::lang::tr(title))
                         .size(13.0)
@@ -1161,7 +1161,7 @@ impl App {
                         egui::Button::new(
                             RichText::new(crate::lang::tr("Save")).color(egui::Color32::WHITE),
                         )
-                        .fill(crate::menu::ACCENT),
+                        .fill(ui.visuals().selection.bg_fill),
                     )
                     .clicked();
                 note(ui, &error, true);
@@ -1234,8 +1234,8 @@ impl App {
         ui.painter().rect(
             logo,
             4.0,
-            crate::menu::ACCENT.gamma_multiply(0.16),
-            egui::Stroke::new(1.0, crate::menu::ACCENT.gamma_multiply(0.45)),
+            ui.visuals().selection.bg_fill.gamma_multiply(0.16),
+            egui::Stroke::new(1.0, ui.visuals().selection.bg_fill.gamma_multiply(0.45)),
             egui::StrokeKind::Inside,
         );
         ui.painter().text(
@@ -1243,7 +1243,7 @@ impl App {
             egui::Align2::CENTER_CENTER,
             ">_",
             egui::FontId::monospace(10.0),
-            crate::menu::ACCENT,
+            ui.visuals().selection.bg_fill,
         );
         ui.painter().text(
             bar.left_center() + egui::vec2(38.0, 0.0),

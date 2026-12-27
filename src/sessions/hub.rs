@@ -54,7 +54,20 @@ fn address(s: &Session) -> String {
     format!("{at}{}:{}", s.host, s.port)
 }
 
-fn badge_color(label: &str) -> Color32 {
+fn badge_color(ui: &egui::Ui, label: &str) -> Color32 {
+    // Light themes: the darker badge colours of the mockup.
+    if !ui.visuals().dark_mode {
+        return match label {
+            "SSH" | "SFTP" => ui
+                .visuals()
+                .selection
+                .bg_fill
+                .lerp_to_gamma(Color32::BLACK, 0.2),
+            "RDP" => Color32::from_rgb(0x1e, 0x40, 0xaf),
+            "VNC" => Color32::from_rgb(0x5b, 0x21, 0xb6),
+            _ => ui.visuals().weak_text_color(),
+        };
+    }
     match label {
         "SSH" | "SFTP" => Color32::from_rgb(0x1f, 0xb5, 0x9f),
         "RDP" => Color32::from_rgb(0x42, 0x85, 0xf4),
@@ -467,7 +480,7 @@ impl App {
                         dot(ui);
                         name(ui);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            chip(ui, &label, badge_color(&label), 4.0);
+                            chip(ui, &label, badge_color(ui, &label), 4.0);
                         });
                     });
                     ui.label(
@@ -487,7 +500,7 @@ impl App {
                     ui.horizontal(|ui| {
                         dot(ui);
                         ui.allocate_ui(egui::vec2(190.0, 20.0), |ui| ui.horizontal(name));
-                        chip(ui, &label, badge_color(&label), 4.0);
+                        chip(ui, &label, badge_color(ui, &label), 4.0);
                         ui.add_sized(
                             [210.0, 20.0],
                             egui::Label::new(

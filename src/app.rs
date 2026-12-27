@@ -5435,7 +5435,13 @@ impl eframe::App for App {
         };
         if rdp_full {
         } else if !self.settings.sessions_enabled {
-        } else if self.show_manager && self.settings.sidebar_pinned {
+        } else if self.show_manager
+            && self.settings.sidebar_pinned
+            && !self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| matches!(t.content, Content::Hub))
+        {
             self.sessions_panel(ui, &mut actions);
         } else if self.show_manager {
             side_panel("rail")

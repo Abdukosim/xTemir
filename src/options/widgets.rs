@@ -3,10 +3,21 @@
 
 use eframe::egui::{self, Color32, CornerRadius, Response, RichText, Sense, Stroke, Ui, vec2};
 
-use crate::menu::ACCENT;
+/// The accent of the chosen theme (or the accent picked in Options).
+pub fn accent(ui: &Ui) -> Color32 {
+    ui.visuals().selection.bg_fill
+}
 
-/// Text on top of the accent colour.
-const ON_ACCENT: Color32 = Color32::from_rgb(0x0f, 0x17, 0x2a);
+/// Text on top of the accent colour: white on a dark accent, dark on a light one.
+pub fn on_accent(ui: &Ui) -> Color32 {
+    let a = accent(ui);
+    let l = 0.299 * f32::from(a.r()) + 0.587 * f32::from(a.g()) + 0.114 * f32::from(a.b());
+    if l > 150.0 {
+        Color32::from_rgb(0x0f, 0x17, 0x2a)
+    } else {
+        Color32::WHITE
+    }
+}
 
 /// The darker field colour (inputs, switch tracks, the segmented rail).
 /// Text boxes: clearly apart from the card they sit on.
@@ -26,7 +37,8 @@ pub fn field_stroke(ui: &Ui) -> Color32 {
     v.faint_bg_color.lerp_to_gamma(v.text_color(), 0.42)
 }
 
-/// A pill switch (36 x 20) followed by its text; the whole row is the target.
+/// A flat ON/OFF switch (56 x 22) followed by its text, like the mockup;
+/// the whole row is the target.
 pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Response {
     let text: String = text.into();
     let galley = (!text.is_empty()).then(|| {
@@ -39,7 +51,7 @@ pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Respons
     let gap = if galley.is_some() { 10.0 } else { 0.0 };
     let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
     let (rect, mut response) =
-        ui.allocate_exact_size(vec2(36.0 + gap + text_w, 24.0), Sense::click());
+        ui.allocate_exact_size(vec2(56.0 + gap + text_w, 24.0), Sense::click());
     if response.clicked() {
         *value = !*value;
         response.mark_changed();
@@ -47,33 +59,53 @@ pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Respons
     let enabled = ui.is_enabled();
     let t = ui.ctx().animate_bool_responsive(response.id, *value);
     let track = egui::Rect::from_min_size(
-        egui::pos2(rect.left(), rect.center().y - 10.0),
-        vec2(36.0, 20.0),
+        egui::pos2(rect.left(), rect.center().y - 11.0),
+        vec2(56.0, 22.0),
     );
+    let acc = accent(ui);
     let (fill, line) = if *value {
-        (ACCENT, ACCENT)
+        (acc, acc)
     } else {
         (field_bg(ui), field_stroke(ui))
     };
     let fade = if enabled { 1.0 } else { 0.5 };
+    let label_color = if *value {
+        on_accent(ui)
+    } else {
+        ui.visuals().weak_text_color()
+    };
     let p = ui.painter();
     p.rect(
         track,
-        CornerRadius::same(10),
+        CornerRadius::same(4),
         fill.gamma_multiply(fade),
         Stroke::new(1.0, line.gamma_multiply(fade)),
         egui::StrokeKind::Inside,
     );
-    let knob = if *value {
-        ON_ACCENT
+    // The thumb: 18 x 16, white, moves 32 px.
+    let thumb = egui::Rect::from_min_size(
+        egui::pos2(track.left() + 3.0 + 32.0 * t, track.top() + 3.0),
+        vec2(18.0, 16.0),
+    );
+    p.rect(
+        thumb,
+        CornerRadius::same(2),
+        Color32::WHITE.gamma_multiply(fade),
+        Stroke::new(1.0, Color32::from_black_alpha(26)),
+        egui::StrokeKind::Inside,
+    );
+    // ON on the left when on, OFF on the right when off.
+    let (word, align, x) = if *value {
+        ("ON", egui::Align2::LEFT_CENTER, track.left() + 8.0)
     } else {
-        ui.visuals().weak_text_color()
+        ("OFF", egui::Align2::RIGHT_CENTER, track.right() - 6.0)
     };
-    let x = track.left() + 9.0 + 16.0 * t;
-    p.circle_filled(
+    p.text(
         egui::pos2(x, track.center().y),
-        7.0,
-        knob.gamma_multiply(fade),
+        align,
+        word,
+        egui::FontId::monospace(9.5),
+        label_color.gamma_multiply(fade),
     );
     if response.hovered() && enabled {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -118,8 +150,9 @@ pub fn seg<T: PartialEq>(
     let text: String = text.into();
     let on = *current == value;
     let font = egui::FontId::proportional(12.5);
+    let (acc, on_acc) = (accent(ui), on_accent(ui));
     let color = if on {
-        ON_ACCENT
+        on_acc
     } else {
         ui.visuals().weak_text_color()
     };
@@ -132,12 +165,12 @@ pub fn seg<T: PartialEq>(
     }
     let p = ui.painter();
     if on {
-        p.rect_filled(rect, 4.0, ACCENT);
+        p.rect_filled(rect, 4.0, acc);
     } else if response.hovered() {
         p.rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
     }
     let color = if on {
-        ON_ACCENT
+        on_acc
     } else if response.hovered() {
         ui.visuals().strong_text_color()
     } else {
@@ -169,10 +202,11 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// A primary (accent) button.
 pub fn primary(ui: &mut Ui, text: &str) -> Response {
+    let (acc, on_acc) = (accent(ui), on_accent(ui));
     ui.add(
-        egui::Button::new(RichText::new(text).strong().color(ON_ACCENT))
-            .fill(ACCENT)
-            .stroke(Stroke::new(1.0, ACCENT))
+        egui::Button::new(RichText::new(text).strong().color(on_acc))
+            .fill(acc)
+            .stroke(Stroke::new(1.0, acc))
             .corner_radius(6)
             .min_size(vec2(0.0, 28.0)),
     )
@@ -186,6 +220,7 @@ pub fn style_window(ui: &mut Ui) {
         .visuals()
         .faint_bg_color
         .lerp_to_gamma(ui.visuals().text_color(), 0.28);
+    let acc = accent(ui);
     let s = ui.style_mut();
     s.spacing.slider_rail_height = 6.0;
     s.spacing.slider_width = 220.0;
@@ -197,12 +232,11 @@ pub fn style_window(ui: &mut Ui) {
     s.visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
     s.visuals.widgets.active.corner_radius = CornerRadius::same(6);
     s.visuals.widgets.open.corner_radius = CornerRadius::same(6);
-    s.visuals.selection.bg_fill = ACCENT;
-    s.visuals.extreme_bg_color = bg;
+        s.visuals.extreme_bg_color = bg;
     s.visuals.widgets.inactive.bg_fill = rail;
-    s.visuals.widgets.hovered.bg_fill = rail.lerp_to_gamma(ACCENT, 0.5);
+    s.visuals.widgets.hovered.bg_fill = rail.lerp_to_gamma(acc, 0.5);
     s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, line);
-    s.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+    s.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, acc);
     s.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, line);
     s.visuals.widgets.inactive.fg_stroke = Stroke::new(1.5, s.visuals.text_color());
     s.spacing.scroll.foreground_color = true;
@@ -249,6 +283,7 @@ pub fn path_field(ui: &mut Ui, label: &str, value: &str, button: &str) {
 /// wrap in a closure: draw into `card.content_ui`, then call `card_end`.
 pub fn card_begin(ui: &mut Ui, title: &str) -> egui::frame::Prepared {
     let v = ui.visuals().clone();
+    let acc = accent(ui);
     let mut card = egui::Frame::new()
         .fill(v.faint_bg_color)
         .stroke(Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color))
@@ -260,7 +295,7 @@ pub fn card_begin(ui: &mut Ui, title: &str) -> egui::frame::Prepared {
     inner.spacing_mut().item_spacing.y = 10.0;
     inner.horizontal(|ui| {
         let (bar, _) = ui.allocate_exact_size(vec2(3.0, 14.0), Sense::hover());
-        ui.painter().rect_filled(bar, CornerRadius::same(2), ACCENT);
+        ui.painter().rect_filled(bar, CornerRadius::same(2), acc);
         ui.label(
             RichText::new(crate::lang::tr(title))
                 .size(13.0)
