@@ -446,6 +446,8 @@ pub enum Action {
     SaveRdp(Session, crate::rdpbar::RdpProfile),
     /// Hide everything behind the master password.
     Lock,
+    /// Type the sudo password of the active tab from KeePass.
+    SendSudo,
     Pane(PaneCmd),
     Connect(Vec<Session>),
     Files(Session),
@@ -1207,6 +1209,41 @@ impl App {
         let password = get(&session.keepass_entry, &format!("\"{}\"", session.name));
         let proxy_password = get(&proxy_entry, "the proxy");
         Offer::new(session, password, proxy_password, otp, can_save).ok()
+    }
+
+    /// Types the sudo password into the active terminal, only when a
+    /// password prompt is on the cursor line. A "sudo" custom field of the
+    /// KeePass entry wins over the login password. Never logged or copied.
+    fn send_sudo(&mut self) {
+        let msg = |s: &str| Dialog::Message(crate::lang::tr(s));
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let entry = tab.session.keepass_entry.clone();
+        let Some(t) = tab.content.terminal() else {
+            return;
+        };
+        if !t.cursor_line().to_lowercase().contains("password") {
+            self.dialog = Some(msg(
+                "No password prompt is shown. Type the sudo command first, then use this item when it asks for the password.",
+            ));
+            return;
+        }
+        let Some(keepass) = self.keepass.as_ref() else {
+            self.dialog = Some(msg("KeePass is not open."));
+            return;
+        };
+        let password = (!entry.is_empty())
+            .then(|| keepass.custom(&entry, "sudo").or_else(|| keepass.password(&entry)))
+            .flatten();
+        let Some(password) = password else {
+            self.dialog = Some(msg("This session has no KeePass entry with a password."));
+            return;
+        };
+        let mut bytes = password.as_bytes().to_vec();
+        bytes.push(b'\r');
+        t.send(bytes);
+        crate::audit::log("sudo password entered", "");
     }
 
     /// Saves passwords that were typed in the prompt window with "Save
@@ -2000,6 +2037,9 @@ impl App {
         let locked = match &action {
             Action::Connect(sessions) => self.needs_unlock(sessions.iter()),
             Action::Files(session) => self.needs_unlock(std::iter::once(session)),
+            Action::SendSudo => {
+                self.keepass.is_none() && !self.settings.keepass_database.is_empty()
+            }
             Action::Reconnect => {
                 self.needs_unlock(self.tabs.get(self.active).map(|t| &t.session).into_iter())
             }
@@ -2487,6 +2527,7 @@ impl App {
                     ctx.copy_text(terminal.connection_log());
                 }
             }
+            Action::SendSudo => self.send_sudo(),
             Action::Reconnect => {
                 let Some(tab) = self.tabs.get(self.active) else {
                     return;
@@ -5277,6 +5318,7 @@ impl App {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
+            Some(view::Menu::Sudo) => actions.push(Action::SendSudo),
             Some(view::Menu::Reconnect) => actions.push(Action::Reconnect),
             Some(view::Menu::Log) => actions.push(Action::ShowLog(id)),
             Some(view::Menu::Color) => actions.push(Action::SetColor(ColorTarget::Tab(id))),

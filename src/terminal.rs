@@ -356,6 +356,19 @@ impl Terminal {
     }
 
     /// How long nothing has been sent to the program.
+    /// The text of the line the cursor is on (the prompt being answered).
+    pub fn cursor_line(&self) -> String {
+        use alacritty_terminal::index::{Column, Point};
+        let term = self.screen();
+        let grid = term.grid();
+        let line = grid.cursor.point.line;
+        (0..grid.columns())
+            .map(|c| grid[Point::new(line, Column(c))].c)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
     pub fn quiet_for(&self) -> std::time::Duration {
         lock(&self.last_input).elapsed()
     }
