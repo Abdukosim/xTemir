@@ -969,20 +969,9 @@ fn page_about(ui: &mut egui::Ui, sessions: &str) {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 let (icon, _) =
                     ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::hover());
-                ui.painter().rect(
-                    icon,
-                    12.0,
-                    ui.visuals().selection.bg_fill.gamma_multiply(0.12),
-                    egui::Stroke::new(1.0, ui.visuals().selection.bg_fill.gamma_multiply(0.5)),
-                    egui::StrokeKind::Inside,
-                );
-                ui.painter().text(
-                    icon.center(),
-                    egui::Align2::CENTER_CENTER,
-                    ">_",
-                    egui::FontId::monospace(22.0),
-                    ui.visuals().selection.bg_fill,
-                );
+                if let Some(texture) = crate::about::logo(ui.ctx()) {
+                    ui.put(icon, egui::Image::new(&texture).fit_to_exact_size(icon.size()));
+                }
                 ui.label(RichText::new("xTemir").size(22.0).strong());
                 let text = format!(
                     "{} {}",
@@ -1244,20 +1233,9 @@ impl App {
             bar.left_center() + egui::vec2(21.0, 0.0),
             egui::Vec2::splat(18.0),
         );
-        ui.painter().rect(
-            logo,
-            4.0,
-            ui.visuals().selection.bg_fill.gamma_multiply(0.16),
-            egui::Stroke::new(1.0, ui.visuals().selection.bg_fill.gamma_multiply(0.45)),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().text(
-            logo.center(),
-            egui::Align2::CENTER_CENTER,
-            ">_",
-            egui::FontId::monospace(10.0),
-            ui.visuals().selection.bg_fill,
-        );
+        if let Some(texture) = crate::about::logo(ui.ctx()) {
+            ui.put(logo, egui::Image::new(&texture).fit_to_exact_size(logo.size()));
+        }
         ui.painter().text(
             bar.left_center() + egui::vec2(38.0, 0.0),
             egui::Align2::LEFT_CENTER,
