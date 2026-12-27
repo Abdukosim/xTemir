@@ -1,4 +1,6 @@
-//! The Session Manager: group tree, filter, mouse selection and drag and drop.
+//! The Session Manager (the Sessions panel): its frame, group tree, filter,
+//! mouse selection and drag and drop. Its look comes from `sessions_theme.toml`
+//! (see `theme`).
 
 use std::collections::HashSet;
 
@@ -7,8 +9,21 @@ use eframe::egui::{self, Color32, Sense, Stroke, StrokeKind, collapsing_header::
 use crate::app::{Action, App};
 use crate::icons::{self, Look};
 
+pub mod hub;
+pub mod theme;
+
 /// Marks a drag of the selected sessions.
 struct Dragged;
+
+/// Panel colour pushed towards the text colour: works in dark and light themes.
+fn lift(v: &egui::Visuals, amount: f32) -> Color32 {
+    v.panel_fill.lerp_to_gamma(v.text_color(), amount)
+}
+
+/// Fill of a selected row: the accent, softened so the text stays readable.
+fn selected_fill(v: &egui::Visuals) -> Color32 {
+    v.panel_fill.lerp_to_gamma(v.selection.bg_fill, 0.45)
+}
 
 fn drop_target(ui: &egui::Ui, response: &egui::Response) -> bool {
     if response.dnd_hover_payload::<Dragged>().is_some() {
@@ -102,47 +117,229 @@ fn draw_tags_right(
 
 /// A small label such as `RDP` or `SSH` in a thin frame, at `x`; returns the
 /// next free x.
-fn draw_badge(painter: &egui::Painter, x: f32, rect: egui::Rect, label: &str, color: Color32) -> f32 {
-    let g = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(9.5), color);
+fn draw_badge(
+    painter: &egui::Painter,
+    x: f32,
+    rect: egui::Rect,
+    label: &str,
+    color: Color32,
+    th: &theme::Row,
+) -> f32 {
+    let g = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(th.badge_font), color);
     let r = egui::Rect::from_min_size(
         egui::pos2(x, rect.center().y - g.size().y / 2.0 - 1.5),
         g.size() + egui::vec2(8.0, 3.0),
     );
-    painter.rect_stroke(r, 4.0, Stroke::new(1.0, color.gamma_multiply(0.7)), StrokeKind::Inside);
+    painter.rect_stroke(
+        r,
+        th.badge_radius,
+        Stroke::new(1.0, color.gamma_multiply(0.7)),
+        StrokeKind::Inside,
+    );
     painter.galley(r.min + egui::vec2(4.0, 1.5), g, color);
     r.right() + 5.0
 }
 
 /// A section title with an arrow and a thin line: `▼ FAVORITES`. Returns
 /// whether the section is open; a click on the title folds it.
-fn section(ui: &mut egui::Ui, key: &str, title: &str) -> bool {
+fn section(ui: &mut egui::Ui, key: &str, title: &str, th: &theme::Section) -> bool {
     let id = ui.make_persistent_id(("section open", key));
     let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
-    ui.add_space(6.0);
+    ui.add_space(th.space_above);
     ui.horizontal(|ui| {
+        let arrow = if !th.arrows {
+            String::new()
+        } else if open {
+            "▼ ".into()
+        } else {
+            "▶ ".into()
+        };
+        let mut text = egui::RichText::new(format!("{arrow}{title}")).color(
+            th.color
+                .unwrap_or_else(|| ui.visuals().text_color().gamma_multiply(th.dim)),
+        );
+        if th.strong {
+            text = text.strong();
+        }
         let head = ui.add(
-            egui::Label::new(
-                egui::RichText::new(format!("{} {}", if open { "▼" } else { "▶" }, title))
-                    .strong()
-                    .color(ui.visuals().text_color().gamma_multiply(0.85)),
-            )
+            egui::Label::new(text)
             .selectable(false)
             .sense(Sense::click()),
         );
         if head.clicked() {
             ui.data_mut(|d| d.insert_temp(id, !open));
         }
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), Sense::hover());
-        ui.painter().line_segment(
-            [rect.left_center(), rect.right_center()],
-            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-        );
+        if th.line {
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 10.0), Sense::hover());
+            ui.painter().line_segment(
+                [rect.left_center(), rect.right_center()],
+                Stroke::new(
+                    1.0,
+                    th.line_color
+                        .unwrap_or(ui.visuals().widgets.noninteractive.bg_stroke.color),
+                ),
+            );
+        }
     });
-    ui.add_space(2.0);
+    ui.add_space(th.space_below);
     open
 }
 
 impl App {
+    /// The pinned Sessions panel: its frame, title, list and the strip at its edge.
+    pub fn sessions_panel(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let right = self.settings.manager_right;
+        let side_panel = |id: &str| {
+            if right {
+                egui::Panel::right(id)
+            } else {
+                egui::Panel::left(id)
+            }
+        };
+        let th = self.sessions_theme.theme.panel.clone();
+        let visuals = ui.visuals().clone();
+        // A little apart from the panels around it.
+        let fill = th.fill.unwrap_or_else(|| {
+            visuals
+                .panel_fill
+                .lerp_to_gamma(visuals.faint_bg_color, 0.6)
+        });
+        // The width is ours, not egui's: the panel is exactly this wide and
+        // the handle at its inner edge drags it, so the content can never
+        // push it wider and it shrinks again when dragged back.
+        let max_width = (ui.available_width() * 0.6).clamp(th.min_width, th.max_width);
+        let width = self
+            .settings
+            .sessions_look
+            .width
+            .clamp(th.min_width, max_width);
+        side_panel("sessions")
+            .resizable(false)
+            .exact_size(width)
+            .frame(
+                egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(
+                    th.margin_x.round() as i8,
+                    th.margin_y.round() as i8,
+                )),
+            )
+            .show(ui, |ui| {
+                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
+                self.manager_title(ui, actions);
+                self.manager(ui, actions);
+            });
+        side_panel("sessions handle")
+            .exact_size(10.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(fill))
+            .show(ui, |ui| self.manager_handle(ui, max_width, th.min_width));
+    }
+
+    /// The title bar of the Session Manager with its pin and close buttons.
+    fn manager_title(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(crate::lang::tr("Sessions"))
+                    .size(self.sessions_theme.theme.panel.title_size)
+                    .strong(),
+            );
+            if self.settings.sessions_look.show_total {
+                egui::Frame::new()
+                    .fill(ui.visuals().faint_bg_color)
+                    .corner_radius(self.sessions_theme.theme.panel.count_radius)
+                    .inner_margin(egui::Margin::symmetric(7, 1))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(self.store.sessions.len().to_string())
+                                .small()
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                    });
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
+                let resp = resp.on_hover_text(crate::lang::tr("Hide the Session Manager"));
+                let c = if resp.hovered() {
+                    ui.visuals().strong_text_color()
+                } else {
+                    ui.visuals().weak_text_color()
+                };
+                for dx in [-3.0, 3.0] {
+                    Self::chevron(ui, r.center() + egui::vec2(dx, 0.0), true, c);
+                }
+                if resp.clicked() {
+                    self.settings.sidebar_pinned = false;
+                    self.save_settings();
+                }
+                // Opens the Sessions as cards, in a tab.
+                if self.settings.hub.enabled {
+                    let hub = ui
+                        .add(egui::Button::new("▦").frame(false).min_size(egui::vec2(22.0, 22.0)))
+                        .on_hover_text(crate::lang::tr("Open the Modern Hub"));
+                    if hub.clicked() {
+                        actions.push(Action::Hub);
+                    }
+                }
+            });
+        });
+        ui.add_space(4.0);
+    }
+
+    /// The thin strip at the inner edge of the Session Manager: a click folds
+    /// it to the narrow rail.
+    fn manager_handle(&mut self, ui: &mut egui::Ui, max_width: f32, min_width: f32) {
+        let rect = ui.max_rect();
+        let response = ui
+            .interact(rect, ui.scope_id().with("handle"), Sense::click_and_drag())
+            .on_hover_text(crate::lang::tr("Drag to resize, click to hide the Session Manager"));
+        if response.dragged() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                // The panel's outer edge is at the window side; the pointer
+                // gives the new width directly.
+                let edge = ui.ctx().content_rect();
+                let new = if self.settings.manager_right {
+                    edge.right() - pos.x
+                } else {
+                    pos.x - edge.left()
+                };
+                self.settings.sessions_look.width = new.clamp(min_width, max_width);
+            }
+            ui.ctx().request_repaint();
+        }
+        if response.drag_stopped() {
+            self.save_settings();
+        }
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        let visuals = ui.visuals();
+        let hovered = response.hovered();
+        if hovered {
+            ui.painter()
+                .rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
+        }
+        let color = if hovered {
+            visuals.strong_text_color()
+        } else {
+            visuals.weak_text_color().gamma_multiply(0.7)
+        };
+        // A grip in the middle, with an arrow towards the edge it folds to.
+        let mid = rect.center();
+        let grip = egui::Rect::from_center_size(mid, egui::vec2(3.0, 36.0));
+        ui.painter()
+            .rect_filled(grip, 1.5, color.gamma_multiply(0.6));
+        if hovered {
+            let arrow = mid + egui::vec2(0.0, -30.0);
+            Self::chevron(ui, arrow, !self.settings.manager_right, color);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            self.settings.sidebar_pinned = false;
+            self.save_settings();
+        }
+    }
+
     /// `SSH`, `RDP`, `SFTP`, ... for the label in front of a host.
     pub fn proto_label(&self, s: &crate::config::Session) -> String {
         if s.is_ssh() {
@@ -174,13 +371,11 @@ impl App {
         labels.sort();
         labels.dedup();
         let active = self.proto_filter.is_some() || self.fav_only;
-        let button = egui::Button::new(
-            egui::RichText::new("☰").color(if active {
-                crate::menu::ACCENT
-            } else {
-                ui.visuals().text_color()
-            }),
-        )
+        let button = egui::Button::new(egui::RichText::new("☰").color(if active {
+            crate::menu::ACCENT
+        } else {
+            ui.visuals().text_color()
+        }))
         .min_size(size);
         let r = ui
             .add(button)
@@ -217,8 +412,9 @@ impl App {
     /// Import / Export / Manage at the bottom of the panel: icons only.
     fn manager_footer(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let level = usize::from(self.settings.sessions_look.controls_size.min(2));
-        let side = [24.0, 30.0, 38.0][level];
-        let font = [14.0, 17.0, 22.0][level];
+        let th = &self.sessions_theme.theme.controls;
+        let side = th.footer_icon_side[level];
+        let font = th.footer_icon_font[level];
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -261,6 +457,13 @@ impl App {
             let r = flat(ui, "⚙", crate::lang::tr("Manage"));
             egui::Popup::menu(&r).show(|ui| {
                 use crate::options::Page;
+                if item(ui, "🎨", "Edit panel theme file…") {
+                    let _ = crate::sftp_view::open_default(self.sessions_theme.path());
+                }
+                if item(ui, "↺", "Reset panel theme") {
+                    self.sessions_theme.reset();
+                }
+                ui.separator();
                 if item(ui, "➕", "New Session…") {
                     actions.push(Action::New(String::new()));
                 }
@@ -286,7 +489,15 @@ impl App {
     pub fn manager(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // The filter and the two buttons share one look: same height and
         // corners.
-        let height: f32 = [24.0, 28.0, 34.0][usize::from(self.settings.sessions_look.controls_size.min(2))];
+        self.sessions_theme.refresh(ui.ctx());
+        let th = self.sessions_theme.theme.clone();
+        let height: f32 = th.controls.heights[usize::from(self.settings.sessions_look.controls_size.min(2))];
+        if let Some(error) = &self.sessions_theme.error {
+            ui.colored_label(
+                Color32::from_rgb(0xe5, 0x6b, 0x6b),
+                format!("{}: {error}", theme::FILE),
+            );
+        }
         ui.add_space(2.0);
         ui.scope(|ui| {
             let visuals = ui.visuals_mut();
@@ -295,24 +506,27 @@ impl App {
                 &mut visuals.widgets.hovered,
                 &mut visuals.widgets.active,
             ] {
-                w.corner_radius = egui::CornerRadius::same(6);
+                w.corner_radius = egui::CornerRadius::same(th.controls.radius.round() as u8);
             }
             // Bevelled: a lighter fill and a visible edge.
-            let edge = visuals
-                .widgets
-                .noninteractive
-                .bg_stroke
-                .color
-                .gamma_multiply(1.6);
-            visuals.widgets.inactive.bg_stroke = Stroke::new(1.5, edge);
-            visuals.widgets.hovered.bg_stroke = Stroke::new(1.5, edge);
-            visuals.widgets.inactive.weak_bg_fill =
-                visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.25);
-            visuals.extreme_bg_color = visuals.extreme_bg_color.gamma_multiply(0.9);
+            if th.controls.bevel {
+                let edge = visuals
+                    .widgets
+                    .noninteractive
+                    .bg_stroke
+                    .color
+                    .gamma_multiply(1.6);
+                visuals.widgets.inactive.bg_stroke = Stroke::new(th.controls.stroke, edge);
+                visuals.widgets.hovered.bg_stroke = Stroke::new(th.controls.stroke, edge);
+                visuals.widgets.inactive.weak_bg_fill =
+                    visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.25);
+                visuals.extreme_bg_color = visuals.extreme_bg_color.gamma_multiply(0.9);
+            }
             if self.settings.sessions_look.show_search {
                 ui.horizontal(|ui| {
                     let side = egui::vec2(height, height);
-                    let room = ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
+                    let room =
+                        ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
@@ -322,7 +536,11 @@ impl App {
                     );
                     self.filter_button(ui, side);
                     let any_open = !self.groups_folded;
-                    let tip = if any_open { "Collapse all groups" } else { "Expand all groups" };
+                    let tip = if any_open {
+                        "Collapse all groups"
+                    } else {
+                        "Expand all groups"
+                    };
                     if ui
                         .add(egui::Button::new(if any_open { "⏶" } else { "⏷" }).min_size(side))
                         .on_hover_text(crate::lang::tr(tip))
@@ -421,6 +639,10 @@ impl App {
             .id_salt(("sessions list", self.settings.sessions_look.width_rev))
             .auto_shrink([false, false])
             .show(ui, |ui| {
+              // Room left and right, so group headers and the scrollbar are not cut.
+              egui::Frame::new()
+                .inner_margin(egui::Margin { left: 6, right: 8, top: 0, bottom: 0 })
+                .show(ui, |ui| {
                 ui.visuals_mut().indent_has_left_vline = self.settings.sessions_look.guide_lines;
                 ui.add_space(4.0);
                 let mut order = Vec::new();
@@ -438,7 +660,7 @@ impl App {
                     .collect();
                 favorites.sort_by_key(|&i| (self.store.sessions[i].name.to_lowercase(), i));
                 if !favorites.is_empty()
-                    && section(ui, "favorites", &format!("{} (★)", crate::lang::tr("FAVORITES")))
+                    && section(ui, "favorites", &format!("{} (★)", crate::lang::tr("FAVORITES")), &th.section)
                 {
                     for i in favorites {
                         ui.push_id(("favorite", i), |ui| {
@@ -446,7 +668,7 @@ impl App {
                         });
                     }
                 }
-                if section(ui, "groups", &crate::lang::tr("GROUPS")) {
+                if section(ui, "groups", &crate::lang::tr("GROUPS"), &th.section) {
                     self.tree(ui, "", &folders, &visible, filtering, &mut order, actions);
                 }
                 self.order = order;
@@ -475,6 +697,7 @@ impl App {
                     let moved = self.selected.iter().copied().collect();
                     actions.push(Action::Move(moved, String::new()));
                 }
+              });
             });
     }
 
@@ -491,20 +714,21 @@ impl App {
         if all_tags.is_empty() || !self.settings.sessions_look.tag_row {
             return;
         }
-        if section(ui, "tags", &crate::lang::tr("TAGS")) {
+        let th = self.sessions_theme.theme.clone();
+        if section(ui, "tags", &crate::lang::tr("TAGS"), &th.section) {
             ui.horizontal_wrapped(|ui| {
                 for tag in &all_tags {
                     let c = crate::config::tag_color(tag);
                     let on = self.tag_filter.as_deref() == Some(tag.as_str());
                     let text = egui::RichText::new(tag).strong().color(if on {
-                        Color32::from_rgb(0x14, 0x16, 0x1c)
+                        th.tags.text_on.unwrap_or(Color32::from_rgb(0x14, 0x16, 0x1c))
                     } else {
                         c.gamma_multiply(1.15)
                     });
                     let b = egui::Button::new(text)
-                        .fill(if on { c } else { c.gamma_multiply(0.25) })
-                        .stroke(Stroke::new(1.5, c))
-                        .corner_radius(7.0);
+                        .fill(if on { c } else { c.gamma_multiply(th.tags.fill_alpha) })
+                        .stroke(Stroke::new(th.tags.stroke, c))
+                        .corner_radius(th.tags.radius);
                     if ui.add(b).clicked() {
                         self.tag_filter = if on { None } else { Some(tag.clone()) };
                     }
@@ -518,30 +742,46 @@ impl App {
         if !self.settings.sessions_look.show_recent {
             return;
         }
+        let th = self.sessions_theme.theme.clone();
         let recent = self.recent_sessions(self.settings.sessions_look.recent_max as usize);
         if recent.is_empty() {
             return;
         }
-        if !section(ui, "recent", &crate::lang::tr("RECENT SESSIONS")) {
+        if !section(ui, "recent", &crate::lang::tr("RECENT SESSIONS"), &th.section) {
             return;
         }
         for (i, t) in recent {
             let s = self.store.sessions[i].clone();
             let (rect, r) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), 24.0),
+                egui::vec2(ui.available_width(), th.recent.row_height),
                 Sense::click(),
             );
-            let weak = ui.visuals().weak_text_color();
+            let weak = th.row.host_color.unwrap_or(ui.visuals().weak_text_color());
             if r.hovered() {
-                ui.painter()
-                    .rect_filled(rect, 5.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                ui.painter().rect_filled(
+                    rect,
+                    th.recent.radius,
+                    th.row.hover_fill.unwrap_or(ui.visuals().widgets.hovered.weak_bg_fill),
+                );
             }
-            ui.painter()
-                .text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, "⏱", egui::FontId::proportional(14.0), weak);
-            let x = draw_badge(ui.painter(), rect.left() + 28.0, rect, &self.proto_label(&s), weak);
+            ui.painter().text(
+                rect.left_center() + egui::vec2(10.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                &th.recent.icon,
+                egui::FontId::proportional(14.0),
+                weak,
+            );
+            let x = draw_badge(
+                ui.painter(),
+                rect.left() + 28.0,
+                rect,
+                &self.proto_label(&s),
+                weak,
+                &th.row,
+            );
             let when = ui.painter().layout_no_wrap(
                 crate::dashboard::ago(t),
-                egui::FontId::proportional(12.0),
+                egui::FontId::proportional(th.recent.time_size),
                 weak,
             );
             let wx = rect.right() - 8.0 - when.size().x;
@@ -555,9 +795,18 @@ impl App {
                 name,
                 ui.visuals().text_color(),
             );
-            ui.painter()
-                .galley(egui::pos2(wx, rect.center().y - when.size().y / 2.0), when, weak);
-            if r.on_hover_text(format!("{} — {}", s.name, crate::lang::tr("click to connect"))).clicked() {
+            ui.painter().galley(
+                egui::pos2(wx, rect.center().y - when.size().y / 2.0),
+                when,
+                weak,
+            );
+            if r.on_hover_text(format!(
+                "{} — {}",
+                s.name,
+                crate::lang::tr("click to connect")
+            ))
+            .clicked()
+            {
                 actions.push(Action::Connect(vec![s]));
             }
         }
@@ -623,6 +872,7 @@ impl App {
         order: &mut Vec<usize>,
         actions: &mut Vec<Action>,
     ) {
+        let th = self.sessions_theme.theme.clone();
         let mut children: Vec<&String> = folders
             .iter()
             .filter(|f| match f.rsplit_once('/') {
@@ -697,17 +947,17 @@ impl App {
                 .filter(|s| &s.folder == folder || s.folder.starts_with(&prefix))
                 .count();
             let back = ui.painter().add(egui::Shape::Noop);
-            ui.add_space(2.0);
+            ui.add_space(th.group.gap_above);
             let header = state.show_header(ui, |ui| {
-                ui.set_min_height(size + 10.0);
+                ui.set_min_height(size + th.group.extra_height);
                 if self.settings.sessions_look.group_icons {
                     match &chosen {
-                        Some(look) => look.show(ui, &icon_dir, size + 2.0),
+                        Some(look) => look.show(ui, &icon_dir, size + th.group.icon_extra),
                         None => crate::kindicon::show(
                             ui,
                             crate::kindicon::kind_for_group(folder),
                             color.unwrap_or(ui.visuals().text_color().gamma_multiply(0.75)),
-                            size + 2.0,
+                            size + th.group.icon_extra,
                         ),
                     }
                 }
@@ -721,7 +971,7 @@ impl App {
                         ui.label(
                             egui::RichText::new(count.to_string())
                                 .size(size - 2.0)
-                                .color(ui.visuals().weak_text_color()),
+                                .color(th.group.count_color.unwrap_or(ui.visuals().weak_text_color())),
                         );
                     });
                 }
@@ -753,40 +1003,50 @@ impl App {
                 let visuals = ui.visuals();
                 let fill = match color {
                     Some(c) => c.gamma_multiply(self.settings.sessions_look.group_tint),
-                    None => visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.0),
+                    None => th.group.fill.unwrap_or(lift(visuals, 0.08)),
                 };
                 ui.painter().set(
                     back,
                     egui::Shape::rect_filled(rect, self.settings.sessions_look.group_radius, fill),
                 );
-                ui.painter().rect_stroke(
-                    rect.shrink(0.5),
-                    7.0,
-                    Stroke::new(
-                        1.0,
-                        visuals
-                            .widgets
-                            .noninteractive
-                            .bg_stroke
-                            .color
-                            .gamma_multiply(1.5),
-                    ),
-                    egui::StrokeKind::Inside,
-                );
-                ui.painter().line_segment(
-                    [
-                        rect.left_top() + egui::vec2(7.0, 1.5),
-                        rect.right_top() + egui::vec2(-7.0, 1.5),
-                    ],
-                    Stroke::new(1.0, Color32::from_white_alpha(22)),
-                );
-                if let Some(c) = color {
-                    let bar = egui::Rect::from_min_size(rect.min, egui::vec2(3.0, rect.height()));
+                if th.group.border {
+                    ui.painter().rect_stroke(
+                        rect.shrink(0.5),
+                        th.group.radius_border,
+                        Stroke::new(
+                            1.0,
+                            th.group.border_color.unwrap_or(
+                                visuals
+                                    .widgets
+                                    .noninteractive
+                                    .bg_stroke
+                                    .color
+                                    .lerp_to_gamma(visuals.text_color(), 0.25),
+                            ),
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if th.group.shine {
+                    ui.painter().line_segment(
+                        [
+                            rect.left_top() + egui::vec2(7.0, 1.5),
+                            rect.right_top() + egui::vec2(-7.0, 1.5),
+                        ],
+                        Stroke::new(1.0, Color32::from_white_alpha(22)),
+                    );
+                }
+                if let Some(c) = color.filter(|_| th.group.accent_width > 0.0) {
+                    let bar = egui::Rect::from_min_size(
+                        rect.min,
+                        egui::vec2(th.group.accent_width, rect.height()),
+                    );
+                    let r = th.group.accent_radius.round() as u8;
                     ui.painter().rect_filled(
                         bar,
                         egui::CornerRadius {
-                            nw: 6,
-                            sw: 6,
+                            nw: r,
+                            sw: r,
                             ne: 0,
                             se: 0,
                         },
@@ -946,17 +1206,15 @@ impl App {
         let open = self.tabs.iter().any(|t| {
             t.session.name == session.name && t.session.host == session.host && t.is_running()
         });
+        let th = self.sessions_theme.theme.clone();
         let size = self.settings.list_font_size;
         let selected = self.selected.contains(&i);
         // A row of its own: status dot, name, the host on the right and
         // the session's own colour as a bar at the left edge.
         let width = ui.available_width();
         let mut height =
-            size + match self.settings.sessions_look.density {
-                0 => 7.0,
-                2 => 20.0,
-                _ => 12.0,
-            } + self.settings.sessions_look.row_pad * 2.0;
+            size + th.row.height_add[usize::from(self.settings.sessions_look.density.min(2))]
+                + (self.settings.sessions_look.row_pad + 2.0) * 2.0;
         let look_now = self.settings.sessions_look.clone();
         let icon_room = if look_now.proto_badge {
             42.0
@@ -992,9 +1250,9 @@ impl App {
                 Sense::click()
             },
         );
-        ui.add_space(look_now.row_gap);
+        ui.add_space(look_now.row_gap + 2.0);
         let hit = rect;
-        let rect = rect.shrink2(egui::vec2(look_now.row_margin, 0.0));
+        let rect = rect.shrink2(egui::vec2(look_now.row_margin + 3.0, 0.0));
         let _ = hit;
         let status = if open { "connected" } else { "disconnected" };
         let who = if session.user.is_empty() {
@@ -1020,12 +1278,28 @@ impl App {
             let painter = ui.painter();
             let rad = self.settings.sessions_look.row_radius;
             if selected {
-                painter.rect_filled(rect, rad, visuals.selection.bg_fill);
+                painter.rect_filled(
+                    rect,
+                    rad,
+                    th.row.selected_fill.unwrap_or(selected_fill(visuals)),
+                );
+                painter.rect_stroke(
+                    rect.shrink(0.5),
+                    rad,
+                    Stroke::new(1.0, visuals.selection.bg_fill),
+                    StrokeKind::Inside,
+                );
             } else if response.hovered() {
-                painter.rect_filled(rect, rad, visuals.widgets.hovered.weak_bg_fill);
+                painter.rect_filled(
+                    rect,
+                    rad,
+                    th.row.hover_fill.unwrap_or(lift(visuals, 0.10)),
+                );
             } else if self.settings.sessions_look.row_bg_on {
                 let [r, g, b, a] = self.settings.sessions_look.row_bg;
                 painter.rect_filled(rect, rad, Color32::from_rgba_unmultiplied(r, g, b, a));
+            } else {
+                painter.rect_filled(rect, rad, lift(visuals, 0.035));
             }
             if self.settings.sessions_look.prod_highlight && session.has_prod_tag() {
                 let red = if self.settings.sessions_look.prod_color_on {
@@ -1036,7 +1310,12 @@ impl App {
                 };
                 let rad = self.settings.sessions_look.row_radius;
                 // A soft red glow around the row.
-                for (grow, alpha) in [(5.0, 14u8), (3.5, 26), (2.0, 44)] {
+                let glow: &[(f32, u8)] = if th.row.prod_glow {
+                    &[(5.0, 14u8), (3.5, 26), (2.0, 44)]
+                } else {
+                    &[]
+                };
+                for &(grow, alpha) in glow {
                     painter.rect_stroke(
                         rect.expand(grow),
                         rad + grow,
@@ -1066,24 +1345,22 @@ impl App {
             {
                 let bar = egui::Rect::from_min_size(
                     rect.min + egui::vec2(0.0, 4.0),
-                    egui::vec2(3.0, rect.height() - 8.0),
+                    egui::vec2(th.row.stripe_width, rect.height() - 8.0),
                 );
-                painter.rect_filled(bar, 1.5, color);
+                painter.rect_filled(bar, th.row.stripe_width / 2.0, color);
             }
-            let rect = egui::Rect::from_min_max(
-                rect.min,
-                egui::pos2(rect.max.x - dots_w, rect.max.y),
-            );
+            let rect =
+                egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x - dots_w, rect.max.y));
             let text = if selected {
-                visuals.selection.stroke.color
+                th.row.selected_text.unwrap_or(visuals.text_color())
             } else {
-                visuals.text_color()
+                th.row.name_color.unwrap_or(visuals.text_color())
             };
-            let weak = if selected {
-                text.gamma_multiply(0.75)
-            } else {
-                visuals.weak_text_color()
-            };
+            let weak = th.row.host_color.unwrap_or(
+                visuals
+                    .weak_text_color()
+                    .lerp_to_gamma(visuals.text_color(), 0.35),
+            );
             let dot = if self.settings.sessions_look.dot_right {
                 rect.right_center() - egui::vec2(12.0, 0.0)
             } else {
@@ -1092,9 +1369,13 @@ impl App {
             let dot_right = self.settings.sessions_look.dot_right;
             if !self.settings.host_status {
             } else if open {
-                painter.circle_filled(dot, 4.0, Color32::from_rgb(0x3f, 0xb9, 0x50));
+                painter.circle_filled(
+                    dot,
+                    th.row.dot_size,
+                    th.row.dot_open.unwrap_or(Color32::from_rgb(0x3f, 0xb9, 0x50)),
+                );
             } else {
-                painter.circle_stroke(dot, 3.5, Stroke::new(1.3, weak));
+                painter.circle_stroke(dot, th.row.dot_closed_size, Stroke::new(1.3, weak));
             }
             let font = egui::FontId::proportional(size);
             let room = if hover {
@@ -1112,7 +1393,7 @@ impl App {
             };
             if self.settings.sessions_look.proto_badge {
                 let label = self.proto_label(&session);
-                x = draw_badge(painter, x, rect, &label, weak);
+                x = draw_badge(painter, x, rect, &label, weak, &th.row);
             } else if self.settings.sessions_look.show_os_icon {
                 let isz = (size + 2.0 + self.settings.sessions_look.icon_delta).max(8.0);
                 let r = egui::Rect::from_min_size(
@@ -1170,7 +1451,7 @@ impl App {
                     egui::Align2::LEFT_CENTER,
                     "★",
                     egui::FontId::proportional(size),
-                    Color32::from_rgb(0xf2, 0xb7, 0x2c),
+                    th.row.star_color.unwrap_or(Color32::from_rgb(0xf2, 0xb7, 0x2c)),
                 );
                 chip_x += size + 4.0;
             }
@@ -1217,11 +1498,11 @@ impl App {
         }
         let mut button_hit = false;
         if hover && self.settings.sessions_look.hover_buttons {
-            let side = 22.0;
+            let side = th.row.button_side;
             for (n, (tip, color)) in [
-                ("Connect", Color32::from_rgb(0x42, 0x85, 0xf4)),
-                ("Open SFTP", Color32::from_rgb(0x1f, 0xb5, 0x9f)),
-                ("Properties", Color32::from_rgb(0x8d, 0x99, 0xb0)),
+                ("Connect", th.row.button_connect.unwrap_or(Color32::from_rgb(0x42, 0x85, 0xf4))),
+                ("Open SFTP", th.row.button_sftp.unwrap_or(Color32::from_rgb(0x1f, 0xb5, 0x9f))),
+                ("Properties", th.row.button_props.unwrap_or(Color32::from_rgb(0x8d, 0x99, 0xb0))),
             ]
             .into_iter()
             .enumerate()
@@ -1237,7 +1518,7 @@ impl App {
                 let p = ui.painter();
                 p.rect_filled(
                     b,
-                    4.0,
+                    th.row.button_radius,
                     if r.hovered() {
                         color
                     } else {
