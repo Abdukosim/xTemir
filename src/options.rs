@@ -1081,7 +1081,7 @@ fn entry_picker(
             let wanted = search.to_lowercase();
             for entry in entries {
                 let text = describe(&entry.title, &entry.user);
-                if text.to_lowercase().contains(&wanted) {
+                if entry.matches(&wanted) {
                     ui.selectable_value(value, entry.id.clone(), text);
                 }
             }
@@ -4736,7 +4736,7 @@ impl App {
                         let wanted = form.search.to_lowercase();
                         for entry in &entries {
                             let text = describe(&entry.title, &entry.user);
-                            if text.to_lowercase().contains(&wanted) {
+                            if entry.matches(&wanted) {
                                 ui.selectable_value(
                                     &mut form.draft.keepass_entry,
                                     entry.id.clone(),
