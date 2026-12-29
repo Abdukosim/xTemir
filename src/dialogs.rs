@@ -347,7 +347,10 @@ fn confirm_card(ui: &mut egui::Ui, title: &str, body: &str, ok_label: &str) -> O
     });
     ui.add_space(12.0);
     let mut result = None;
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    // A bounded height: a bare right-to-left layout would take all the free height
+    // and push the buttons to the middle of a tall window.
+    let size = egui::vec2(ui.available_width(), 30.0);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
         if crate::ui::danger(ui, ok_label).clicked() {
             result = Some(true);
         }
@@ -403,7 +406,7 @@ impl App {
                 } else if matches!(dialog, Dialog::Color { .. }) {
                     540.0
                 } else if matches!(dialog, Dialog::CloseTab(_) | Dialog::CloseTabs(_) | Dialog::Quit) {
-                    524.0
+                    420.0
                 } else {
                     390.0
                 });
@@ -1931,7 +1934,7 @@ let (ssh, serial, local) =
                                         let wanted = search.to_lowercase();
                                         for e in &entries {
                                             let text = describe(e);
-                                            if text.to_lowercase().contains(&wanted) {
+                                            if e.matches(&wanted) {
                                                 ui.selectable_value(entry, e.id.clone(), text);
                                             }
                                         }
@@ -2337,7 +2340,7 @@ let (ssh, serial, local) =
                                         );
                                         for e in &entries {
                                             let text = format!("{} ({})", e.title, e.user);
-                                            if text.to_lowercase().contains(&wanted) {
+                                            if e.matches(&wanted) {
                                                 ui.selectable_value(
                                                     &mut draft.script_entry,
                                                     e.id.clone(),
@@ -2522,11 +2525,18 @@ let (ssh, serial, local) =
             .min_col_width(LABEL_W)
             .show(ui, |ui| {
                 ui.label(crate::lang::tr("Find"));
-                ui.add(
+                let found = ui.add(
                     egui::TextEdit::singleline(search)
                         .hint_text("narrows the list below")
                         .desired_width(270.0),
                 );
+                if found.changed() && !search.is_empty() {
+                    // Show the narrowed list right away.
+                    egui::Popup::open_id(
+                        ui.ctx(),
+                        ui.make_persistent_id("keepass entry").with("popup"),
+                    );
+                }
                 ui.end_row();
                 ui.label(crate::lang::tr("Entry"));
                 egui::ComboBox::from_id_salt("keepass entry")
@@ -2542,7 +2552,7 @@ let (ssh, serial, local) =
                         let wanted = search.to_lowercase();
                         for entry in &entries {
                             let text = describe(&entry.title, &entry.user, &entry.group);
-                            if text.to_lowercase().contains(&wanted)
+                            if entry.matches(&wanted)
                                 && ui
                                     .selectable_value(
                                         &mut draft.keepass_entry,
@@ -2565,13 +2575,25 @@ let (ssh, serial, local) =
                 } else {
                     "leave empty to keep it"
                 };
-                ui.add_enabled(
-                    writable,
-                    egui::TextEdit::singleline(&mut **new_password)
-                        .password(true)
-                        .hint_text(hint)
-                        .desired_width(270.0),
-                );
+                let show = ui.id().with("show password");
+                let mut visible = ui.data(|d| d.get_temp::<bool>(show)).unwrap_or(false);
+                ui.horizontal(|ui| {
+                    ui.add_enabled(
+                        writable,
+                        egui::TextEdit::singleline(&mut **new_password)
+                            .password(!visible)
+                            .hint_text(hint)
+                            .desired_width(270.0 - 30.0),
+                    );
+                    if ui
+                        .selectable_label(visible, "👁")
+                        .on_hover_text(crate::lang::tr("Show password"))
+                        .clicked()
+                    {
+                        visible = !visible;
+                    }
+                });
+                ui.data_mut(|d| d.insert_temp(show, visible));
                 ui.end_row();
             });
         if !writable {

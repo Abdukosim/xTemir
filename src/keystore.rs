@@ -29,6 +29,23 @@ pub struct Found {
 }
 
 impl Found {
+    /// Whether every word of `query` appears in the title, user, group, url or a tag.
+    pub fn matches(&self, query: &str) -> bool {
+        let hay = format!(
+            "{} {} {} {} {}",
+            self.title,
+            self.user,
+            self.group,
+            self.url,
+            self.tags.join(" ")
+        )
+        .to_lowercase();
+        query
+            .to_lowercase()
+            .split_whitespace()
+            .all(|w| hay.contains(w))
+    }
+
     pub fn has_tag(&self, tag: &str) -> bool {
         !tag.is_empty() && self.tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
     }
