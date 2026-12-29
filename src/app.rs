@@ -1371,7 +1371,7 @@ impl App {
         let Some(t) = tab.content.terminal() else {
             return;
         };
-        if !crate::escalate::is_prompt(&kind, &tab.session.escalation_prompt, &t.cursor_line()) {
+        if !crate::escalate::is_prompt(&kind, &tab.session.escalation_prompt, &t.prompt_line()) {
             self.dialog = Some(msg(
                 "No password prompt is shown. Type the command first, then use this item when it asks for the password.",
             ));
@@ -5134,7 +5134,7 @@ impl App {
             && crate::escalate::is_prompt(
                 &tab.session.escalation,
                 &tab.session.escalation_prompt,
-                &t.cursor_line(),
+                &t.prompt_line(),
             )
         {
             let key = egui::Id::unique(("escalation closed", id));
