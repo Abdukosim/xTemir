@@ -25,11 +25,19 @@ fn radius(ctx: &egui::Context) -> CornerRadius {
 
 fn on(fill: Color32) -> Color32 {
     let l = 0.299 * fill.r() as f32 + 0.587 * fill.g() as f32 + 0.114 * fill.b() as f32;
-    if l > 150.0 { Color32::BLACK } else { Color32::WHITE }
+    if l > 150.0 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
 }
 
 /// A button of the given kind.
-pub fn styled<'a>(ui: &egui::Ui, text: impl Into<egui::WidgetText>, kind: Kind) -> egui::Button<'a> {
+pub fn styled<'a>(
+    ui: &egui::Ui,
+    text: impl Into<egui::WidgetText>,
+    kind: Kind,
+) -> egui::Button<'a> {
     let v = ui.visuals();
     let r = radius(ui.ctx());
     let text: egui::WidgetText = text.into();

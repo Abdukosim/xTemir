@@ -482,10 +482,8 @@ fn lock_card(
                             if ui.memory(|m| m.focused().is_none()) && !submit {
                                 field.request_focus();
                             }
-                            let (r, resp) = ui.allocate_exact_size(
-                                egui::vec2(24.0, 28.0),
-                                Sense::click(),
-                            );
+                            let (r, resp) =
+                                ui.allocate_exact_size(egui::vec2(24.0, 28.0), Sense::click());
                             let c = if resp.hovered() { text } else { weak };
                             let p = ui.painter();
                             let m = r.center();
@@ -521,12 +519,17 @@ fn lock_card(
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         if bad {
-                            ui.label(egui::RichText::new(error).size(12.5).color(v.error_fg_color));
+                            ui.label(
+                                egui::RichText::new(error)
+                                    .size(12.5)
+                                    .color(v.error_fg_color),
+                            );
                         }
                     },
                 );
-                let btn = crate::ui::styled(ui, crate::lang::tr("Unlock"), crate::ui::Kind::Primary)
-                    .min_size(egui::vec2(w, crate::ui::BUTTON_H));
+                let btn =
+                    crate::ui::styled(ui, crate::lang::tr("Unlock"), crate::ui::Kind::Primary)
+                        .min_size(egui::vec2(w, crate::ui::BUTTON_H));
                 if ui.add(btn).clicked() {
                     submit = true;
                 }
@@ -564,7 +567,11 @@ pub(crate) fn hub_button(
         painter.rect_filled(
             rect,
             3.0,
-            ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6),
+            ui.visuals()
+                .widgets
+                .hovered
+                .weak_bg_fill
+                .gamma_multiply(0.6),
         );
     }
     let cell = size * 0.34;
@@ -2426,8 +2433,18 @@ impl App {
                 self.dialog = Some(Dialog::Message(message));
             }
             Action::ImportSshConfig => {
-                let message = match crate::sshconfig::default_path() {
-                    Some(path) => match crate::sshconfig::import(&mut self.store, &path) {
+                // Start at the default ~/.ssh/config, but let the user browse for another file.
+                let mut dialog = rfd::FileDialog::new().set_title("Choose an OpenSSH config file");
+                if let Some(default) = crate::sshconfig::default_path() {
+                    if let Some(dir) = default.parent().filter(|d| d.is_dir()) {
+                        dialog = dialog.set_directory(dir);
+                    }
+                    if default.is_file() {
+                        dialog = dialog.set_file_name("config");
+                    }
+                }
+                if let Some(path) = dialog.pick_file() {
+                    let message = match crate::sshconfig::import(&mut self.store, &path) {
                         Ok(r) => {
                             self.clear_selection();
                             self.save();
@@ -2439,10 +2456,9 @@ impl App {
                             )
                         }
                         Err(e) => format!("No hosts imported: {e:#}"),
-                    },
-                    None => "No home folder found.".into(),
-                };
-                self.dialog = Some(Dialog::Message(message));
+                    };
+                    self.dialog = Some(Dialog::Message(message));
+                }
             }
             Action::Snippet(i) => {
                 if let (Some(snippet), Some(t)) = (
@@ -4221,6 +4237,19 @@ impl App {
                     if current && changed {
                         ui.scroll_to_rect(rect, None);
                     }
+                    // The whole tab, except the close button, selects, drags and has the
+                    // right-click menu: a wide tab (a maximized window) is mostly padding.
+                    let mut area = rect;
+                    if close.rect.center().x > rect.center().x {
+                        area.max.x = area.max.x.min(close.rect.min.x);
+                    } else {
+                        area.min.x = area.min.x.max(close.rect.max.x);
+                    }
+                    let title = ui.interact(
+                        area,
+                        egui::Id::new(("tab area", tab.id)),
+                        Sense::click_and_drag(),
+                    ) | title;
                     title.dnd_set_drag_payload(DraggedTab(tab.id));
                     // Only the title selects: a click area over the whole tab
                     // would lie on top of the close button.
@@ -4541,7 +4570,8 @@ impl App {
     /// The bottom bar has nothing to say without a session tab (and no
     /// pending prefix key), so it is not drawn at all then.
     fn status_bar_wanted(&self) -> bool {
-        self.prefix_until.is_some_and(|t| t > std::time::Instant::now())
+        self.prefix_until
+            .is_some_and(|t| t > std::time::Instant::now())
             || self
                 .tabs
                 .get(self.active)

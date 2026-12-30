@@ -970,7 +970,10 @@ fn page_about(ui: &mut egui::Ui, sessions: &str) {
                 let (icon, _) =
                     ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::hover());
                 if let Some(texture) = crate::about::logo(ui.ctx()) {
-                    ui.put(icon, egui::Image::new(&texture).fit_to_exact_size(icon.size()));
+                    ui.put(
+                        icon,
+                        egui::Image::new(&texture).fit_to_exact_size(icon.size()),
+                    );
                 }
                 ui.label(RichText::new("xTemir").size(22.0).strong());
                 let text = format!(
@@ -1234,7 +1237,10 @@ impl App {
             egui::Vec2::splat(18.0),
         );
         if let Some(texture) = crate::about::logo(ui.ctx()) {
-            ui.put(logo, egui::Image::new(&texture).fit_to_exact_size(logo.size()));
+            ui.put(
+                logo,
+                egui::Image::new(&texture).fit_to_exact_size(logo.size()),
+            );
         }
         ui.painter().text(
             bar.left_center() + egui::vec2(38.0, 0.0),
@@ -1917,7 +1923,7 @@ impl App {
                 crate::lang::tr(
                     "The database stays locked by its own master password. The export is \
                  encrypted too, so it needs a password below. The KeePass key file, if you \
-                 use one, is not included: copy it yourself.",
+                 use one, is included.",
                 ),
             );
         }
@@ -1986,6 +1992,7 @@ impl App {
                     Err(anyhow::anyhow!("The passwords differ."))
                 } else {
                     let db = std::path::PathBuf::from(self.settings.keepass_database.trim());
+                    let key = std::path::PathBuf::from(self.settings.keepass_key_file.trim());
                     crate::audit::log("settings export", &path.display().to_string());
                     backup::export(
                         &path,
@@ -1994,6 +2001,8 @@ impl App {
                         backup::Parts {
                             config: export.with_config,
                             keepass: with_db.then_some(db.as_path()),
+                            key_file: (with_db && !key.as_os_str().is_empty() && key.is_file())
+                                .then_some(key.as_path()),
                         },
                         password,
                     )
@@ -2069,6 +2078,7 @@ impl App {
             match result {
                 Ok(mut found) => {
                     let database = found.keepass.take();
+                    let key_file = found.key_file.take();
                     let merged = backup::merge(
                         &mut self.store,
                         &mut self.settings,
@@ -2083,6 +2093,7 @@ impl App {
                             &mut self.settings,
                             &name,
                             &bytes,
+                            key_file.as_ref(),
                         ) {
                             Ok((path, true)) => {
                                 format!(
