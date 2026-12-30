@@ -3,6 +3,7 @@
 mod about;
 mod app;
 mod askpass;
+mod ui;
 mod audit;
 mod backup;
 mod config;
@@ -50,7 +51,6 @@ mod totp;
 mod transfer;
 mod transfers;
 mod tray;
-mod ui;
 mod update;
 mod vault;
 mod view;

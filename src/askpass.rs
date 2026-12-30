@@ -64,44 +64,40 @@ impl Prompt {
 impl eframe::App for Prompt {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.confirm {
-            egui::CentralPanel::default()
-                .frame(Self::frame(ui))
-                .show(ui, |ui| self.host_key(ui));
+            egui::CentralPanel::default().frame(Self::frame(ui)).show(ui, |ui| self.host_key(ui));
             return;
         }
-        egui::CentralPanel::default()
-            .frame(Self::frame(ui))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(110.0)
-                    .show(ui, |ui| ui.label(&self.text));
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut *self.input)
-                        .password(self.secret)
-                        .desired_width(f32::INFINITY),
-                );
-                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.memory(|m| m.focused().is_none()) && !enter {
-                    field.request_focus();
-                }
-                if self.can_save {
-                    ui.checkbox(&mut self.save, crate::lang::tr("Save password"));
-                }
-                ui.horizontal(|ui| {
-                    let ok = crate::ui::primary(ui, crate::lang::tr("OK")).clicked() || enter;
-                    let cancel = crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked();
-                    if ok {
-                        if self.can_save && self.save && !self.input.is_empty() {
-                            crate::offer::save(&self.text, &self.input);
-                        }
-                        *self.answer.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(self.input.clone());
+        egui::CentralPanel::default().frame(Self::frame(ui)).show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(110.0)
+                .show(ui, |ui| ui.label(&self.text));
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut *self.input)
+                    .password(self.secret)
+                    .desired_width(f32::INFINITY),
+            );
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.memory(|m| m.focused().is_none()) && !enter {
+                field.request_focus();
+            }
+            if self.can_save {
+                ui.checkbox(&mut self.save, crate::lang::tr("Save password"));
+            }
+            ui.horizontal(|ui| {
+                let ok = crate::ui::primary(ui, crate::lang::tr("OK")).clicked() || enter;
+                let cancel = crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked();
+                if ok {
+                    if self.can_save && self.save && !self.input.is_empty() {
+                        crate::offer::save(&self.text, &self.input);
                     }
-                    if ok || cancel {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
+                    *self.answer.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(self.input.clone());
+                }
+                if ok || cancel {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             });
+        });
     }
 }
 
@@ -147,8 +143,7 @@ pub fn run(text: String) -> i32 {
         Box::new(move |cc| {
             // The look of the main window: the same theme, font size and skin.
             let sessions = crate::config::Store::default_path();
-            let settings =
-                crate::settings::Settings::load(&crate::settings::Settings::path_for(&sessions));
+            let settings = crate::settings::Settings::load(&crate::settings::Settings::path_for(&sessions));
             let _ = crate::theme::load_custom(&crate::theme::dir_of(&sessions));
             let _ = crate::lang::select(&settings.language, &crate::lang::dir_of(&sessions));
             crate::theme::apply(&cc.egui_ctx, &settings);

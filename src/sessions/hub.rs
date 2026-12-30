@@ -179,8 +179,10 @@ fn del_btn_at(ui: &mut egui::Ui, pos: Pos2) -> egui::Response {
     let c = rect.center();
     let stroke = Stroke::new(1.6, color);
     for (a, b) in [((-4.5, -4.5), (4.5, 4.5)), ((-4.5, 4.5), (4.5, -4.5))] {
-        ui.painter()
-            .line_segment([c + egui::vec2(a.0, a.1), c + egui::vec2(b.0, b.1)], stroke);
+        ui.painter().line_segment(
+            [c + egui::vec2(a.0, a.1), c + egui::vec2(b.0, b.1)],
+            stroke,
+        );
     }
     r
 }

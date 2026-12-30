@@ -2332,83 +2332,79 @@ impl SftpView {
         {
             save = true;
         }
-        let modal = egui::Modal::new(egui::Id::NULL.with("sftp editor"))
-            .frame(crate::ui::dialog_frame(ctx))
-            .show(ctx, |ui| {
-                let width = (size.x - 120.0).clamp(300.0, 1100.0);
-                let height = (size.y - 220.0).clamp(150.0, 800.0);
-                ui.set_width(width);
-                let dirty = editor.text != editor.saved;
-                ui.horizontal(|ui| {
-                    let mode = if editor.editable { "Edit" } else { "View" };
-                    let mark = if dirty { " *" } else { "" };
-                    ui.label(
-                        egui::RichText::new(format!("{mode}: {}{mark}", editor.path)).strong(),
-                    );
-                });
-                ui.horizontal(|ui| {
-                    if editor.editable {
-                        let can = dirty && !editor.saving;
-                        if ui
-                            .add_enabled(can, egui::Button::new(crate::lang::tr("Save")))
-                            .clicked()
-                        {
-                            save = true;
-                        }
-                    }
-                    if crate::ui::secondary(ui, crate::lang::tr("Close")).clicked() {
-                        close = true;
-                    }
-                    if editor.saving {
-                        ui.label(crate::lang::tr("Saving…"));
-                    } else if editor.editable {
-                        ui.weak(crate::lang::tr("Ctrl+S saves"));
-                    } else {
-                        ui.weak(crate::lang::tr("read-only"));
-                    }
-                });
-                if !editor.error.is_empty() {
-                    ui.colored_label(ui.visuals().error_fg_color, &editor.error);
-                }
-                if editor.confirm_close {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(ui.visuals().warn_fg_color, "Unsaved changes.");
-                        if crate::ui::danger(ui, crate::lang::tr("Discard")).clicked() {
-                            discard = true;
-                        }
-                        if crate::ui::primary(ui, crate::lang::tr("Keep editing")).clicked() {
-                            editor.confirm_close = false;
-                        }
-                    });
-                }
-                ui.separator();
-                egui::ScrollArea::both()
-                    .max_height(height)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let rows = (height / 16.0) as usize;
-                        if editor.editable {
-                            ui.add_enabled(
-                                !editor.saving,
-                                egui::TextEdit::multiline(&mut editor.text)
-                                    .font(egui::TextStyle::Monospace)
-                                    .code_editor()
-                                    .desired_width(f32::INFINITY)
-                                    .desired_rows(rows),
-                            );
-                        } else {
-                            // A shared slice can be selected and copied, not changed.
-                            let mut view = editor.text.as_str();
-                            ui.add(
-                                egui::TextEdit::multiline(&mut view)
-                                    .font(egui::TextStyle::Monospace)
-                                    .code_editor()
-                                    .desired_width(f32::INFINITY)
-                                    .desired_rows(rows),
-                            );
-                        }
-                    });
+        let modal = egui::Modal::new(egui::Id::NULL.with("sftp editor")).frame(crate::ui::dialog_frame(ctx)).show(ctx, |ui| {
+            let width = (size.x - 120.0).clamp(300.0, 1100.0);
+            let height = (size.y - 220.0).clamp(150.0, 800.0);
+            ui.set_width(width);
+            let dirty = editor.text != editor.saved;
+            ui.horizontal(|ui| {
+                let mode = if editor.editable { "Edit" } else { "View" };
+                let mark = if dirty { " *" } else { "" };
+                ui.label(egui::RichText::new(format!("{mode}: {}{mark}", editor.path)).strong());
             });
+            ui.horizontal(|ui| {
+                if editor.editable {
+                    let can = dirty && !editor.saving;
+                    if ui
+                        .add_enabled(can, egui::Button::new(crate::lang::tr("Save")))
+                        .clicked()
+                    {
+                        save = true;
+                    }
+                }
+                if crate::ui::secondary(ui, crate::lang::tr("Close")).clicked() {
+                    close = true;
+                }
+                if editor.saving {
+                    ui.label(crate::lang::tr("Saving…"));
+                } else if editor.editable {
+                    ui.weak(crate::lang::tr("Ctrl+S saves"));
+                } else {
+                    ui.weak(crate::lang::tr("read-only"));
+                }
+            });
+            if !editor.error.is_empty() {
+                ui.colored_label(ui.visuals().error_fg_color, &editor.error);
+            }
+            if editor.confirm_close {
+                ui.horizontal(|ui| {
+                    ui.colored_label(ui.visuals().warn_fg_color, "Unsaved changes.");
+                    if crate::ui::danger(ui, crate::lang::tr("Discard")).clicked() {
+                        discard = true;
+                    }
+                    if crate::ui::primary(ui, crate::lang::tr("Keep editing")).clicked() {
+                        editor.confirm_close = false;
+                    }
+                });
+            }
+            ui.separator();
+            egui::ScrollArea::both()
+                .max_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let rows = (height / 16.0) as usize;
+                    if editor.editable {
+                        ui.add_enabled(
+                            !editor.saving,
+                            egui::TextEdit::multiline(&mut editor.text)
+                                .font(egui::TextStyle::Monospace)
+                                .code_editor()
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(rows),
+                        );
+                    } else {
+                        // A shared slice can be selected and copied, not changed.
+                        let mut view = editor.text.as_str();
+                        ui.add(
+                            egui::TextEdit::multiline(&mut view)
+                                .font(egui::TextStyle::Monospace)
+                                .code_editor()
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(rows),
+                        );
+                    }
+                });
+        });
         if modal.should_close() {
             close = true;
         }
@@ -4066,183 +4062,178 @@ impl SftpView {
         }
         let mut keep = true;
         let mut accepted = false;
-        let modal = egui::Modal::new(egui::Id::unique("sftp prompt"))
-            .frame(crate::ui::dialog_frame(ctx))
-            .show(ctx, |ui| {
-                ui.set_width(340.0);
-                let names = |ui: &mut egui::Ui, names: &[String]| {
-                    egui::ScrollArea::vertical()
-                        .max_height(150.0)
-                        .show(ui, |ui| {
-                            for name in names {
-                                ui.monospace(name);
-                            }
-                        });
-                };
-                let mut typed = false;
-                let ok_label = match &mut prompt {
-                    Prompt::NewFolder(side, name) => {
-                        ui.label(match side {
-                            Side::Local => "Name of the new folder on this computer",
-                            Side::Remote => "Name of the new folder on the server",
-                        });
-                        ui.text_edit_singleline(name).request_focus();
-                        typed = true;
-                        "Create"
-                    }
-                    Prompt::Rename { name, .. } => {
-                        ui.label(crate::lang::tr("New name"));
-                        ui.text_edit_singleline(name).request_focus();
-                        typed = true;
-                        "Rename"
-                    }
-                    Prompt::Delete(Side::Local, paths) => {
-                        ui.label(format!("Move {} item(s) to the recycle bin?", paths.len()));
-                        names(ui, paths);
-                        "Move to Recycle Bin"
-                    }
-                    Prompt::Delete(Side::Remote, paths) => {
-                        ui.label(format!(
-                            "Delete {} item(s) on the server? Folders go with everything \
+        let modal = egui::Modal::new(egui::Id::unique("sftp prompt")).frame(crate::ui::dialog_frame(ctx)).show(ctx, |ui| {
+            ui.set_width(340.0);
+            let names = |ui: &mut egui::Ui, names: &[String]| {
+                egui::ScrollArea::vertical()
+                    .max_height(150.0)
+                    .show(ui, |ui| {
+                        for name in names {
+                            ui.monospace(name);
+                        }
+                    });
+            };
+            let mut typed = false;
+            let ok_label = match &mut prompt {
+                Prompt::NewFolder(side, name) => {
+                    ui.label(match side {
+                        Side::Local => "Name of the new folder on this computer",
+                        Side::Remote => "Name of the new folder on the server",
+                    });
+                    ui.text_edit_singleline(name).request_focus();
+                    typed = true;
+                    "Create"
+                }
+                Prompt::Rename { name, .. } => {
+                    ui.label(crate::lang::tr("New name"));
+                    ui.text_edit_singleline(name).request_focus();
+                    typed = true;
+                    "Rename"
+                }
+                Prompt::Delete(Side::Local, paths) => {
+                    ui.label(format!("Move {} item(s) to the recycle bin?", paths.len()));
+                    names(ui, paths);
+                    "Move to Recycle Bin"
+                }
+                Prompt::Delete(Side::Remote, paths) => {
+                    ui.label(format!(
+                        "Delete {} item(s) on the server? Folders go with everything \
                          in them. This cannot be undone.",
-                            paths.len()
-                        ));
-                        names(ui, paths);
-                        "Delete"
+                        paths.len()
+                    ));
+                    names(ui, paths);
+                    "Delete"
+                }
+                // Shown by `show_overwrite`.
+                Prompt::Exists { .. } => "Overwrite",
+                Prompt::Properties {
+                    paths,
+                    mode,
+                    octal,
+                    info,
+                } => {
+                    ui.strong(
+                        paths
+                            .first()
+                            .map(|p| p.rsplit('/').next().unwrap_or(p).to_string())
+                            .unwrap_or_default(),
+                    );
+                    if paths.len() > 1 {
+                        ui.weak(format!("{} item(s)", paths.len()));
                     }
-                    // Shown by `show_overwrite`.
-                    Prompt::Exists { .. } => "Overwrite",
-                    Prompt::Properties {
-                        paths,
-                        mode,
-                        octal,
-                        info,
-                    } => {
-                        ui.strong(
-                            paths
-                                .first()
-                                .map(|p| p.rsplit('/').next().unwrap_or(p).to_string())
+                    egui::Grid::new("prop info").num_columns(2).show(ui, |ui| {
+                        ui.weak(crate::lang::tr("Type"));
+                        ui.label(crate::lang::tr(if info.folder { "Folder" } else { "File" }));
+                        ui.end_row();
+                        ui.weak(crate::lang::tr("Path"));
+                        ui.label(info.path.as_str());
+                        ui.end_row();
+                        ui.weak(crate::lang::tr("Size"));
+                        match info.usage {
+                            Some((bytes, files, dirs)) if info.folder => {
+                                ui.label(format!(
+                                    "{} ({files} files, {dirs} folders, recursive)",
+                                    size_text(bytes)
+                                ));
+                            }
+                            Some((bytes, ..)) => {
+                                ui.label(size_text(bytes));
+                            }
+                            None => {
+                                ui.weak(crate::lang::tr("counting…"));
+                            }
+                        }
+                        ui.end_row();
+                        ui.weak(crate::lang::tr("Modified"));
+                        ui.label(
+                            chrono::DateTime::from_timestamp(info.modified, 0)
+                                .map(|t| {
+                                    t.with_timezone(&chrono::Local)
+                                        .format("%Y-%m-%d %H:%M")
+                                        .to_string()
+                                })
                                 .unwrap_or_default(),
                         );
-                        if paths.len() > 1 {
-                            ui.weak(format!("{} item(s)", paths.len()));
+                        ui.end_row();
+                        ui.weak(crate::lang::tr("Owner"));
+                        id_field(ui, "prop owner", &info.users, &mut info.new_uid);
+                        ui.end_row();
+                        ui.weak(crate::lang::tr("Group"));
+                        id_field(ui, "prop group", &info.groups, &mut info.new_gid);
+                        ui.end_row();
+                    });
+                    ui.add_space(4.0);
+                    ui.weak(crate::lang::tr("ACCESS"));
+                    let before = *mode;
+                    egui::Grid::new("rights").num_columns(4).show(ui, |ui| {
+                        ui.label("");
+                        for what in ["Read", "Write", "Execute"] {
+                            ui.weak(what);
                         }
-                        egui::Grid::new("prop info").num_columns(2).show(ui, |ui| {
-                            ui.weak(crate::lang::tr("Type"));
-                            ui.label(crate::lang::tr(if info.folder { "Folder" } else { "File" }));
-                            ui.end_row();
-                            ui.weak(crate::lang::tr("Path"));
-                            ui.label(info.path.as_str());
-                            ui.end_row();
-                            ui.weak(crate::lang::tr("Size"));
-                            match info.usage {
-                                Some((bytes, files, dirs)) if info.folder => {
-                                    ui.label(format!(
-                                        "{} ({files} files, {dirs} folders, recursive)",
-                                        size_text(bytes)
-                                    ));
-                                }
-                                Some((bytes, ..)) => {
-                                    ui.label(size_text(bytes));
-                                }
-                                None => {
-                                    ui.weak(crate::lang::tr("counting…"));
+                        ui.end_row();
+                        for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
+                            ui.label(who);
+                            for bit in [4, 2, 1] {
+                                let bit = bit << shift;
+                                let mut on = *mode & bit != 0;
+                                if ui.checkbox(&mut on, "").changed() {
+                                    *mode ^= bit;
                                 }
                             }
                             ui.end_row();
-                            ui.weak(crate::lang::tr("Modified"));
-                            ui.label(
-                                chrono::DateTime::from_timestamp(info.modified, 0)
-                                    .map(|t| {
-                                        t.with_timezone(&chrono::Local)
-                                            .format("%Y-%m-%d %H:%M")
-                                            .to_string()
-                                    })
-                                    .unwrap_or_default(),
-                            );
-                            ui.end_row();
-                            ui.weak(crate::lang::tr("Owner"));
-                            id_field(ui, "prop owner", &info.users, &mut info.new_uid);
-                            ui.end_row();
-                            ui.weak(crate::lang::tr("Group"));
-                            id_field(ui, "prop group", &info.groups, &mut info.new_gid);
-                            ui.end_row();
-                        });
-                        ui.add_space(4.0);
-                        ui.weak(crate::lang::tr("ACCESS"));
-                        let before = *mode;
-                        egui::Grid::new("rights").num_columns(4).show(ui, |ui| {
-                            ui.label("");
-                            for what in ["Read", "Write", "Execute"] {
-                                ui.weak(what);
-                            }
-                            ui.end_row();
-                            for (who, shift) in [("Owner", 6), ("Group", 3), ("Others", 0)] {
-                                ui.label(who);
-                                for bit in [4, 2, 1] {
-                                    let bit = bit << shift;
-                                    let mut on = *mode & bit != 0;
-                                    if ui.checkbox(&mut on, "").changed() {
-                                        *mode ^= bit;
-                                    }
-                                }
-                                ui.end_row();
-                            }
-                        });
-                        if *mode != before {
-                            *octal = format!("{mode:04o}");
                         }
-                        ui.horizontal(|ui| {
-                            ui.label(crate::lang::tr("Octal"));
-                            let field = egui::TextEdit::singleline(octal).desired_width(60.0);
-                            if ui.add(field).changed()
-                                && let Ok(value) = u32::from_str_radix(octal, 8)
-                                && value <= 0o7777
-                            {
-                                *mode = value;
-                            }
-                            if info.folder {
-                                ui.checkbox(
-                                    &mut info.recursive,
-                                    crate::lang::tr("Apply recursively"),
-                                );
-                            }
-                        });
-                        "Apply"
+                    });
+                    if *mode != before {
+                        *octal = format!("{mode:04o}");
                     }
-                    Prompt::Sudo { password, retry } => {
-                        ui.label(if retry.is_some() {
-                            "The server refused this. Serve the files through sudo (as root) \
+                    ui.horizontal(|ui| {
+                        ui.label(crate::lang::tr("Octal"));
+                        let field = egui::TextEdit::singleline(octal).desired_width(60.0);
+                        if ui.add(field).changed()
+                            && let Ok(value) = u32::from_str_radix(octal, 8)
+                            && value <= 0o7777
+                        {
+                            *mode = value;
+                        }
+                        if info.folder {
+                            ui.checkbox(&mut info.recursive, crate::lang::tr("Apply recursively"));
+                        }
+                    });
+                    "Apply"
+                }
+                Prompt::Sudo { password, retry } => {
+                    ui.label(if retry.is_some() {
+                        "The server refused this. Serve the files through sudo (as root) \
                          and try again?"
-                        } else {
-                            "Serve the files through sudo (as root) from now on?"
-                        });
-                        ui.add_space(4.0);
-                        ui.label(crate::lang::tr(
-                            "Password of sudo (leave empty if it needs none)",
-                        ));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut **password)
-                                .password(true)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .request_focus();
-                        ui.weak(crate::lang::tr(
-                            "It stays in memory and goes only to this server.",
-                        ));
-                        typed = true;
-                        "Use sudo"
-                    }
-                };
-                ui.horizontal(|ui| {
-                    // Enter never confirms a deletion or an overwrite.
-                    let enter = typed && ui.input(|i| i.key_pressed(Key::Enter));
-                    accepted = ui.button(ok_label).clicked() || enter;
-                    if ui.button(crate::lang::tr("Cancel")).clicked() {
-                        keep = false;
-                    }
-                });
+                    } else {
+                        "Serve the files through sudo (as root) from now on?"
+                    });
+                    ui.add_space(4.0);
+                    ui.label(crate::lang::tr(
+                        "Password of sudo (leave empty if it needs none)",
+                    ));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut **password)
+                            .password(true)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .request_focus();
+                    ui.weak(crate::lang::tr(
+                        "It stays in memory and goes only to this server.",
+                    ));
+                    typed = true;
+                    "Use sudo"
+                }
+            };
+            ui.horizontal(|ui| {
+                // Enter never confirms a deletion or an overwrite.
+                let enter = typed && ui.input(|i| i.key_pressed(Key::Enter));
+                accepted = ui.button(ok_label).clicked() || enter;
+                if ui.button(crate::lang::tr("Cancel")).clicked() {
+                    keep = false;
+                }
             });
+        });
         if accepted && self.confirm(&prompt) {
             return;
         }
