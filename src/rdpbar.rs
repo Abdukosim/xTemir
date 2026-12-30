@@ -458,8 +458,10 @@ impl RdpBar {
         // The dragged spot, kept inside the picture.
         let base_x = view.center().x - width / 2.0;
         let base_y = view.top() + TOP_GAP;
-        let shown_x = (base_x + self.offset.x).clamp(view.left(), (view.right() - width).max(view.left()));
-        let drag_y = (base_y + self.offset.y).clamp(view.top(), (view.bottom() - BAR_H).max(view.top()));
+        let shown_x =
+            (base_x + self.offset.x).clamp(view.left(), (view.right() - width).max(view.left()));
+        let drag_y =
+            (base_y + self.offset.y).clamp(view.top(), (view.bottom() - BAR_H).max(view.top()));
         let near = pointer.is_some_and(|p| {
             Rect::from_min_max(
                 pos2(shown_x - 12.0, view.top()),
@@ -533,7 +535,10 @@ impl RdpBar {
         if self.dragging {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
             let d = area.response.drag_delta();
-            let nx = (shown_x + d.x).clamp(view.left(), (view.right() - bar_rect.width()).max(view.left()));
+            let nx = (shown_x + d.x).clamp(
+                view.left(),
+                (view.right() - bar_rect.width()).max(view.left()),
+            );
             let ny = (drag_y + d.y).clamp(view.top(), (view.bottom() - BAR_H).max(view.top()));
             self.offset = vec2(nx - base_x, ny - base_y);
             ctx.request_repaint();

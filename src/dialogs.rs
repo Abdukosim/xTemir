@@ -340,7 +340,12 @@ fn confirm_card(ui: &mut egui::Ui, title: &str, body: &str, ok_label: &str) -> O
         p.circle_filled(c + egui::vec2(0.0, 6.8), 1.7, dark);
         ui.add_space(10.0);
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new(title).heading().strong().color(title_color));
+            ui.label(
+                egui::RichText::new(title)
+                    .heading()
+                    .strong()
+                    .color(title_color),
+            );
             ui.add_space(4.0);
             ui.label(egui::RichText::new(body).color(body_color));
         });
@@ -350,14 +355,18 @@ fn confirm_card(ui: &mut egui::Ui, title: &str, body: &str, ok_label: &str) -> O
     // A bounded height: a bare right-to-left layout would take all the free height
     // and push the buttons to the middle of a tall window.
     let size = egui::vec2(ui.available_width(), 30.0);
-    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if crate::ui::danger(ui, ok_label).clicked() {
-            result = Some(true);
-        }
-        if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
-            result = Some(false);
-        }
-    });
+    ui.allocate_ui_with_layout(
+        size,
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            if crate::ui::danger(ui, ok_label).clicked() {
+                result = Some(true);
+            }
+            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
+                result = Some(false);
+            }
+        },
+    );
     result
 }
 
@@ -376,7 +385,10 @@ impl App {
         }
         // A stable id keeps the window's size memory, and the area is kept on screen
         // (a dialog taller than the window used to slide up above the top edge).
-        let backdrop = if matches!(dialog, Dialog::CloseTab(_) | Dialog::CloseTabs(_) | Dialog::Quit) {
+        let backdrop = if matches!(
+            dialog,
+            Dialog::CloseTab(_) | Dialog::CloseTabs(_) | Dialog::Quit
+        ) {
             egui::Color32::from_rgba_unmultiplied(8, 10, 14, 170)
         } else {
             egui::Color32::from_black_alpha(100)

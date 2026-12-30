@@ -23,6 +23,7 @@ pub fn is_prompt(kind: &str, custom: &str, line: &str) -> bool {
         "custom" => !custom.trim().is_empty() && low.contains(&custom.trim().to_lowercase()),
         _ => {
             low.contains("[sudo] password")
+                || low.starts_with("[sudo]") && low.ends_with(':')
                 || low.starts_with("password for ") && low.ends_with(':')
         }
     }
@@ -40,6 +41,7 @@ mod tests {
     #[test]
     fn prompts() {
         assert!(is_prompt("", "", "[sudo] password for user: "));
+        assert!(is_prompt("", "", "[sudo] пароль для user:"));
         assert!(!is_prompt("", "", "user@srv:~$ "));
         assert!(is_prompt("su", "", "Password:"));
         assert!(!is_prompt("su", "", "[sudo] password for user:"));
