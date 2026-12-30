@@ -148,6 +148,16 @@ pub const TERM_TYPES: &[&str] = &[
 pub const LINUX_SYSTEMS: usize = 7;
 
 impl Session {
+    /// The KeePass entry with this session's password: its own, or the one of
+    /// its login script (gateways keep the password there).
+    pub fn password_entry(&self) -> &str {
+        if self.keepass_entry.is_empty() {
+            &self.script_entry
+        } else {
+            &self.keepass_entry
+        }
+    }
+
     /// The path of the `sftp-server` program for this server; `default` (the
     /// one of the Options, maybe empty) when the system is not chosen.
     pub fn sftp_server_path<'a>(&'a self, default: &'a str) -> &'a str {

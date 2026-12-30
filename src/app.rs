@@ -1373,7 +1373,7 @@ impl App {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
-        let entry = tab.session.keepass_entry.clone();
+        let entry = tab.session.password_entry().to_string();
         let kind = tab.session.escalation.clone();
         let Some(t) = tab.content.terminal() else {
             return;
@@ -4100,7 +4100,7 @@ impl App {
                             })
                             .inner
                         });
-                    let (title, close) = frame.inner;
+                    let (_, close) = frame.inner;
                     let rect = frame.response.rect;
                     let hovered = ui
                         .input(|i| i.pointer.hover_pos())
@@ -4237,30 +4237,32 @@ impl App {
                     if current && changed {
                         ui.scroll_to_rect(rect, None);
                     }
-                    // The whole tab, except the close button, selects, drags and has the
-                    // right-click menu: a wide tab (a maximized window) is mostly padding.
-                    let mut area = rect;
-                    if close.rect.center().x > rect.center().x {
-                        area.max.x = area.max.x.min(close.rect.min.x);
-                    } else {
-                        area.min.x = area.min.x.max(close.rect.max.x);
-                    }
-                    let title = ui.interact(
-                        area,
-                        egui::Id::new(("tab area", tab.id)),
+                    // The whole tab answers, not only its text: a right-click on
+                    // the padding or the icon opens the menu too. The close
+                    // button sits under it and is told apart by position.
+                    let whole = ui.interact(
+                        rect,
+                        ui.scope_id().with(("tab", tab.id)),
                         Sense::click_and_drag(),
-                    ) | title;
-                    title.dnd_set_drag_payload(DraggedTab(tab.id));
-                    // Only the title selects: a click area over the whole tab
-                    // would lie on top of the close button.
-                    if title.clicked() || title.secondary_clicked() || title.drag_started() {
+                    );
+                    let on_close = whole
+                        .interact_pointer_pos()
+                        .or_else(|| ui.input(|i| i.pointer.interact_pos()))
+                        .is_some_and(|p| close.rect.contains(p));
+                    whole.dnd_set_drag_payload(DraggedTab(tab.id));
+                    if !on_close
+                        && (whole.clicked() || whole.secondary_clicked() || whole.drag_started())
+                    {
                         self.active = i;
                         self.focus_terminal = true;
                     }
-                    if title.middle_clicked() || close.clicked() {
+                    if (whole.middle_clicked() && !on_close)
+                        || close.clicked()
+                        || (whole.clicked() && on_close)
+                    {
                         actions.push(Action::CloseTab(tab.id));
                     }
-                    let title = title.on_hover_text(format!(
+                    let title = whole.on_hover_text(format!(
                         "{}\n{}",
                         labels[i],
                         session_detail(&tab.session)
@@ -5155,12 +5157,10 @@ impl App {
             theme::paint_terminal_frame(ui, ui.max_rect(), color);
         }
         // A password prompt of sudo, su or doas: a banner offers the KeePass password.
-        if let Content::Shell {
-            terminal: Ok(t), ..
-        } = &tab.content
+        if let Some(t) = tab.content.terminal()
             && tab.session.is_ssh()
             && t.exit_code().is_none()
-            && !tab.session.keepass_entry.is_empty()
+            && !tab.session.password_entry().is_empty()
             && crate::escalate::is_prompt(
                 &tab.session.escalation,
                 &tab.session.escalation_prompt,
