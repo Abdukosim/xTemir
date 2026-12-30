@@ -2433,8 +2433,18 @@ impl App {
                 self.dialog = Some(Dialog::Message(message));
             }
             Action::ImportSshConfig => {
-                let message = match crate::sshconfig::default_path() {
-                    Some(path) => match crate::sshconfig::import(&mut self.store, &path) {
+                // Start at the default ~/.ssh/config, but let the user browse for another file.
+                let mut dialog = rfd::FileDialog::new().set_title("Choose an OpenSSH config file");
+                if let Some(default) = crate::sshconfig::default_path() {
+                    if let Some(dir) = default.parent().filter(|d| d.is_dir()) {
+                        dialog = dialog.set_directory(dir);
+                    }
+                    if default.is_file() {
+                        dialog = dialog.set_file_name("config");
+                    }
+                }
+                if let Some(path) = dialog.pick_file() {
+                    let message = match crate::sshconfig::import(&mut self.store, &path) {
                         Ok(r) => {
                             self.clear_selection();
                             self.save();
@@ -2446,10 +2456,9 @@ impl App {
                             )
                         }
                         Err(e) => format!("No hosts imported: {e:#}"),
-                    },
-                    None => "No home folder found.".into(),
-                };
-                self.dialog = Some(Dialog::Message(message));
+                    };
+                    self.dialog = Some(Dialog::Message(message));
+                }
             }
             Action::Snippet(i) => {
                 if let (Some(snippet), Some(t)) = (

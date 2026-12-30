@@ -33,6 +33,9 @@ struct File {
     store: Store,
     #[serde(default)]
     keepass: Option<Blob>,
+    /// The KeePass key file, when the database uses one.
+    #[serde(default)]
+    key_file: Option<Blob>,
 }
 
 fn yes() -> bool {
@@ -53,6 +56,8 @@ pub struct Backup {
     pub config: bool,
     /// The KeePass database: file name and bytes.
     pub keepass: Option<(String, Vec<u8>)>,
+    /// The KeePass key file: file name and bytes.
+    pub key_file: Option<(String, Vec<u8>)>,
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -85,6 +90,8 @@ pub struct Parts<'a> {
     pub config: bool,
     /// The KeePass database file; needs an export password.
     pub keepass: Option<&'a Path>,
+    /// The KeePass key file, saved with the database.
+    pub key_file: Option<&'a Path>,
 }
 
 pub fn export(
@@ -121,6 +128,23 @@ pub fn export(
         }
         None => None,
     };
+    let key_file = match (parts.keepass, parts.key_file) {
+        (Some(_), Some(key)) => {
+            let size = std::fs::metadata(key)
+                .with_context(|| format!("cannot read the key file {}", key.display()))?
+                .len();
+            if size > LIMIT {
+                bail!("the key file is too large");
+            }
+            Some(Blob {
+                name: key
+                    .file_name()
+                    .map_or_else(|| "keepass.keyx".into(), |n| n.to_string_lossy().into()),
+                data: STANDARD.encode(std::fs::read(key)?),
+            })
+        }
+        _ => None,
+    };
     let file = File {
         tabterm_export: 1,
         config: parts.config,
@@ -140,6 +164,7 @@ pub fn export(
             Store::default()
         },
         keepass,
+        key_file,
     };
     let plain = serde_json::to_vec_pretty(&file)?;
     let text = match password {
@@ -198,11 +223,21 @@ pub fn import(path: &Path, password: &str) -> Result<Backup> {
         }
         None => None,
     };
+    let key_file = match file.key_file {
+        Some(blob) => Some((
+            blob.name,
+            STANDARD
+                .decode(blob.data)
+                .context("the key file in the file is damaged")?,
+        )),
+        None => None,
+    };
     Ok(Backup {
         settings: file.settings,
         store: file.store,
         config: file.config,
         keepass,
+        key_file,
     })
 }
 
@@ -214,6 +249,7 @@ pub fn restore_keepass(
     settings: &mut Settings,
     name: &str,
     bytes: &[u8],
+    key_file: Option<&(String, Vec<u8>)>,
 ) -> Result<(std::path::PathBuf, bool)> {
     // Only a plain file name: the one in the file is not trusted.
     let stem = Path::new(name)
@@ -244,6 +280,36 @@ pub fn restore_keepass(
     let adopt = settings.keepass_database.trim().is_empty();
     if adopt {
         settings.keepass_database = target.display().to_string();
+    }
+    if let Some((key_name, key_bytes)) = key_file {
+        let key_stem = Path::new(key_name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| {
+                !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || "-_ .".contains(c))
+            })
+            .unwrap_or("keepass.keyx");
+        let mut key_target = dir.join(key_stem);
+        let mut n = 1;
+        while key_target.exists() {
+            n += 1;
+            key_target = dir.join(format!("{n}-{key_stem}"));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut out = options
+            .open(&key_target)
+            .with_context(|| format!("cannot write {}", key_target.display()))?;
+        out.write_all(key_bytes)?;
+        out.sync_all()?;
+        if adopt {
+            settings.keepass_key_file = key_target.display().to_string();
+        }
     }
     Ok((target, adopt))
 }
@@ -363,6 +429,7 @@ mod tests {
         Parts {
             config: true,
             keepass: None,
+            key_file: None,
         }
     }
 
@@ -427,6 +494,7 @@ mod tests {
             settings: theirs_settings.clone(),
             config: true,
             keepass: None,
+            key_file: None,
         };
         let first = merge(&mut store, &mut settings, backup(), true);
         assert_eq!(
@@ -457,6 +525,7 @@ mod tests {
         let parts = || Parts {
             config: false,
             keepass: Some(&db),
+            key_file: None,
         };
         let out = dir.join("out.json");
         // The database never goes out without an export password.
@@ -469,11 +538,11 @@ mod tests {
 
         settings.keepass_database.clear();
         let (path, adopted) =
-            restore_keepass(&dir.join("data"), &mut settings, &name, &data).unwrap();
+            restore_keepass(&dir.join("data"), &mut settings, &name, &data, None).unwrap();
         assert!(adopted && settings.keepass_database == path.display().to_string());
         // A second restore keeps the first file and the setting.
         let (second, adopted) =
-            restore_keepass(&dir.join("data"), &mut settings, &name, &data).unwrap();
+            restore_keepass(&dir.join("data"), &mut settings, &name, &data, None).unwrap();
         assert!(!adopted && second != path);
         // Something that is not a database is not exported.
         std::fs::write(&db, b"hello").unwrap();
@@ -488,8 +557,14 @@ mod tests {
             .is_err()
         );
         // A hostile file name cannot leave the folder.
-        let (evil, _) =
-            restore_keepass(&dir.join("data"), &mut settings, "../../x.kdbx", &data).unwrap();
+        let (evil, _) = restore_keepass(
+            &dir.join("data"),
+            &mut settings,
+            "../../x.kdbx",
+            &data,
+            None,
+        )
+        .unwrap();
         assert!(evil.starts_with(dir.join("data")));
         std::fs::remove_dir_all(dir).unwrap();
     }

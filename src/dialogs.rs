@@ -2607,6 +2607,19 @@ let (ssh, serial, local) =
                 });
                 ui.data_mut(|d| d.insert_temp(show, visible));
                 ui.end_row();
+                if visible
+                    && !draft.keepass_entry.is_empty()
+                    && let Some(saved) = keepass.password(&draft.keepass_entry)
+                {
+                    ui.label(crate::lang::tr("Saved"));
+                    let mut text: &str = saved.as_str();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(270.0 - 30.0),
+                    );
+                    ui.end_row();
+                }
             });
         if !writable {
             ui.weak(crate::lang::tr(

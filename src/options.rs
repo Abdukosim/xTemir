@@ -1923,7 +1923,7 @@ impl App {
                 crate::lang::tr(
                     "The database stays locked by its own master password. The export is \
                  encrypted too, so it needs a password below. The KeePass key file, if you \
-                 use one, is not included: copy it yourself.",
+                 use one, is included.",
                 ),
             );
         }
@@ -1992,6 +1992,7 @@ impl App {
                     Err(anyhow::anyhow!("The passwords differ."))
                 } else {
                     let db = std::path::PathBuf::from(self.settings.keepass_database.trim());
+                    let key = std::path::PathBuf::from(self.settings.keepass_key_file.trim());
                     crate::audit::log("settings export", &path.display().to_string());
                     backup::export(
                         &path,
@@ -2000,6 +2001,8 @@ impl App {
                         backup::Parts {
                             config: export.with_config,
                             keepass: with_db.then_some(db.as_path()),
+                            key_file: (with_db && !key.as_os_str().is_empty() && key.is_file())
+                                .then_some(key.as_path()),
                         },
                         password,
                     )
@@ -2075,6 +2078,7 @@ impl App {
             match result {
                 Ok(mut found) => {
                     let database = found.keepass.take();
+                    let key_file = found.key_file.take();
                     let merged = backup::merge(
                         &mut self.store,
                         &mut self.settings,
@@ -2089,6 +2093,7 @@ impl App {
                             &mut self.settings,
                             &name,
                             &bytes,
+                            key_file.as_ref(),
                         ) {
                             Ok((path, true)) => {
                                 format!(
