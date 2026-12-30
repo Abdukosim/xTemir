@@ -482,10 +482,8 @@ fn lock_card(
                             if ui.memory(|m| m.focused().is_none()) && !submit {
                                 field.request_focus();
                             }
-                            let (r, resp) = ui.allocate_exact_size(
-                                egui::vec2(24.0, 28.0),
-                                Sense::click(),
-                            );
+                            let (r, resp) =
+                                ui.allocate_exact_size(egui::vec2(24.0, 28.0), Sense::click());
                             let c = if resp.hovered() { text } else { weak };
                             let p = ui.painter();
                             let m = r.center();
@@ -521,12 +519,17 @@ fn lock_card(
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         if bad {
-                            ui.label(egui::RichText::new(error).size(12.5).color(v.error_fg_color));
+                            ui.label(
+                                egui::RichText::new(error)
+                                    .size(12.5)
+                                    .color(v.error_fg_color),
+                            );
                         }
                     },
                 );
-                let btn = crate::ui::styled(ui, crate::lang::tr("Unlock"), crate::ui::Kind::Primary)
-                    .min_size(egui::vec2(w, crate::ui::BUTTON_H));
+                let btn =
+                    crate::ui::styled(ui, crate::lang::tr("Unlock"), crate::ui::Kind::Primary)
+                        .min_size(egui::vec2(w, crate::ui::BUTTON_H));
                 if ui.add(btn).clicked() {
                     submit = true;
                 }
@@ -564,7 +567,11 @@ pub(crate) fn hub_button(
         painter.rect_filled(
             rect,
             3.0,
-            ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.6),
+            ui.visuals()
+                .widgets
+                .hovered
+                .weak_bg_fill
+                .gamma_multiply(0.6),
         );
     }
     let cell = size * 0.34;
@@ -1366,7 +1373,7 @@ impl App {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
-        let entry = tab.session.keepass_entry.clone();
+        let entry = tab.session.password_entry().to_string();
         let kind = tab.session.escalation.clone();
         let Some(t) = tab.content.terminal() else {
             return;
@@ -4084,7 +4091,7 @@ impl App {
                             })
                             .inner
                         });
-                    let (title, close) = frame.inner;
+                    let (_, close) = frame.inner;
                     let rect = frame.response.rect;
                     let hovered = ui
                         .input(|i| i.pointer.hover_pos())
@@ -4221,17 +4228,32 @@ impl App {
                     if current && changed {
                         ui.scroll_to_rect(rect, None);
                     }
-                    title.dnd_set_drag_payload(DraggedTab(tab.id));
-                    // Only the title selects: a click area over the whole tab
-                    // would lie on top of the close button.
-                    if title.clicked() || title.secondary_clicked() || title.drag_started() {
+                    // The whole tab answers, not only its text: a right-click on
+                    // the padding or the icon opens the menu too. The close
+                    // button sits under it and is told apart by position.
+                    let whole = ui.interact(
+                        rect,
+                        ui.scope_id().with(("tab", tab.id)),
+                        Sense::click_and_drag(),
+                    );
+                    let on_close = whole
+                        .interact_pointer_pos()
+                        .or_else(|| ui.input(|i| i.pointer.interact_pos()))
+                        .is_some_and(|p| close.rect.contains(p));
+                    whole.dnd_set_drag_payload(DraggedTab(tab.id));
+                    if !on_close
+                        && (whole.clicked() || whole.secondary_clicked() || whole.drag_started())
+                    {
                         self.active = i;
                         self.focus_terminal = true;
                     }
-                    if title.middle_clicked() || close.clicked() {
+                    if (whole.middle_clicked() && !on_close)
+                        || close.clicked()
+                        || (whole.clicked() && on_close)
+                    {
                         actions.push(Action::CloseTab(tab.id));
                     }
-                    let title = title.on_hover_text(format!(
+                    let title = whole.on_hover_text(format!(
                         "{}\n{}",
                         labels[i],
                         session_detail(&tab.session)
@@ -4541,7 +4563,8 @@ impl App {
     /// The bottom bar has nothing to say without a session tab (and no
     /// pending prefix key), so it is not drawn at all then.
     fn status_bar_wanted(&self) -> bool {
-        self.prefix_until.is_some_and(|t| t > std::time::Instant::now())
+        self.prefix_until
+            .is_some_and(|t| t > std::time::Instant::now())
             || self
                 .tabs
                 .get(self.active)
@@ -5125,12 +5148,10 @@ impl App {
             theme::paint_terminal_frame(ui, ui.max_rect(), color);
         }
         // A password prompt of sudo, su or doas: a banner offers the KeePass password.
-        if let Content::Shell {
-            terminal: Ok(t), ..
-        } = &tab.content
+        if let Some(t) = tab.content.terminal()
             && tab.session.is_ssh()
             && t.exit_code().is_none()
-            && !tab.session.keepass_entry.is_empty()
+            && !tab.session.password_entry().is_empty()
             && crate::escalate::is_prompt(
                 &tab.session.escalation,
                 &tab.session.escalation_prompt,
