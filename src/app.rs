@@ -1703,11 +1703,10 @@ impl App {
         if session.gateway.is_empty() || !session.is_ssh() || self.gateway_of(session).is_some() {
             return false;
         }
-        self.dialog = Some(Dialog::Message(format!(
-            "\"{}\" goes through the gateway \"{}\", which is not available: it was \
-             removed, or its plugin is missing or switched off (Options > Plugins).",
-            session.name, session.gateway
-        )));
+        self.dialog = Some(Dialog::GatewayMissing {
+            session: session.name.clone(),
+            gateway: session.gateway.clone(),
+        });
         true
     }
 
