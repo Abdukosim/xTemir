@@ -356,6 +356,47 @@ impl Terminal {
     }
 
     /// How long nothing has been sent to the program.
+    /// The text of the line the cursor is on (the prompt being answered).
+    pub fn cursor_row(&self) -> i64 {
+        let term = self.screen();
+        let g = term.grid();
+        g.history_size() as i64 + i64::from(g.cursor.point.line.0)
+    }
+
+    pub fn cursor_line(&self) -> String {
+        use alacritty_terminal::index::{Column, Point};
+        let term = self.screen();
+        let grid = term.grid();
+        let line = grid.cursor.point.line;
+        (0..grid.columns())
+            .map(|c| grid[Point::new(line, Column(c))].c)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
+    /// The line a password prompt would be on: the cursor line, or the line
+    /// above it when the cursor already moved to a fresh empty line (some
+    /// gateways end the prompt with a line break).
+    pub fn prompt_line(&self) -> String {
+        use alacritty_terminal::index::{Column, Line, Point};
+        let line = self.cursor_line();
+        if !line.is_empty() {
+            return line;
+        }
+        let term = self.screen();
+        let grid = term.grid();
+        let above = grid.cursor.point.line.0 - 1;
+        if above < -(grid.history_size() as i32) {
+            return line;
+        }
+        (0..grid.columns())
+            .map(|c| grid[Point::new(Line(above), Column(c))].c)
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    }
+
     pub fn quiet_for(&self) -> std::time::Duration {
         lock(&self.last_input).elapsed()
     }

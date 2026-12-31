@@ -309,6 +309,67 @@ pub fn secret(ui: &mut egui::Ui, label: &str, value: &mut String) {
     ui.end_row();
 }
 
+/// The centered Nord confirmation card shared by the close/exit warnings.
+/// Returns `Some(true)` when confirmed and `Some(false)` when cancelled.
+fn confirm_card(ui: &mut egui::Ui, title: &str, body: &str, ok_label: &str) -> Option<bool> {
+    let v = ui.visuals();
+    let warn = v.warn_fg_color;
+    let ring = v.widgets.inactive.weak_bg_fill;
+    let dark = v.window_fill;
+    let (title_color, body_color) = (v.text_color(), v.weak_text_color());
+    ui.horizontal_top(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
+        let c = rect.center();
+        let p = ui.painter();
+        p.circle_filled(c, 32.0, ring);
+        p.circle_filled(c, 25.0, dark);
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                c + egui::vec2(0.0, -14.0),
+                c + egui::vec2(14.0, 11.0),
+                c + egui::vec2(-14.0, 11.0),
+            ],
+            warn,
+            egui::Stroke::NONE,
+        ));
+        p.rect_filled(
+            egui::Rect::from_center_size(c + egui::vec2(0.0, -1.0), egui::vec2(3.0, 9.0)),
+            1.0,
+            dark,
+        );
+        p.circle_filled(c + egui::vec2(0.0, 6.8), 1.7, dark);
+        ui.add_space(10.0);
+        ui.vertical(|ui| {
+            ui.label(
+                egui::RichText::new(title)
+                    .heading()
+                    .strong()
+                    .color(title_color),
+            );
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(body).color(body_color));
+        });
+    });
+    ui.add_space(12.0);
+    let mut result = None;
+    // A bounded height: a bare right-to-left layout would take all the free height
+    // and push the buttons to the middle of a tall window.
+    let size = egui::vec2(ui.available_width(), 30.0);
+    ui.allocate_ui_with_layout(
+        size,
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            if crate::ui::danger(ui, ok_label).clicked() {
+                result = Some(true);
+            }
+            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
+                result = Some(false);
+            }
+        },
+    );
+    result
+}
+
 impl App {
     pub fn dialogs(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.dialog.take() else {
@@ -318,23 +379,46 @@ impl App {
         let mut quit = false;
         let folders = self.store.all_folders();
         // The default modal frame uses the narrow menu margin; dialogs need air.
-        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(14));
+        let mut frame = crate::ui::dialog_frame(ctx);
+        if matches!(dialog, Dialog::Options(_) | Dialog::About) {
+            frame = frame.inner_margin(egui::Margin::ZERO);
+        }
         // A stable id keeps the window's size memory, and the area is kept on screen
         // (a dialog taller than the window used to slide up above the top edge).
+        let backdrop = if matches!(
+            dialog,
+            Dialog::CloseTab(_) | Dialog::CloseTabs(_) | Dialog::Quit
+        ) {
+            egui::Color32::from_rgba_unmultiplied(8, 10, 14, 170)
+        } else {
+            egui::Color32::from_black_alpha(100)
+        };
         let modal = egui::Modal::new(egui::Id::unique("dialog"))
+            .backdrop_color(backdrop)
             .frame(frame)
-            .area(
+            .area(if let Dialog::Options(state) = &dialog {
+                // Options can be dragged by its title bar.
+                egui::Area::new(egui::Id::unique("options dialog"))
+                    .kind(egui::UiKind::Modal)
+                    .order(egui::Order::Foreground)
+                    .pivot(egui::Align2::CENTER_CENTER)
+                    .fixed_pos(ctx.content_rect().center() + state.offset)
+                    .constrain(true)
+                    .constrain_to(ctx.content_rect())
+            } else {
                 egui::Modal::default_area(egui::Id::unique("dialog"))
                     .constrain(true)
-                    .constrain_to(ctx.content_rect()),
-            )
+                    .constrain_to(ctx.content_rect())
+            })
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Options(_)) {
-                    930.0
+                    (ctx.content_rect().width() - 40.0).clamp(760.0, 1040.0)
                 } else if matches!(dialog, Dialog::Edit { .. }) {
                     (ctx.content_rect().width() - 60.0).clamp(520.0, 900.0)
                 } else if matches!(dialog, Dialog::Color { .. }) {
                     540.0
+                } else if matches!(dialog, Dialog::CloseTab(_) | Dialog::CloseTabs(_) | Dialog::Quit) {
+                    420.0
                 } else {
                     390.0
                 });
@@ -524,7 +608,7 @@ let (ssh, serial, local) =
                                 &inherited,
                                 &self.settings.scheme,
                             );
-                            if ui.button(crate::lang::tr("Reset")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Reset")).clicked() {
                                 draft.style = crate::config::TabStyle::default();
                             }
                         } else if matches!(tab_now, 0 | 5) {
@@ -550,7 +634,7 @@ let (ssh, serial, local) =
                                                 .hint_text(hint)
                                                 .desired_width(192.0),
                                         );
-                                        if ui.button(crate::lang::tr("Browse…")).clicked() {
+                                        if crate::ui::secondary(ui, crate::lang::tr("Browse…")).clicked() {
                                             browse_key = true;
                                         }
                                     });
@@ -650,7 +734,7 @@ let (ssh, serial, local) =
                                             .hint_text("OpenSSH private key")
                                             .desired_width(270.0),
                                     );
-                                    if ui.button(crate::lang::tr("Browse…")).clicked() {
+                                    if crate::ui::secondary(ui, crate::lang::tr("Browse…")).clicked() {
                                         browse_key = true;
                                     }
                                 });
@@ -774,6 +858,40 @@ let (ssh, serial, local) =
                                 }
                             }
 
+                            if draft.is_ssh() {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized([110.0, 18.0], egui::Label::new(crate::lang::tr("Escalation")));
+                                    egui::ComboBox::from_id_salt("escalation")
+                                        .selected_text(crate::lang::tr(
+                                            crate::escalate::KINDS
+                                                .iter()
+                                                .find(|(k, _)| *k == draft.escalation)
+                                                .map_or("sudo", |(_, n)| n),
+                                        ))
+                                        .show_ui(ui, |ui| {
+                                            for (key, name) in crate::escalate::KINDS {
+                                                ui.selectable_value(
+                                                    &mut draft.escalation,
+                                                    key.to_string(),
+                                                    crate::lang::tr(name),
+                                                );
+                                            }
+                                        });
+                                    if draft.escalation == "custom" {
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut draft.escalation_prompt)
+                                                .desired_width(f32::INFINITY)
+                                                .hint_text(crate::lang::tr("text of its password prompt")),
+                                        );
+                                    }
+                                })
+                                .response
+                                .on_hover_text(crate::lang::tr(
+                                    "The tool that asks for a password after login. A banner offers the \
+                                     KeePass password: the custom field \"sudo\" (\"root\" for su) of the \
+                                     entry, else its login password. Sent only when you press the button.",
+                                ));
+                            }
                             if draft.is_ssh() || draft.is_serial() {
                                 crate::menu::check(ui,
                                     &mut draft.anti_idle,
@@ -1003,6 +1121,17 @@ let (ssh, serial, local) =
                             });
                             }
 
+                        if draft.is_ssh() {
+                            ui.add_space(6.0);
+                            ui.separator();
+                            crate::menu::title(ui, crate::lang::tr("Server system (Status panel)"));
+                            let mut systems = vec![("", "Auto (uname -s)")];
+                            systems.extend(
+                                crate::status::collect::OS_TYPES.iter().map(|(k, n, _)| (*k, *n)),
+                            );
+                            choice_row(ui, "host os type", "OS type", &mut draft.os_type, &systems);
+                            ui.weak(crate::lang::tr(crate::status::collect::os_hint(&draft.os_type)));
+                        }
                         ui.add_space(6.0);
                         ui.separator();
                         crate::menu::title(ui, crate::lang::tr("Terminal (empty = the global setting)"));
@@ -1089,7 +1218,7 @@ let (ssh, serial, local) =
                             ui.colored_label(ui.visuals().error_fg_color, error.as_str());
                         }
                         ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Save")).clicked() {
+                            if crate::ui::primary(ui, crate::lang::tr("Save")).clicked() {
                                 let mut s = draft.clone();
                                 s.host = s.host.trim().into();
                                 s.user = s.user.trim().into();
@@ -1147,7 +1276,7 @@ let (ssh, serial, local) =
                                     _ => *error = "Port must be 1-65535".into(),
                                 }
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
@@ -1268,7 +1397,7 @@ let (ssh, serial, local) =
                         }
                         *icon = look.to_text();
                         ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Save")).clicked() || enter {
+                            if crate::ui::primary(ui, crate::lang::tr("Save")).clicked() || enter {
                                 let new = normalize_folder(name);
                                 if !new.is_empty() {
                                     match old {
@@ -1289,7 +1418,7 @@ let (ssh, serial, local) =
                                     keep = false;
                                 }
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
@@ -1352,7 +1481,7 @@ let (ssh, serial, local) =
                             go |= now;
                         }
                         ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Connect")).clicked() || go {
+                            if crate::ui::primary(ui, crate::lang::tr("Connect")).clicked() || go {
                                 match ssh::parse_target(target).filter(|s| ssh::args(s).is_ok()) {
                                     Some(s) => {
                                         self.quick_used(target, &s);
@@ -1362,26 +1491,42 @@ let (ssh, serial, local) =
                                     None => *error = true,
                                 }
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
                     }
                     Dialog::DeleteSessions(indices) => {
-                        match indices.as_slice() {
+                        let title = match indices.as_slice() {
+                            [_] => crate::lang::tr("Delete this host?"),
+                            _ => crate::lang::tr("Delete these hosts?"),
+                        };
+                        let body = match indices.as_slice() {
                             [i] => {
-                                let name = self.store.sessions.get(*i).map(|s| s.name.as_str());
-                                ui.label(format!(
-                                    "Delete session \"{}\"?",
-                                    name.unwrap_or_default()
-                                ));
+                                let name = self
+                                    .store
+                                    .sessions
+                                    .get(*i)
+                                    .map(|s| s.name.clone())
+                                    .unwrap_or_default();
+                                format!(
+                                    "\"{name}\"\n{}",
+                                    crate::lang::tr("Only the session entry is removed. Saved passwords are not touched.")
+                                )
                             }
-                            many => {
-                                ui.label(format!("Delete {} sessions?", many.len()));
-                            }
+                            many => format!(
+                                "{} {}\n{}",
+                                many.len(),
+                                crate::lang::tr("hosts will be deleted."),
+                                crate::lang::tr("Only the session entry is removed. Saved passwords are not touched.")
+                            ),
+                        };
+                        let answer = confirm_card(ui, &title, &body, &crate::lang::tr("Delete"));
+                        if answer == Some(false) {
+                            keep = false;
                         }
-                        ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Delete")).clicked() {
+                        {
+                            if answer == Some(true) {
                                 indices.sort_unstable();
                                 // From the end so the earlier indices stay valid.
                                 for &i in indices.iter().rev() {
@@ -1403,16 +1548,13 @@ let (ssh, serial, local) =
                                 self.save();
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
-                                keep = false;
-                            }
-                        });
+                        }
                     }
                     Dialog::ConfirmProd { names, then } => {
                         ui.heading(crate::lang::tr("Connect to PROD?"));
                         ui.label(names.join(", "));
                         ui.horizontal(|ui| {
-                            let go = ui.button(crate::lang::tr("Connect"));
+                            let go = crate::ui::primary(ui, crate::lang::tr("Connect"));
                             go.request_focus();
                             if go.clicked() {
                                 keep = false;
@@ -1420,39 +1562,46 @@ let (ssh, serial, local) =
                                     self.run_now(*action, ui.ctx());
                                 }
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
                     }
                     Dialog::CloseTab(id) => {
-                        ui.label(crate::lang::tr("The tab is still connected or transferring. Close it?"));
-                        ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Close Tab")).clicked() {
+                        match confirm_card(
+                            ui,
+                            &crate::lang::tr("Close this tab?"),
+                            &crate::lang::tr(
+                                "The tab is still connected or transferring.\nClosing it ends the session and stops any running transfers.",
+                            ),
+                            &crate::lang::tr("Close Tab"),
+                        ) {
+                            Some(true) => {
                                 self.close_tab(*id);
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
-                                keep = false;
-                            }
-                        });
+                            Some(false) => keep = false,
+                            None => {}
+                        }
                     }
                     Dialog::CloseTabs(ids) => {
-                        ui.label(format!(
-                            "{} tabs will be closed and some are still connected. Close them?",
-                            ids.len()
-                        ));
-                        ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Close Tabs")).clicked() {
+                        match confirm_card(
+                            ui,
+                            &crate::lang::tr("Close these tabs?"),
+                            &crate::lang::tr(
+                                "Some of the selected tabs are still connected.\nClosing them ends their sessions and stops any running transfers.",
+                            ),
+                            &crate::lang::tr("Close Tabs"),
+                        ) {
+                            Some(true) => {
                                 for id in ids.clone() {
                                     self.close_tab(id);
                                 }
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
-                                keep = false;
-                            }
-                        });
+                            Some(false) => keep = false,
+                            None => {}
+                        }
                     }
                     Dialog::Paste { tab, text } => {
                         ui.heading(format!("Paste {} lines?", text.trim_end().lines().count()));
@@ -1462,7 +1611,7 @@ let (ssh, serial, local) =
                         ui.weak(crate::lang::tr("Enter pastes, Esc cancels."));
                         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.horizontal(|ui| {
-                            let paste = ui.button(crate::lang::tr("Paste"));
+                            let paste = crate::ui::primary(ui, crate::lang::tr("Paste"));
                             paste.request_focus();
                             if paste.clicked() || enter {
                                 if let Some(t) = self
@@ -1475,7 +1624,7 @@ let (ssh, serial, local) =
                                 }
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked()
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked()
                                 || ui.input(|i| i.key_pressed(egui::Key::Escape))
                             {
                                 keep = false;
@@ -1517,16 +1666,16 @@ let (ssh, serial, local) =
                         }));
                         ui.separator();
                         ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("OK")).clicked() {
+                            if crate::ui::primary(ui, crate::lang::tr("OK")).clicked() {
                                 let target = target.clone();
                                 let style = style.clone();
                                 self.set_style(&target, style);
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Reset")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Reset")).clicked() {
                                 *style = crate::config::TabStyle::default();
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
@@ -1545,14 +1694,14 @@ let (ssh, serial, local) =
                             edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.weak(crate::lang::tr("Empty: use the name of the session again."));
                         ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("OK")).clicked() || enter {
+                            if crate::ui::primary(ui, crate::lang::tr("OK")).clicked() || enter {
                                 let name = text.trim().to_string();
                                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == *tab) {
                                     t.custom = (!name.is_empty()).then_some(name);
                                 }
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
@@ -1576,7 +1725,7 @@ let (ssh, serial, local) =
                             ui.colored_label(egui::Color32::LIGHT_RED, error.as_str());
                         }
                         ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Create")).clicked() {
+                            if crate::ui::primary(ui, crate::lang::tr("Create")).clicked() {
                                 if new.chars().count() < MIN_PASSWORD {
                                     *error = format!("Use at least {MIN_PASSWORD} characters.");
                                 } else if **new != **repeat {
@@ -1588,7 +1737,7 @@ let (ssh, serial, local) =
                                     }
                                 }
                             }
-                            if ui.button(crate::lang::tr("Skip")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Skip")).clicked() {
                                 keep = false;
                             }
                         });
@@ -1598,17 +1747,21 @@ let (ssh, serial, local) =
                         }
                     }
                     Dialog::Quit => {
-                        let n = self.tabs.iter().filter(|t| t.needs_confirm()).count();
-                        ui.label(format!("{n} tab(s) still connected. Exit anyway?"));
-                        ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Exit")).clicked() {
+                        match confirm_card(
+                            ui,
+                            &crate::lang::tr("Exit xTemir?"),
+                            &crate::lang::tr(
+                                "Some tabs are still connected.\nExiting ends their sessions and stops any running transfers.",
+                            ),
+                            &crate::lang::tr("Exit"),
+                        ) {
+                            Some(true) => {
                                 quit = true;
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
-                                keep = false;
-                            }
-                        });
+                            Some(false) => keep = false,
+                            None => {}
+                        }
                     }
                     Dialog::Log { title, text } => {
                         ui.strong(format!("Connection log: {title}"));
@@ -1626,17 +1779,17 @@ let (ssh, serial, local) =
                                 );
                             });
                         ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Copy")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Copy")).clicked() {
                                 ui.ctx().copy_text(text.clone());
                             }
-                            if ui.button(crate::lang::tr("Close")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Close")).clicked() {
                                 keep = false;
                             }
                         });
                     }
                     Dialog::Message(text) => {
                         ui.label(text.as_str());
-                        if ui.button(crate::lang::tr("OK")).clicked() {
+                        if crate::ui::primary(ui, crate::lang::tr("OK")).clicked() {
                             keep = false;
                         }
                     }
@@ -1670,7 +1823,7 @@ let (ssh, serial, local) =
                         let enter = edit.lost_focus()
                             && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.horizontal(|ui| {
-                            if (ui.button(crate::lang::tr("Add")).clicked() || enter)
+                            if (crate::ui::primary(ui, crate::lang::tr("Add")).clicked() || enter)
                                 && !tag.trim().is_empty()
                             {
                                 let new = tag.trim().to_uppercase();
@@ -1684,7 +1837,7 @@ let (ssh, serial, local) =
                                 self.save();
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
@@ -1723,7 +1876,7 @@ let (ssh, serial, local) =
                                 });
                         });
                         ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Apply")).clicked() {
+                            if crate::ui::primary(ui, crate::lang::tr("Apply")).clicked() {
                                 let folder = folder.clone();
                                 for s in &mut self.store.sessions {
                                     if s.is_ssh() && in_group(&s.folder, &folder) {
@@ -1733,7 +1886,7 @@ let (ssh, serial, local) =
                                 self.save();
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
@@ -1793,7 +1946,7 @@ let (ssh, serial, local) =
                                         let wanted = search.to_lowercase();
                                         for e in &entries {
                                             let text = describe(e);
-                                            if text.to_lowercase().contains(&wanted) {
+                                            if e.matches(&wanted) {
                                                 ui.selectable_value(entry, e.id.clone(), text);
                                             }
                                         }
@@ -1861,7 +2014,7 @@ let (ssh, serial, local) =
                                 self.save();
                                 keep = false;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
@@ -1928,7 +2081,7 @@ let (ssh, serial, local) =
                             ui.colored_label(ui.visuals().error_fg_color, error.as_str());
                         }
                         ui.horizontal(|ui| {
-                            if ui.button(crate::lang::tr("Connect")).clicked() || enter {
+                            if crate::ui::primary(ui, crate::lang::tr("Connect")).clicked() || enter {
                                 match found.script(values) {
                                     Ok(script) => {
                                         for (field, value) in
@@ -1953,7 +2106,7 @@ let (ssh, serial, local) =
                                     Err(e) => *error = format!("{e:#}"),
                                 }
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                         });
@@ -1980,7 +2133,7 @@ let (ssh, serial, local) =
                         }
                         ui.horizontal(|ui| {
                             let mut go = false;
-                            if ui.button(crate::lang::tr("Unlock")).clicked() || enter {
+                            if crate::ui::primary(ui, crate::lang::tr("Unlock")).clicked() || enter {
                                 let path = std::path::Path::new(&self.settings.keepass_database);
                                 let key_file = &self.settings.keepass_key_file;
                                 match KeePass::open(path, password, key_file) {
@@ -1995,10 +2148,10 @@ let (ssh, serial, local) =
                                     }
                                 }
                             }
-                            if ui.button(crate::lang::tr("Connect without it")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Connect without it")).clicked() {
                                 go = true;
                             }
-                            if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
                                 keep = false;
                             }
                             if go {
@@ -2013,15 +2166,7 @@ let (ssh, serial, local) =
                         keep = self.options_ui(ui, state);
                     }
                     Dialog::About => {
-                        ui.heading(concat!("xTemir ", env!("CARGO_PKG_VERSION")));
-                        ui.label(crate::lang::tr("Tabbed SSH session manager. PolyForm Noncommercial 1.0.0."));
-                        ui.label(
-                            crate::lang::tr("No telemetry. Passwords are saved only in your KeePass database."),
-                        );
-                        ui.label(format!("Sessions file: {}", self.path.display()));
-                        if ui.button(crate::lang::tr("OK")).clicked() {
-                            keep = false;
-                        }
+                        keep = self.about_ui(ui);
                     }
                 }
             });
@@ -2070,7 +2215,11 @@ let (ssh, serial, local) =
     }
 
     /// Saves a newly typed password and links the session to it.
-    fn save_password(&mut self, session: &mut Session, password: &str) -> anyhow::Result<()> {
+    pub(crate) fn save_password(
+        &mut self,
+        session: &mut Session,
+        password: &str,
+    ) -> anyhow::Result<()> {
         if password.is_empty() {
             return Ok(());
         }
@@ -2079,7 +2228,11 @@ let (ssh, serial, local) =
             .keepass
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("Unlock the KeePass database first."))?;
-        let scheme = if session.is_ssh() { "ssh" } else { &session.protocol };
+        let scheme = if session.is_ssh() {
+            "ssh"
+        } else {
+            &session.protocol
+        };
         let url = format!("{scheme}://{}:{}", session.host, session.port);
         session.keepass_entry = keepass.store(
             &session.keepass_entry,
@@ -2199,7 +2352,7 @@ let (ssh, serial, local) =
                                         );
                                         for e in &entries {
                                             let text = format!("{} ({})", e.title, e.user);
-                                            if text.to_lowercase().contains(&wanted) {
+                                            if e.matches(&wanted) {
                                                 ui.selectable_value(
                                                     &mut draft.script_entry,
                                                     e.id.clone(),
@@ -2341,7 +2494,7 @@ let (ssh, serial, local) =
                         .hint_text("database password")
                         .desired_width(200.0),
                 );
-                if ui.button(crate::lang::tr("Unlock")).clicked() {
+                if crate::ui::primary(ui, crate::lang::tr("Unlock")).clicked() {
                     let path = std::path::Path::new(&self.settings.keepass_database);
                     let key_file = &self.settings.keepass_key_file;
                     match KeePass::open(path, database_password, key_file) {
@@ -2384,11 +2537,18 @@ let (ssh, serial, local) =
             .min_col_width(LABEL_W)
             .show(ui, |ui| {
                 ui.label(crate::lang::tr("Find"));
-                ui.add(
+                let found = ui.add(
                     egui::TextEdit::singleline(search)
                         .hint_text("narrows the list below")
                         .desired_width(270.0),
                 );
+                if found.changed() && !search.is_empty() {
+                    // Show the narrowed list right away.
+                    egui::Popup::open_id(
+                        ui.ctx(),
+                        ui.make_persistent_id("keepass entry").with("popup"),
+                    );
+                }
                 ui.end_row();
                 ui.label(crate::lang::tr("Entry"));
                 egui::ComboBox::from_id_salt("keepass entry")
@@ -2404,7 +2564,7 @@ let (ssh, serial, local) =
                         let wanted = search.to_lowercase();
                         for entry in &entries {
                             let text = describe(&entry.title, &entry.user, &entry.group);
-                            if text.to_lowercase().contains(&wanted)
+                            if entry.matches(&wanted)
                                 && ui
                                     .selectable_value(
                                         &mut draft.keepass_entry,
@@ -2427,14 +2587,39 @@ let (ssh, serial, local) =
                 } else {
                     "leave empty to keep it"
                 };
-                ui.add_enabled(
-                    writable,
-                    egui::TextEdit::singleline(&mut **new_password)
-                        .password(true)
-                        .hint_text(hint)
-                        .desired_width(270.0),
-                );
+                let show = ui.id().with("show password");
+                let mut visible = ui.data(|d| d.get_temp::<bool>(show)).unwrap_or(false);
+                ui.horizontal(|ui| {
+                    ui.add_enabled(
+                        writable,
+                        egui::TextEdit::singleline(&mut **new_password)
+                            .password(!visible)
+                            .hint_text(hint)
+                            .desired_width(270.0 - 30.0),
+                    );
+                    if ui
+                        .selectable_label(visible, "👁")
+                        .on_hover_text(crate::lang::tr("Show password"))
+                        .clicked()
+                    {
+                        visible = !visible;
+                    }
+                });
+                ui.data_mut(|d| d.insert_temp(show, visible));
                 ui.end_row();
+                if visible
+                    && !draft.keepass_entry.is_empty()
+                    && let Some(saved) = keepass.password(&draft.keepass_entry)
+                {
+                    ui.label(crate::lang::tr("Saved"));
+                    let mut text: &str = saved.as_str();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .font(egui::TextStyle::Monospace)
+                            .desired_width(270.0 - 30.0),
+                    );
+                    ui.end_row();
+                }
             });
         if !writable {
             ui.weak(crate::lang::tr(

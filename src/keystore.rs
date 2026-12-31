@@ -29,6 +29,23 @@ pub struct Found {
 }
 
 impl Found {
+    /// Whether every word of `query` appears in the title, user, group, url or a tag.
+    pub fn matches(&self, query: &str) -> bool {
+        let hay = format!(
+            "{} {} {} {} {}",
+            self.title,
+            self.user,
+            self.group,
+            self.url,
+            self.tags.join(" ")
+        )
+        .to_lowercase();
+        query
+            .to_lowercase()
+            .split_whitespace()
+            .all(|w| hay.contains(w))
+    }
+
     pub fn has_tag(&self, tag: &str) -> bool {
         !tag.is_empty() && self.tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
     }
@@ -225,6 +242,15 @@ impl KeePass {
     pub fn password(&self, id: &str) -> Option<Zeroizing<String>> {
         let entry = self.db.entry(id_of(id)?)?;
         entry.get_password().map(|p| Zeroizing::new(p.to_string()))
+    }
+
+    /// A custom field of an entry (e.g. `sudo`), when it is not empty.
+    pub fn custom(&self, id: &str, name: &str) -> Option<Zeroizing<String>> {
+        let entry = self.db.entry(id_of(id)?)?;
+        entry
+            .get(name)
+            .filter(|v| !v.is_empty())
+            .map(|v| Zeroizing::new(v.to_string()))
     }
 
     /// The one-time code generator of an entry (its `TimeOtp-Secret-Base32`

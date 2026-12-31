@@ -7,8 +7,6 @@
 //! caller. The profile (`RdpProfile`) is kept in the session, so the next
 //! connection to the same host starts with it.
 
-
-
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -162,8 +160,14 @@ impl RdpProfile {
     pub fn spec(&self) -> Spec {
         match self.speed {
             Speed::Low => Spec { speed: 0, bits: 16 },
-            Speed::Medium => Spec { speed: 1, bits: 16 | 32 },
-            Speed::Quality => Spec { speed: 2, bits: 8 | 16 | 32 },
+            Speed::Medium => Spec {
+                speed: 1,
+                bits: 16 | 32,
+            },
+            Speed::Quality => Spec {
+                speed: 2,
+                bits: 8 | 16 | 32,
+            },
             Speed::Custom => Spec {
                 speed: 3,
                 bits: u8::from(self.wallpaper)
@@ -183,7 +187,11 @@ impl RdpProfile {
             Speed::Low => (false, false, false),
             Speed::Medium => (false, true, false),
             Speed::Quality => (true, true, false),
-            Speed::Custom => (self.smoothing, self.themes, self.wallpaper || self.animations),
+            Speed::Custom => (
+                self.smoothing,
+                self.themes,
+                self.wallpaper || self.animations,
+            ),
         }
     }
 
@@ -210,8 +218,7 @@ impl RdpProfile {
         if !path.is_empty() {
             return Some(path.to_string());
         }
-        directories::UserDirs::new()
-            .and_then(|d| d.download_dir().map(|p| p.display().to_string()))
+        directories::UserDirs::new().and_then(|d| d.download_dir().map(|p| p.display().to_string()))
     }
 }
 
@@ -281,8 +288,12 @@ pub enum Scale {
 }
 
 impl Scale {
-    pub const PRESETS: [(u16, &'static str); 4] =
-        [(100, "100% (Original)"), (125, "125%"), (150, "150%"), (200, "200% (Zoom)")];
+    pub const PRESETS: [(u16, &'static str); 4] = [
+        (100, "100% (Original)"),
+        (125, "125%"),
+        (150, "150%"),
+        (200, "200% (Zoom)"),
+    ];
 
     /// The zoom, if it is a fixed one.
     pub fn percent(self) -> Option<f32> {
@@ -349,6 +360,9 @@ pub struct RdpBar {
     /// What the running connection uses.
     applied: RdpProfile,
     pub pinned: bool,
+    /// Where the user dragged the bar to, from its default spot (top centre).
+    pub offset: egui::Vec2,
+    dragging: bool,
     pub scale: Scale,
     /// Fit to Window keeps the proportions (off: the picture fills the tab).
     pub keep_aspect: bool,
@@ -382,6 +396,8 @@ impl RdpBar {
             applied: profile.clone(),
             profile,
             pinned: true,
+            offset: egui::Vec2::ZERO,
+            dragging: false,
             scale: Scale::default(),
             keep_aspect: true,
             fullscreen: false,
@@ -428,7 +444,9 @@ impl RdpBar {
             self.fullscreen = !self.fullscreen;
             events.push(BarEvent::FullScreen(self.fullscreen));
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Key::F)) {
+        if ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Key::F)
+        }) {
             self.scale = Scale::Fit;
         }
 
@@ -437,18 +455,25 @@ impl RdpBar {
             .data(|d| d.get_temp::<f32>(self.id.with("width")))
             .unwrap_or(420.0);
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        let shown_x = view.center().x - width / 2.0;
+        // The dragged spot, kept inside the picture.
+        let base_x = view.center().x - width / 2.0;
+        let base_y = view.top() + TOP_GAP;
+        let shown_x =
+            (base_x + self.offset.x).clamp(view.left(), (view.right() - width).max(view.left()));
+        let drag_y =
+            (base_y + self.offset.y).clamp(view.top(), (view.bottom() - BAR_H).max(view.top()));
         let near = pointer.is_some_and(|p| {
             Rect::from_min_max(
                 pos2(shown_x - 12.0, view.top()),
-                pos2(shown_x + width + 12.0, view.top() + TOP_GAP + BAR_H + 6.0),
+                pos2(shown_x + width + 12.0, drag_y + BAR_H + 6.0),
             )
             .contains(p)
         });
         // An open box closes with a click outside it. Unpinned, it also closes a
         // moment after the pointer left the bar and the box.
         if self.open != Open::None {
-            let over = near || pointer.is_some_and(|p| prev_covered.iter().any(|r| r.expand(4.0).contains(p)));
+            let over = near
+                || pointer.is_some_and(|p| prev_covered.iter().any(|r| r.expand(4.0).contains(p)));
             if !over && ctx.input(|i| i.pointer.any_pressed()) {
                 self.open = Open::None;
             }
@@ -467,10 +492,11 @@ impl RdpBar {
             self.away_since = None;
         }
         // Unpinned, the bar goes up to the edge and leaves a handle.
-        let up = !self.pinned && !near && self.open == Open::None;
-        let t = ctx.animate_value_with_time(self.id.with("slide"), if up { 0.0 } else { 1.0 }, 0.16);
+        let up = !self.pinned && !near && !self.dragging && self.open == Open::None;
+        let t =
+            ctx.animate_value_with_time(self.id.with("slide"), if up { 0.0 } else { 1.0 }, 0.16);
         let hidden_y = view.top() - BAR_H + HANDLE_H;
-        let shown_y = view.top() + TOP_GAP;
+        let shown_y = drag_y;
         let y = hidden_y + (shown_y - hidden_y) * t;
 
         let area = egui::Area::new(self.id.with("bar"))
@@ -504,6 +530,21 @@ impl RdpBar {
                 rect
             });
         let bar_rect = area.inner;
+        // Drag the bar by its free spots (not the buttons).
+        self.dragging = area.response.dragged();
+        if self.dragging {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            let d = area.response.drag_delta();
+            let nx = (shown_x + d.x).clamp(
+                view.left(),
+                (view.right() - bar_rect.width()).max(view.left()),
+            );
+            let ny = (drag_y + d.y).clamp(view.top(), (view.bottom() - BAR_H).max(view.top()));
+            self.offset = vec2(nx - base_x, ny - base_y);
+            ctx.request_repaint();
+        } else if area.response.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        }
         ctx.data_mut(|d| d.insert_temp(self.id.with("width"), bar_rect.width()));
         self.covered.push(bar_rect.expand(1.0));
 
@@ -527,7 +568,16 @@ impl RdpBar {
         let mut anchors = Anchors::default();
 
         // 1. Pin.
-        let pin = icon_button(ui, Icon::Pin, self.pinned, if self.pinned { "Unpin (auto-hide)" } else { "Pin the bar" });
+        let pin = icon_button(
+            ui,
+            Icon::Pin,
+            self.pinned,
+            if self.pinned {
+                "Unpin (auto-hide)"
+            } else {
+                "Pin the bar"
+            },
+        );
         if pin.clicked() {
             self.pinned = !self.pinned;
         }
@@ -542,7 +592,10 @@ impl RdpBar {
             anchors.env = r.rect;
             r
         } else {
-            let r = ui.add(egui::Label::new(egui::RichText::new(&self.host).size(12.5).color(TEXT)).sense(Sense::hover()));
+            let r = ui.add(
+                egui::Label::new(egui::RichText::new(&self.host).size(12.5).color(TEXT))
+                    .sense(Sense::hover()),
+            );
             anchors.env = r.rect;
             r
         };
@@ -559,15 +612,29 @@ impl RdpBar {
         separator(ui);
 
         // 4. Quick actions.
-        let r = icon_button(ui, Icon::Display, self.open == Open::Scale, "Display / Scaling");
+        let r = icon_button(
+            ui,
+            Icon::Display,
+            self.open == Open::Scale,
+            "Display / Scaling",
+        );
         if r.clicked() {
             self.toggle(Open::Scale);
         }
         anchors.scale = r.rect;
 
         // Copy and paste: its box shows and changes the clipboard settings.
-        let tip = if self.applied.clipboard { "Clipboard: on" } else { "Clipboard: off" };
-        let r = icon_button(ui, Icon::Clipboard, self.open == Open::Clip || self.applied.clipboard, tip);
+        let tip = if self.applied.clipboard {
+            "Clipboard: on"
+        } else {
+            "Clipboard: off"
+        };
+        let r = icon_button(
+            ui,
+            Icon::Clipboard,
+            self.open == Open::Clip || self.applied.clipboard,
+            tip,
+        );
         if r.clicked() {
             self.toggle(Open::Clip);
         }
@@ -575,8 +642,17 @@ impl RdpBar {
 
         if self.files {
             // File transfer: share a folder with the remote side.
-            let tip = if self.applied.drive { "File transfer: on" } else { "File transfer" };
-            let r = icon_button(ui, Icon::Folder, self.open == Open::Files || self.applied.drive, tip);
+            let tip = if self.applied.drive {
+                "File transfer: on"
+            } else {
+                "File transfer"
+            };
+            let r = icon_button(
+                ui,
+                Icon::Folder,
+                self.open == Open::Files || self.applied.drive,
+                tip,
+            );
             if r.clicked() {
                 if self.remote_files {
                     events.push(BarEvent::Files);
@@ -585,7 +661,6 @@ impl RdpBar {
                 }
             }
             anchors.files = r.rect;
-
         }
 
         let r = icon_button(ui, Icon::Keys, self.open == Open::Keys, "Special keys");
@@ -601,26 +676,39 @@ impl RdpBar {
         if danger_button(ui, Icon::Power, "Disconnect").clicked() {
             events.push(BarEvent::Disconnect);
         }
-        ui.ctx().data_mut(|d| d.insert_temp(self.id.with("anchors"), anchors));
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(self.id.with("anchors"), anchors));
     }
 
     fn toggle(&mut self, what: Open) {
         self.open = if self.open == what { Open::None } else { what };
     }
 
-    fn boxes(&mut self, ctx: &egui::Context, bar: Rect, anchor: Anchors, events: &mut Vec<BarEvent>) {
+    fn boxes(
+        &mut self,
+        ctx: &egui::Context,
+        bar: Rect,
+        anchor: Anchors,
+        events: &mut Vec<BarEvent>,
+    ) {
         match self.open {
             Open::None => {}
             Open::Env => {
                 let at = pos2(anchor.env.left(), bar.bottom() + 6.0);
                 let env = self.env;
                 let rect = popup(ctx, self.id.with("env"), at, 250.0, |ui| {
-                    ui.label(egui::RichText::new(crate::lang::tr("Environment tags")).size(11.5).color(MUTED));
+                    ui.label(
+                        egui::RichText::new(crate::lang::tr("Environment tags"))
+                            .size(11.5)
+                            .color(MUTED),
+                    );
                     ui.add_space(4.0);
                     for e in Env::ALL {
                         ui.horizontal(|ui| {
                             badge(ui, e);
-                            let mut text = egui::RichText::new(crate::lang::tr(e.info())).size(12.0).color(TEXT2);
+                            let mut text = egui::RichText::new(crate::lang::tr(e.info()))
+                                .size(12.0)
+                                .color(TEXT2);
                             if env == Some(e) {
                                 text = text.strong().color(TEXT);
                             }
@@ -672,8 +760,14 @@ impl RdpBar {
 
     /// The display menu: how the picture is fitted, zoom, full screen.
     fn scale_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
-        let (scale, keep, full, mut pct) = (self.scale, self.keep_aspect, self.fullscreen, self.custom_pct);
-        let custom_shown = self.custom_open || matches!(scale, Scale::Percent(p) if !Scale::PRESETS.iter().any(|(v, _)| *v == p));
+        let (scale, keep, full, mut pct) = (
+            self.scale,
+            self.keep_aspect,
+            self.fullscreen,
+            self.custom_pct,
+        );
+        let custom_shown = self.custom_open
+            || matches!(scale, Scale::Percent(p) if !Scale::PRESETS.iter().any(|(v, _)| *v == p));
         let mut pick = None;
         let mut toggle_keep = false;
         let mut toggle_full = false;
@@ -681,37 +775,83 @@ impl RdpBar {
         let rect = popup(ctx, self.id.with("scale"), at, 270.0, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
             let dot = |on: bool| if on { Mark::Dot } else { Mark::None };
-            if menu_item(ui, Icon::Fit, "Fit to Window", "Ctrl+Alt+F", dot(scale == Scale::Fit), None, true).clicked() {
+            if menu_item(
+                ui,
+                Icon::Fit,
+                "Fit to Window",
+                "Ctrl+Alt+F",
+                dot(scale == Scale::Fit),
+                None,
+                true,
+            )
+            .clicked()
+            {
                 pick = Some(Scale::Fit);
             }
             let m = if keep { Mark::Check } else { Mark::None };
             if menu_item(ui, Icon::Aspect, "Keep Aspect Ratio", "", m, None, true)
-                .on_hover_text(crate::lang::tr("Used by Fit to Window; off stretches the picture to the tab"))
+                .on_hover_text(crate::lang::tr(
+                    "Used by Fit to Window; off stretches the picture to the tab",
+                ))
                 .clicked()
             {
                 toggle_keep = true;
             }
-            if menu_item(ui, Icon::Match, "Match Client Resolution", "", dot(scale == Scale::MatchClient), None, true)
-                .on_hover_text(crate::lang::tr("The remote desktop takes the size of this tab"))
-                .clicked()
+            if menu_item(
+                ui,
+                Icon::Match,
+                "Match Client Resolution",
+                "",
+                dot(scale == Scale::MatchClient),
+                None,
+                true,
+            )
+            .on_hover_text(crate::lang::tr(
+                "The remote desktop takes the size of this tab",
+            ))
+            .clicked()
             {
                 pick = Some(Scale::MatchClient);
             }
             menu_separator(ui);
             for (p, label) in Scale::PRESETS {
-                if menu_item(ui, Icon::Zoom, label, "", dot(scale == Scale::Percent(p)), None, true).clicked() {
+                if menu_item(
+                    ui,
+                    Icon::Zoom,
+                    label,
+                    "",
+                    dot(scale == Scale::Percent(p)),
+                    None,
+                    true,
+                )
+                .clicked()
+                {
                     pick = Some(Scale::Percent(p));
                 }
             }
-            let is_custom = matches!(scale, Scale::Percent(p) if !Scale::PRESETS.iter().any(|(v, _)| *v == p));
-            if menu_item(ui, Icon::Custom, "Custom Scaling...", "", dot(is_custom), None, true).clicked() {
+            let is_custom =
+                matches!(scale, Scale::Percent(p) if !Scale::PRESETS.iter().any(|(v, _)| *v == p));
+            if menu_item(
+                ui,
+                Icon::Custom,
+                "Custom Scaling...",
+                "",
+                dot(is_custom),
+                None,
+                true,
+            )
+            .clicked()
+            {
                 open_custom = true;
             }
             if custom_shown {
                 ui.horizontal(|ui| {
                     ui.add_space(38.0);
                     ui.spacing_mut().slider_width = 130.0;
-                    if ui.add(egui::Slider::new(&mut pct, 25..=400).suffix("%")).changed() {
+                    if ui
+                        .add(egui::Slider::new(&mut pct, 25..=400).suffix("%"))
+                        .changed()
+                    {
                         pick = Some(Scale::Percent(pct));
                     }
                 });
@@ -721,9 +861,25 @@ impl RdpBar {
             if menu_item(ui, Icon::Fullscreen, "Full Screen", "F11", m, None, true).clicked() {
                 toggle_full = true;
             }
-            menu_item(ui, Icon::Monitors, "Span All Monitors", "", Mark::None, Some("Multi-Monitor Mode"), false);
+            menu_item(
+                ui,
+                Icon::Monitors,
+                "Span All Monitors",
+                "",
+                Mark::None,
+                Some("Multi-Monitor Mode"),
+                false,
+            );
             menu_separator(ui);
-            menu_item(ui, Icon::Gear, "Display Settings...", "", Mark::None, None, false);
+            menu_item(
+                ui,
+                Icon::Gear,
+                "Display Settings...",
+                "",
+                Mark::None,
+                None,
+                false,
+            );
         });
         if open_custom {
             self.custom_open = true;
@@ -764,9 +920,18 @@ impl RdpBar {
             box_title(ui, Icon::Gear, "Connection settings");
             section_icon(ui, Icon::Gauge, "Speed & quality");
             let modes = [
-                (Speed::Low, "Low \u{2014} Fastest (low bandwidth, disables effects)"),
-                (Speed::Medium, "Medium \u{2014} Balanced (standard performance, recommended)"),
-                (Speed::Quality, "Quality / High \u{2014} Best graphics (high bandwidth, font smoothing)"),
+                (
+                    Speed::Low,
+                    "Low \u{2014} Fastest (low bandwidth, disables effects)",
+                ),
+                (
+                    Speed::Medium,
+                    "Medium \u{2014} Balanced (standard performance, recommended)",
+                ),
+                (
+                    Speed::Quality,
+                    "Quality / High \u{2014} Best graphics (high bandwidth, font smoothing)",
+                ),
                 (Speed::Custom, "Custom... (Advanced fine-tuning)"),
             ];
             for (s, text) in modes {
@@ -805,16 +970,29 @@ impl RdpBar {
                 Speed::Quality => "High bandwidth",
                 Speed::Custom => "Custom bandwidth",
             };
-            let line = format!("{} {}", crate::lang::tr("Current:"), crate::lang::tr(bandwidth));
+            let line = format!(
+                "{} {}",
+                crate::lang::tr("Current:"),
+                crate::lang::tr(bandwidth)
+            );
             ui.add_space(2.0);
             ui.label(egui::RichText::new(line).size(11.5).color(MUTED));
 
             section_icon(ui, Icon::Share, "Sharing & Redirection");
             switch_row(ui, "Clipboard (text and images)", &mut profile.clipboard);
-            if switch_link_row(ui, "File transfer (share folders)", &mut profile.drive, "Configure...") {
+            if switch_link_row(
+                ui,
+                "File transfer (share folders)",
+                &mut profile.drive,
+                "Configure...",
+            ) {
                 configure = true;
             }
-            switch_row(ui, "Printers (redirect local printers)", &mut profile.printer);
+            switch_row(
+                ui,
+                "Printers (redirect local printers)",
+                &mut profile.printer,
+            );
             disabled_switch(ui, "Audio & Sound (remote audio playback)", false, "Soon");
             disabled_switch(ui, "Microphone & USB devices (redirection)", false, "Soon");
 
@@ -826,17 +1004,27 @@ impl RdpBar {
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 6.0) / 2.0;
                 let apply_btn = egui::Button::new(
-                    egui::RichText::new(crate::lang::tr("Apply")).size(12.5).color(if dirty { BAR } else { MUTED }).strong(),
+                    egui::RichText::new(crate::lang::tr("Apply"))
+                        .size(12.5)
+                        .color(if dirty { BAR } else { MUTED })
+                        .strong(),
                 )
                 .fill(if dirty { ACCENT } else { BAR })
                 .stroke(Stroke::new(1.0, if dirty { ACCENT } else { BORDER }))
                 .corner_radius(CornerRadius::same(6))
                 .min_size(vec2(w, 30.0));
-                if ui.add_enabled(dirty, apply_btn).on_hover_text(crate::lang::tr("Connects again with these settings")).clicked() {
+                if ui
+                    .add_enabled(dirty, apply_btn)
+                    .on_hover_text(crate::lang::tr("Connects again with these settings"))
+                    .clicked()
+                {
                     apply = true;
                 }
                 let save_btn = egui::Button::new(
-                    egui::RichText::new(crate::lang::tr("Save to Host Settings")).size(12.5).color(TEXT).strong(),
+                    egui::RichText::new(crate::lang::tr("Save to Host Settings"))
+                        .size(12.5)
+                        .color(TEXT)
+                        .strong(),
                 )
                 .fill(HOVER)
                 .stroke(Stroke::new(1.0, BORDER))
@@ -847,7 +1035,10 @@ impl RdpBar {
                 }
             });
             ui.add_space(4.0);
-            let text = format!("{} {host}", crate::lang::tr("Apply these settings as default for"));
+            let text = format!(
+                "{} {host}",
+                crate::lang::tr("Apply these settings as default for")
+            );
             check_row(ui, &text, as_default);
         });
         if configure {
@@ -863,7 +1054,11 @@ impl RdpBar {
         }
         if save {
             events.push(BarEvent::SaveProfile(self.profile.clone()));
-            let text = format!("{} {}", crate::lang::tr("Saved as default for"), self.short_host());
+            let text = format!(
+                "{} {}",
+                crate::lang::tr("Saved as default for"),
+                self.short_host()
+            );
             self.toast(text);
         }
         rect
@@ -881,7 +1076,11 @@ impl RdpBar {
         let rect = popup(ctx, self.id.with("clip"), at, 380.0, |ui| {
             box_title(ui, Icon::Clipboard, "Clipboard Settings");
             section(ui, "Clipboard synchronization");
-            switch_row(ui, "Enable Clipboard sync (bi-directional)", &mut profile.clipboard);
+            switch_row(
+                ui,
+                "Enable Clipboard sync (bi-directional)",
+                &mut profile.clipboard,
+            );
 
             section(ui, "Sync Direction");
             radio_row(ui, "Bi-directional (Local \u{21c4} Remote)", true);
@@ -897,45 +1096,71 @@ impl RdpBar {
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 6.0) / 2.0;
                 for text in ["Send Local Clipboard to Remote", "Fetch Remote Clipboard"] {
-                    let b = egui::Button::new(egui::RichText::new(crate::lang::tr(text)).size(11.5))
-                        .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(CornerRadius::same(6))
-                        .min_size(vec2(w, 26.0));
-                    ui.add_enabled(false, b).on_disabled_hover_text(crate::lang::tr("Soon"));
+                    let b =
+                        egui::Button::new(egui::RichText::new(crate::lang::tr(text)).size(11.5))
+                            .stroke(Stroke::new(1.0, BORDER))
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(vec2(w, 26.0));
+                    ui.add_enabled(false, b)
+                        .on_disabled_hover_text(crate::lang::tr("Soon"));
                 }
             });
 
             section(ui, "Status & Activity");
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(crate::lang::tr("Status:")).size(12.5).color(TEXT2));
+                ui.label(
+                    egui::RichText::new(crate::lang::tr("Status:"))
+                        .size(12.5)
+                        .color(TEXT2),
+                );
                 let (text, color) = if active {
                     ("Connected & Synchronized", GREEN)
                 } else {
                     ("Off in this connection", MUTED)
                 };
-                ui.label(egui::RichText::new(crate::lang::tr(text)).size(12.5).color(TEXT2));
+                ui.label(
+                    egui::RichText::new(crate::lang::tr(text))
+                        .size(12.5)
+                        .color(TEXT2),
+                );
                 let (r, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 3.5, color);
             });
             if changed {
-                ui.label(egui::RichText::new(crate::lang::tr("Press Apply to connect again with this change.")).size(11.0).color(YELLOW));
+                ui.label(
+                    egui::RichText::new(crate::lang::tr(
+                        "Press Apply to connect again with this change.",
+                    ))
+                    .size(11.0)
+                    .color(YELLOW),
+                );
             }
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 6.0) / 2.0;
                 let apply_btn = egui::Button::new(
-                    egui::RichText::new(crate::lang::tr("Apply")).size(12.5).color(if dirty { BAR } else { MUTED }).strong(),
+                    egui::RichText::new(crate::lang::tr("Apply"))
+                        .size(12.5)
+                        .color(if dirty { BAR } else { MUTED })
+                        .strong(),
                 )
                 .fill(if dirty { ACCENT } else { BAR })
                 .stroke(Stroke::new(1.0, if dirty { ACCENT } else { BORDER }))
                 .corner_radius(CornerRadius::same(6))
                 .min_size(vec2(w, 30.0));
-                if ui.add_enabled(dirty, apply_btn).on_hover_text(crate::lang::tr("Connects again with these settings")).clicked() {
+                if ui
+                    .add_enabled(dirty, apply_btn)
+                    .on_hover_text(crate::lang::tr("Connects again with these settings"))
+                    .clicked()
+                {
                     apply = true;
                 }
                 let save_btn = egui::Button::new(
-                    egui::RichText::new(crate::lang::tr("Save as Default")).size(12.5).color(TEXT).strong(),
+                    egui::RichText::new(crate::lang::tr("Save as Default"))
+                        .size(12.5)
+                        .color(TEXT)
+                        .strong(),
                 )
                 .fill(HOVER)
                 .stroke(Stroke::new(1.0, BORDER))
@@ -953,7 +1178,11 @@ impl RdpBar {
         }
         if save {
             events.push(BarEvent::SaveProfile(self.profile.clone()));
-            let text = format!("{} {}", crate::lang::tr("Saved as default for"), self.short_host());
+            let text = format!(
+                "{} {}",
+                crate::lang::tr("Saved as default for"),
+                self.short_host()
+            );
             self.toast(text);
         }
         rect
@@ -968,7 +1197,11 @@ impl RdpBar {
         let rect = popup(ctx, self.id.with("files"), at, 360.0, |ui| {
             box_title(ui, Icon::Folder, "File transfer");
             ui.add_space(4.0);
-            switch_row(ui, "Share a folder with the remote side", &mut profile.drive);
+            switch_row(
+                ui,
+                "Share a folder with the remote side",
+                &mut profile.drive,
+            );
             if profile.drive {
                 ui.add_space(4.0);
                 small_title(ui, "Local folder:");
@@ -986,8 +1219,13 @@ impl RdpBar {
                 });
                 small_title(ui, "Share name:");
                 let mut name = String::from("xTemir");
-                ui.add_enabled(false, egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY))
-                    .on_disabled_hover_text(crate::lang::tr("The drive is always called xTemir for now"));
+                ui.add_enabled(
+                    false,
+                    egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY),
+                )
+                .on_disabled_hover_text(crate::lang::tr(
+                    "The drive is always called xTemir for now",
+                ));
                 small_title(ui, "Access permissions:");
                 radio_row(ui, "Read & Write", true);
                 disabled_radio(ui, "Read-only", "Soon");
@@ -1002,16 +1240,30 @@ impl RdpBar {
                         if let Some(path) = &shared {
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(path).size(11.5).color(TEXT2));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui.small_button("\u{00d7}").on_hover_text(crate::lang::tr("Stop sharing")).clicked() {
-                                        stop = true;
-                                    }
-                                    ui.label(egui::RichText::new("Read-Write").size(10.5).color(GREEN));
-                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .small_button("\u{00d7}")
+                                            .on_hover_text(crate::lang::tr("Stop sharing"))
+                                            .clicked()
+                                        {
+                                            stop = true;
+                                        }
+                                        ui.label(
+                                            egui::RichText::new("Read-Write")
+                                                .size(10.5)
+                                                .color(GREEN),
+                                        );
+                                    },
+                                );
                             });
                         }
-                        ui.add_enabled(false, egui::Button::new(format!("+ {}", crate::lang::tr("Add Folder"))))
-                            .on_disabled_hover_text(crate::lang::tr("One folder for now"));
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new(format!("+ {}", crate::lang::tr("Add Folder"))),
+                        )
+                        .on_disabled_hover_text(crate::lang::tr("One folder for now"));
                     });
                 if stop {
                     profile.drive = false;
@@ -1025,11 +1277,18 @@ impl RdpBar {
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.label(
-                            egui::RichText::new(crate::lang::tr("Requires reconnection to apply changes")).size(11.5).color(YELLOW),
+                            egui::RichText::new(crate::lang::tr(
+                                "Requires reconnection to apply changes",
+                            ))
+                            .size(11.5)
+                            .color(YELLOW),
                         );
                         ui.add_space(4.0);
                         let btn = egui::Button::new(
-                            egui::RichText::new(crate::lang::tr("Apply & Reconnect")).size(12.5).color(BAR).strong(),
+                            egui::RichText::new(crate::lang::tr("Apply & Reconnect"))
+                                .size(12.5)
+                                .color(BAR)
+                                .strong(),
                         )
                         .fill(ACCENT)
                         .stroke(Stroke::NONE)
@@ -1042,15 +1301,19 @@ impl RdpBar {
             }
             section(ui, "Transfer Queue / Progress");
             ui.label(
-                egui::RichText::new(crate::lang::tr("Progress of transfers will be shown here (soon)."))
-                    .size(11.5)
-                    .color(MUTED),
+                egui::RichText::new(crate::lang::tr(
+                    "Progress of transfers will be shown here (soon).",
+                ))
+                .size(11.5)
+                .color(MUTED),
             );
             if profile.drive {
                 ui.label(
-                    egui::RichText::new(crate::lang::tr("The folder is the drive \"xTemir\" (This PC) on the remote side."))
-                        .size(11.0)
-                        .color(MUTED),
+                    egui::RichText::new(crate::lang::tr(
+                        "The folder is the drive \"xTemir\" (This PC) on the remote side.",
+                    ))
+                    .size(11.0)
+                    .color(MUTED),
                 );
             }
         });
@@ -1063,7 +1326,9 @@ impl RdpBar {
     }
 
     fn show_toast(&mut self, ctx: &egui::Context, bar: Rect) {
-        let Some((text, since)) = &self.toast else { return };
+        let Some((text, since)) = &self.toast else {
+            return;
+        };
         let age = since.elapsed();
         if age > TOAST_FOR {
             self.toast = None;
@@ -1089,9 +1354,22 @@ impl RdpBar {
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                             let c = GREEN.gamma_multiply(alpha);
-                            ui.painter().line_segment([r.left_center() + vec2(1.0, 1.0), r.center() + vec2(-1.0, 4.0)], Stroke::new(1.6, c));
-                            ui.painter().line_segment([r.center() + vec2(-1.0, 4.0), r.right_top() + vec2(0.0, 2.0)], Stroke::new(1.6, c));
-                            ui.label(egui::RichText::new(text).size(12.0).color(TEXT.gamma_multiply(alpha)));
+                            ui.painter().line_segment(
+                                [
+                                    r.left_center() + vec2(1.0, 1.0),
+                                    r.center() + vec2(-1.0, 4.0),
+                                ],
+                                Stroke::new(1.6, c),
+                            );
+                            ui.painter().line_segment(
+                                [r.center() + vec2(-1.0, 4.0), r.right_top() + vec2(0.0, 2.0)],
+                                Stroke::new(1.6, c),
+                            );
+                            ui.label(
+                                egui::RichText::new(text)
+                                    .size(12.0)
+                                    .color(TEXT.gamma_multiply(alpha)),
+                            );
                         });
                     });
             });
@@ -1125,7 +1403,13 @@ impl Default for Anchors {
 // ---- Widgets -------------------------------------------------------------
 
 /// A box under the bar. Returns the rectangle it covers.
-fn popup(ctx: &egui::Context, id: Id, at: Pos2, width: f32, add: impl FnOnce(&mut egui::Ui)) -> Rect {
+fn popup(
+    ctx: &egui::Context,
+    id: Id,
+    at: Pos2,
+    width: f32,
+    add: impl FnOnce(&mut egui::Ui),
+) -> Rect {
     let area = egui::Area::new(id)
         .order(Order::Foreground)
         .fixed_pos(at)
@@ -1153,7 +1437,11 @@ fn section(ui: &mut egui::Ui, title: &str) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(r, 0.0, BORDER);
     ui.add_space(6.0);
-    ui.label(egui::RichText::new(crate::lang::tr(title)).size(11.5).color(MUTED));
+    ui.label(
+        egui::RichText::new(crate::lang::tr(title))
+            .size(11.5)
+            .color(MUTED),
+    );
     ui.add_space(2.0);
 }
 
@@ -1166,7 +1454,11 @@ fn section_icon(ui: &mut egui::Ui, icon: Icon, title: &str) {
     ui.horizontal(|ui| {
         let (ir, _) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
         paint_icon(ui.painter(), icon, ir, MUTED);
-        ui.label(egui::RichText::new(crate::lang::tr(title)).size(11.5).color(MUTED));
+        ui.label(
+            egui::RichText::new(crate::lang::tr(title))
+                .size(11.5)
+                .color(MUTED),
+        );
     });
     ui.add_space(2.0);
 }
@@ -1176,7 +1468,12 @@ fn box_title(ui: &mut egui::Ui, icon: Icon, title: &str) {
     ui.horizontal(|ui| {
         let (ir, _) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
         paint_icon(ui.painter(), icon, ir, ACCENT);
-        ui.label(egui::RichText::new(crate::lang::tr(title)).size(14.0).strong().color(TEXT));
+        ui.label(
+            egui::RichText::new(crate::lang::tr(title))
+                .size(14.0)
+                .strong()
+                .color(TEXT),
+        );
     });
 }
 
@@ -1186,8 +1483,19 @@ fn menu_row(ui: &mut egui::Ui, icon: Icon, text: &str, current: bool) -> egui::R
         ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
     }
     let color = if current { ACCENT } else { TEXT };
-    paint_icon(ui.painter(), icon, Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(ICON)), ACCENT);
-    ui.painter().text(rect.left_center() + vec2(36.0, 0.0), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), color);
+    paint_icon(
+        ui.painter(),
+        icon,
+        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(ICON)),
+        ACCENT,
+    );
+    ui.painter().text(
+        rect.left_center() + vec2(36.0, 0.0),
+        Align2::LEFT_CENTER,
+        crate::lang::tr(text),
+        FontId::proportional(12.5),
+        color,
+    );
     if current {
         let c = pos2(rect.right() - 12.0, rect.center().y);
         ui.painter().circle_filled(c, 3.0, ACCENT);
@@ -1201,11 +1509,18 @@ fn radio_row(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
         ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
     }
     let c = pos2(rect.left() + 12.0, rect.center().y);
-    ui.painter().circle_stroke(c, 6.0, Stroke::new(1.5, if on { ACCENT } else { MUTED }));
+    ui.painter()
+        .circle_stroke(c, 6.0, Stroke::new(1.5, if on { ACCENT } else { MUTED }));
     if on {
         ui.painter().circle_filled(c, 3.0, ACCENT);
     }
-    ui.painter().text(pos2(rect.left() + 28.0, rect.center().y), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), if on { TEXT } else { TEXT2 });
+    ui.painter().text(
+        pos2(rect.left() + 28.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        crate::lang::tr(text),
+        FontId::proportional(12.5),
+        if on { TEXT } else { TEXT2 },
+    );
     r
 }
 
@@ -1217,12 +1532,28 @@ fn switch_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
         ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
     }
     let dim = if enabled { 1.0 } else { 0.5 };
-    ui.painter().text(rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT2.gamma_multiply(dim));
-    let track = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
+    ui.painter().text(
+        rect.left_center() + vec2(8.0, 0.0),
+        Align2::LEFT_CENTER,
+        crate::lang::tr(text),
+        FontId::proportional(12.5),
+        TEXT2.gamma_multiply(dim),
+    );
+    let track =
+        Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
     let fill = if *on { ACCENT } else { BORDER };
-    ui.painter().rect_filled(track, CornerRadius::same(8), fill.gamma_multiply(dim));
-    let knob_x = if *on { track.right() - 8.0 } else { track.left() + 8.0 };
-    ui.painter().circle_filled(pos2(knob_x, track.center().y), 6.0, TEXT.gamma_multiply(dim));
+    ui.painter()
+        .rect_filled(track, CornerRadius::same(8), fill.gamma_multiply(dim));
+    let knob_x = if *on {
+        track.right() - 8.0
+    } else {
+        track.left() + 8.0
+    };
+    ui.painter().circle_filled(
+        pos2(knob_x, track.center().y),
+        6.0,
+        TEXT.gamma_multiply(dim),
+    );
     if r.clicked() {
         *on = !*on;
         return true;
@@ -1232,43 +1563,74 @@ fn switch_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
 
 fn separator(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(9.0, 18.0), Sense::hover());
-    ui.painter().line_segment([r.center_top(), r.center_bottom()], Stroke::new(1.0, BORDER));
+    ui.painter().line_segment(
+        [r.center_top(), r.center_bottom()],
+        Stroke::new(1.0, BORDER),
+    );
 }
 
 fn badge(ui: &mut egui::Ui, env: Env) -> egui::Response {
     let font = FontId::proportional(10.5);
-    let galley = ui.painter().layout_no_wrap(env.label().into(), font, env.ink());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(env.label().into(), font, env.ink());
     let size = galley.size() + vec2(12.0, 4.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(4), env.fill());
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, env.ink());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(4), env.fill());
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, env.ink());
     r
 }
 
 fn badge_button(ui: &mut egui::Ui, env: Env, host: &str) -> egui::Response {
     let font = FontId::proportional(12.5);
     let galley = ui.painter().layout_no_wrap(host.into(), font, TEXT);
-    let tag = ui.painter().layout_no_wrap(env.label().into(), FontId::proportional(10.5), env.ink());
-    let size = vec2(6.0 + tag.size().x + 12.0 + 8.0 + galley.size().x + 6.0, 26.0);
+    let tag =
+        ui.painter()
+            .layout_no_wrap(env.label().into(), FontId::proportional(10.5), env.ink());
+    let size = vec2(
+        6.0 + tag.size().x + 12.0 + 8.0 + galley.size().x + 6.0,
+        26.0,
+    );
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     if r.hovered() || r.has_focus() {
         ui.painter().rect_filled(rect, CornerRadius::same(6), HOVER);
     }
-    let badge_rect = Rect::from_min_size(pos2(rect.left() + 6.0, rect.center().y - 9.0), vec2(tag.size().x + 12.0, 18.0));
-    ui.painter().rect_filled(badge_rect, CornerRadius::same(4), env.fill());
-    ui.painter().galley(badge_rect.center() - tag.size() / 2.0, tag, env.ink());
-    ui.painter().galley(pos2(badge_rect.right() + 8.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    let badge_rect = Rect::from_min_size(
+        pos2(rect.left() + 6.0, rect.center().y - 9.0),
+        vec2(tag.size().x + 12.0, 18.0),
+    );
+    ui.painter()
+        .rect_filled(badge_rect, CornerRadius::same(4), env.fill());
+    ui.painter()
+        .galley(badge_rect.center() - tag.size() / 2.0, tag, env.ink());
+    ui.painter().galley(
+        pos2(
+            badge_rect.right() + 8.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        TEXT,
+    );
     r
 }
 
 fn profile_button(ui: &mut egui::Ui, speed: Speed, open: bool) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(crate::lang::tr(speed.label()).to_string(), FontId::proportional(12.5), TEXT);
+    let galley = ui.painter().layout_no_wrap(
+        crate::lang::tr(speed.label()).to_string(),
+        FontId::proportional(12.5),
+        TEXT,
+    );
     let size = vec2(6.0 + ICON + 6.0 + galley.size().x + 8.0, 26.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     if open || r.hovered() || r.has_focus() {
         ui.painter().rect_filled(rect, CornerRadius::same(6), HOVER);
     }
-    let icon = Rect::from_center_size(pos2(rect.left() + 6.0 + ICON / 2.0, rect.center().y), Vec2::splat(ICON));
+    let icon = Rect::from_center_size(
+        pos2(rect.left() + 6.0 + ICON / 2.0, rect.center().y),
+        Vec2::splat(ICON),
+    );
     // Three bars: as many lit as the quality asks for.
     let lit = match speed {
         Speed::Low => 1,
@@ -1278,11 +1640,18 @@ fn profile_button(ui: &mut egui::Ui, speed: Speed, open: bool) -> egui::Response
     for i in 0..3 {
         let h = 5.0 + i as f32 * 4.0;
         let x = icon.left() + 1.5 + i as f32 * 5.0;
-        let bar = Rect::from_min_max(pos2(x, icon.bottom() - 1.0 - h), pos2(x + 3.0, icon.bottom() - 1.0));
+        let bar = Rect::from_min_max(
+            pos2(x, icon.bottom() - 1.0 - h),
+            pos2(x + 3.0, icon.bottom() - 1.0),
+        );
         let c = if i < lit { ACCENT } else { BORDER };
         ui.painter().rect_filled(bar, CornerRadius::same(1), c);
     }
-    ui.painter().galley(pos2(icon.right() + 6.0, rect.center().y - galley.size().y / 2.0), galley, TEXT);
+    ui.painter().galley(
+        pos2(icon.right() + 6.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        TEXT,
+    );
     r
 }
 
@@ -1314,7 +1683,12 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool, tip: &str) -> egui::
         ui.painter().rect_filled(rect, CornerRadius::same(6), HOVER);
     }
     let color = if active { ACCENT } else { MUTED };
-    paint_icon(ui.painter(), icon, Rect::from_center_size(rect.center(), Vec2::splat(ICON)), color);
+    paint_icon(
+        ui.painter(),
+        icon,
+        Rect::from_center_size(rect.center(), Vec2::splat(ICON)),
+        color,
+    );
     r.on_hover_text(crate::lang::tr(tip))
 }
 
@@ -1325,7 +1699,12 @@ fn danger_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> egui::Response {
     if hot {
         ui.painter().rect_filled(rect, CornerRadius::same(6), RED);
     }
-    paint_icon(ui.painter(), icon, Rect::from_center_size(rect.center(), Vec2::splat(ICON)), if hot { TEXT } else { MUTED });
+    paint_icon(
+        ui.painter(),
+        icon,
+        Rect::from_center_size(rect.center(), Vec2::splat(ICON)),
+        if hot { TEXT } else { MUTED },
+    );
     r.on_hover_text(crate::lang::tr(tip))
 }
 
@@ -1342,45 +1721,94 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
             line(at(5.0, 2.0), at(11.0, 2.0));
             line(at(6.0, 2.0), at(6.0, 7.0));
             line(at(10.0, 2.0), at(10.0, 7.0));
-            p.add(Shape::line(vec![at(6.0, 7.0), at(3.5, 10.0), at(12.5, 10.0), at(10.0, 7.0)], s));
+            p.add(Shape::line(
+                vec![at(6.0, 7.0), at(3.5, 10.0), at(12.5, 10.0), at(10.0, 7.0)],
+                s,
+            ));
             line(at(8.0, 10.0), at(8.0, 14.5));
         }
         Icon::Display => {
-            p.rect_stroke(Rect::from_min_max(at(1.5, 2.5), at(14.5, 11.0)), CornerRadius::same(1), s, StrokeKind::Middle);
+            p.rect_stroke(
+                Rect::from_min_max(at(1.5, 2.5), at(14.5, 11.0)),
+                CornerRadius::same(1),
+                s,
+                StrokeKind::Middle,
+            );
             line(at(5.5, 14.0), at(10.5, 14.0));
             line(at(8.0, 11.0), at(8.0, 14.0));
         }
         Icon::Clipboard => {
-            p.rect_stroke(Rect::from_min_max(at(3.0, 3.0), at(13.0, 14.5)), CornerRadius::same(1), s, StrokeKind::Middle);
-            p.rect_stroke(Rect::from_min_max(at(5.5, 1.2), at(10.5, 4.2)), CornerRadius::same(1), s, StrokeKind::Middle);
+            p.rect_stroke(
+                Rect::from_min_max(at(3.0, 3.0), at(13.0, 14.5)),
+                CornerRadius::same(1),
+                s,
+                StrokeKind::Middle,
+            );
+            p.rect_stroke(
+                Rect::from_min_max(at(5.5, 1.2), at(10.5, 4.2)),
+                CornerRadius::same(1),
+                s,
+                StrokeKind::Middle,
+            );
             line(at(5.5, 8.0), at(10.5, 8.0));
             line(at(5.5, 11.0), at(9.0, 11.0));
         }
         Icon::Folder => {
             p.add(Shape::line(
-                vec![at(1.5, 13.5), at(1.5, 3.5), at(6.0, 3.5), at(7.5, 5.5), at(14.5, 5.5), at(14.5, 13.5), at(1.5, 13.5)],
+                vec![
+                    at(1.5, 13.5),
+                    at(1.5, 3.5),
+                    at(6.0, 3.5),
+                    at(7.5, 5.5),
+                    at(14.5, 5.5),
+                    at(14.5, 13.5),
+                    at(1.5, 13.5),
+                ],
                 s,
             ));
         }
         Icon::Keys => {
-            p.rect_stroke(Rect::from_min_max(at(1.2, 4.0), at(14.8, 12.5)), CornerRadius::same(1), s, StrokeKind::Middle);
+            p.rect_stroke(
+                Rect::from_min_max(at(1.2, 4.0), at(14.8, 12.5)),
+                CornerRadius::same(1),
+                s,
+                StrokeKind::Middle,
+            );
             for x in [4.0, 7.0, 10.0, 12.5] {
                 p.circle_filled(at(x, 7.0), 0.7, color);
             }
             line(at(4.5, 10.0), at(11.5, 10.0));
         }
         Icon::Camera => {
-            p.rect_stroke(Rect::from_min_max(at(1.5, 4.5), at(14.5, 13.5)), CornerRadius::same(2), s, StrokeKind::Middle);
-            p.add(Shape::line(vec![at(5.0, 4.5), at(6.0, 2.5), at(10.0, 2.5), at(11.0, 4.5)], s));
+            p.rect_stroke(
+                Rect::from_min_max(at(1.5, 4.5), at(14.5, 13.5)),
+                CornerRadius::same(2),
+                s,
+                StrokeKind::Middle,
+            );
+            p.add(Shape::line(
+                vec![at(5.0, 4.5), at(6.0, 2.5), at(10.0, 2.5), at(11.0, 4.5)],
+                s,
+            ));
             p.circle_stroke(at(8.0, 9.0), 2.5, s);
         }
         Icon::Fit => {
-            p.rect_stroke(Rect::from_min_max(at(4.5, 4.5), at(11.5, 11.5)), CornerRadius::same(1), s, StrokeKind::Middle);
+            p.rect_stroke(
+                Rect::from_min_max(at(4.5, 4.5), at(11.5, 11.5)),
+                CornerRadius::same(1),
+                s,
+                StrokeKind::Middle,
+            );
             corners(p, r, s, 1.5, 4.0);
         }
         Icon::Fullscreen => corners(p, r, s, 1.5, 4.5),
         Icon::Aspect | Icon::Zoom => {
-            p.rect_stroke(Rect::from_min_max(at(1.5, 1.5), at(14.5, 14.5)), CornerRadius::same(2), s, StrokeKind::Middle);
+            p.rect_stroke(
+                Rect::from_min_max(at(1.5, 1.5), at(14.5, 14.5)),
+                CornerRadius::same(2),
+                s,
+                StrokeKind::Middle,
+            );
             line(at(5.0, 11.0), at(11.0, 5.0));
             line(at(5.0, 11.0), at(5.0, 8.0));
             line(at(5.0, 11.0), at(8.0, 11.0));
@@ -1389,7 +1817,18 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
         }
         Icon::Match => {
             // A dashed frame with a diagonal arrow.
-            for (a, b) in [((1.5, 1.5), (5.0, 1.5)), ((8.0, 1.5), (11.0, 1.5)), ((14.5, 1.5), (14.5, 4.0)), ((14.5, 7.0), (14.5, 10.0)), ((14.5, 13.0), (14.5, 14.5)), ((1.5, 1.5), (1.5, 5.0)), ((1.5, 8.0), (1.5, 11.0)), ((1.5, 14.0), (1.5, 14.5)), ((1.5, 14.5), (4.5, 14.5)), ((7.5, 14.5), (10.5, 14.5))] {
+            for (a, b) in [
+                ((1.5, 1.5), (5.0, 1.5)),
+                ((8.0, 1.5), (11.0, 1.5)),
+                ((14.5, 1.5), (14.5, 4.0)),
+                ((14.5, 7.0), (14.5, 10.0)),
+                ((14.5, 13.0), (14.5, 14.5)),
+                ((1.5, 1.5), (1.5, 5.0)),
+                ((1.5, 8.0), (1.5, 11.0)),
+                ((1.5, 14.0), (1.5, 14.5)),
+                ((1.5, 14.5), (4.5, 14.5)),
+                ((7.5, 14.5), (10.5, 14.5)),
+            ] {
                 line(at(a.0, a.1), at(b.0, b.1));
             }
             line(at(5.0, 11.0), at(11.0, 5.0));
@@ -1397,14 +1836,29 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
             line(at(11.0, 5.0), at(8.0, 5.0));
         }
         Icon::Custom => {
-            p.rect_stroke(Rect::from_min_max(at(1.5, 5.5), at(10.5, 14.5)), CornerRadius::same(1), s, StrokeKind::Middle);
+            p.rect_stroke(
+                Rect::from_min_max(at(1.5, 5.5), at(10.5, 14.5)),
+                CornerRadius::same(1),
+                s,
+                StrokeKind::Middle,
+            );
             line(at(10.0, 6.0), at(14.5, 1.5));
             line(at(14.5, 1.5), at(14.5, 5.0));
             line(at(14.5, 1.5), at(11.0, 1.5));
         }
         Icon::Monitors => {
-            p.rect_stroke(Rect::from_min_max(at(1.5, 1.5), at(11.0, 8.5)), CornerRadius::same(1), s, StrokeKind::Middle);
-            p.rect_stroke(Rect::from_min_max(at(5.0, 7.0), at(14.5, 13.5)), CornerRadius::same(1), s, StrokeKind::Middle);
+            p.rect_stroke(
+                Rect::from_min_max(at(1.5, 1.5), at(11.0, 8.5)),
+                CornerRadius::same(1),
+                s,
+                StrokeKind::Middle,
+            );
+            p.rect_stroke(
+                Rect::from_min_max(at(5.0, 7.0), at(14.5, 13.5)),
+                CornerRadius::same(1),
+                s,
+                StrokeKind::Middle,
+            );
         }
         Icon::Gear => {
             let c = at(8.0, 8.0);
@@ -1438,7 +1892,12 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
             }
         }
         Icon::Lock => {
-            p.rect_stroke(Rect::from_min_max(at(2.5, 7.0), at(13.5, 14.5)), CornerRadius::same(2), s, StrokeKind::Middle);
+            p.rect_stroke(
+                Rect::from_min_max(at(2.5, 7.0), at(13.5, 14.5)),
+                CornerRadius::same(2),
+                s,
+                StrokeKind::Middle,
+            );
             let c = at(8.0, 7.0);
             let pts: Vec<Pos2> = (0..=12)
                 .map(|i| {
@@ -1465,8 +1924,18 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
 
 /// Four corner brackets of a 16 px box, `len` long, `inset` from the edge.
 fn corners(p: &egui::Painter, r: Rect, s: Stroke, inset: f32, len: f32) {
-    let (l, t, rr, b) = (r.left() + inset, r.top() + inset, r.right() - inset, r.bottom() - inset);
-    for (cx, cy, dx, dy) in [(l, t, 1.0, 1.0), (rr, t, -1.0, 1.0), (l, b, 1.0, -1.0), (rr, b, -1.0, -1.0)] {
+    let (l, t, rr, b) = (
+        r.left() + inset,
+        r.top() + inset,
+        r.right() - inset,
+        r.bottom() - inset,
+    );
+    for (cx, cy, dx, dy) in [
+        (l, t, 1.0, 1.0),
+        (rr, t, -1.0, 1.0),
+        (l, b, 1.0, -1.0),
+        (rr, b, -1.0, -1.0),
+    ] {
         p.line_segment([pos2(cx, cy), pos2(cx + dx * len, cy)], s);
         p.line_segment([pos2(cx, cy), pos2(cx, cy + dy * len)], s);
     }
@@ -1497,8 +1966,16 @@ pub fn advanced_ui(ui: &mut egui::Ui, p: &mut RdpProfile) {
     ui.add_space(8.0);
     ui.separator();
     ui.label(egui::RichText::new(tr("Sharing")).strong());
-    crate::menu::check(ui, &mut p.clipboard, &tr("Clipboard (copy and paste of text and files)"));
-    crate::menu::check(ui, &mut p.drive, &tr("File transfer (share a local folder as a drive)"));
+    crate::menu::check(
+        ui,
+        &mut p.clipboard,
+        &tr("Clipboard (copy and paste of text and files)"),
+    );
+    crate::menu::check(
+        ui,
+        &mut p.drive,
+        &tr("File transfer (share a local folder as a drive)"),
+    );
     if p.drive {
         ui.horizontal(|ui| {
             ui.add(
@@ -1526,35 +2003,88 @@ enum Mark {
 
 /// A row of the display menu: text, an optional shortcut on the right, a dot
 /// or a tick for the current choice. `enabled` false shows "Soon".
-fn menu_item(ui: &mut egui::Ui, icon: Icon, text: &str, right: &str, mark: Mark, sub: Option<&str>, enabled: bool) -> egui::Response {
+fn menu_item(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    text: &str,
+    right: &str,
+    mark: Mark,
+    sub: Option<&str>,
+    enabled: bool,
+) -> egui::Response {
     let h = if sub.is_some() { 38.0 } else { 28.0 };
-    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), h), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, r) = ui.allocate_exact_size(
+        vec2(ui.available_width(), h),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
     if enabled && (r.hovered() || r.has_focus() || mark == Mark::Dot) {
         ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
     }
     let dim = if enabled { 1.0 } else { 0.45 };
-    let ty = if sub.is_some() { rect.top() + 12.0 } else { rect.center().y };
-    paint_icon(ui.painter(), icon, Rect::from_center_size(pos2(rect.left() + 20.0, ty), Vec2::splat(ICON)), ACCENT.gamma_multiply(dim));
-    ui.painter().text(pos2(rect.left() + 38.0, ty), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT.gamma_multiply(dim));
+    let ty = if sub.is_some() {
+        rect.top() + 12.0
+    } else {
+        rect.center().y
+    };
+    paint_icon(
+        ui.painter(),
+        icon,
+        Rect::from_center_size(pos2(rect.left() + 20.0, ty), Vec2::splat(ICON)),
+        ACCENT.gamma_multiply(dim),
+    );
+    ui.painter().text(
+        pos2(rect.left() + 38.0, ty),
+        Align2::LEFT_CENTER,
+        crate::lang::tr(text),
+        FontId::proportional(12.5),
+        TEXT.gamma_multiply(dim),
+    );
     if let Some(sub) = sub {
-        ui.painter().text(pos2(rect.left() + 38.0, rect.top() + 26.0), Align2::LEFT_CENTER, crate::lang::tr(sub), FontId::proportional(10.5), MUTED.gamma_multiply(dim));
+        ui.painter().text(
+            pos2(rect.left() + 38.0, rect.top() + 26.0),
+            Align2::LEFT_CENTER,
+            crate::lang::tr(sub),
+            FontId::proportional(10.5),
+            MUTED.gamma_multiply(dim),
+        );
     }
     let edge = rect.right() - 10.0;
     match mark {
         Mark::Dot => {
-            ui.painter().circle_filled(pos2(edge - 2.0, ty), 3.5, ACCENT);
+            ui.painter()
+                .circle_filled(pos2(edge - 2.0, ty), 3.5, ACCENT);
         }
         Mark::Check => {
             let s = Stroke::new(1.6, TEXT);
-            ui.painter().line_segment([pos2(edge - 10.0, ty), pos2(edge - 6.0, ty + 4.0)], s);
-            ui.painter().line_segment([pos2(edge - 6.0, ty + 4.0), pos2(edge + 1.0, ty - 4.0)], s);
+            ui.painter()
+                .line_segment([pos2(edge - 10.0, ty), pos2(edge - 6.0, ty + 4.0)], s);
+            ui.painter()
+                .line_segment([pos2(edge - 6.0, ty + 4.0), pos2(edge + 1.0, ty - 4.0)], s);
         }
         Mark::None => {}
     }
-    let hint = if enabled { right.to_string() } else { crate::lang::tr("Soon").to_string() };
+    let hint = if enabled {
+        right.to_string()
+    } else {
+        crate::lang::tr("Soon").to_string()
+    };
     if !hint.is_empty() {
-        let x = if mark == Mark::None { edge } else { edge - 22.0 };
-        ui.painter().text(pos2(x, ty), Align2::RIGHT_CENTER, hint, FontId::proportional(11.0), MUTED.gamma_multiply(if enabled { 1.0 } else { 0.8 }));
+        let x = if mark == Mark::None {
+            edge
+        } else {
+            edge - 22.0
+        };
+        ui.painter().text(
+            pos2(x, ty),
+            Align2::RIGHT_CENTER,
+            hint,
+            FontId::proportional(11.0),
+            MUTED.gamma_multiply(if enabled { 1.0 } else { 0.8 }),
+        );
     }
     r
 }
@@ -1569,15 +2099,32 @@ fn menu_separator(ui: &mut egui::Ui) {
 /// A small label above a field.
 fn small_title(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0);
-    ui.label(egui::RichText::new(crate::lang::tr(text)).size(11.5).color(MUTED));
+    ui.label(
+        egui::RichText::new(crate::lang::tr(text))
+            .size(11.5)
+            .color(MUTED),
+    );
 }
 
 /// A tick box with its text, as wide as its text.
 fn check_box(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
-    let galley = ui.painter().layout_no_wrap(crate::lang::tr(text).to_string(), FontId::proportional(12.5), TEXT2);
+    let galley = ui.painter().layout_no_wrap(
+        crate::lang::tr(text).to_string(),
+        FontId::proportional(12.5),
+        TEXT2,
+    );
     let (rect, r) = ui.allocate_exact_size(vec2(20.0 + galley.size().x, 22.0), Sense::click());
-    paint_tick(ui, Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), Vec2::splat(15.0)), *on, ui.is_enabled());
-    ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0), galley, TEXT2);
+    paint_tick(
+        ui,
+        Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), Vec2::splat(15.0)),
+        *on,
+        ui.is_enabled(),
+    );
+    ui.painter().galley(
+        pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        TEXT2,
+    );
     if r.clicked() {
         *on = !*on;
         return true;
@@ -1588,8 +2135,19 @@ fn check_box(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
 /// A tick box that takes the whole row.
 fn check_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
-    paint_tick(ui, Rect::from_center_size(pos2(rect.left() + 9.0, rect.center().y), Vec2::splat(15.0)), *on, true);
-    ui.painter().text(pos2(rect.left() + 24.0, rect.center().y), Align2::LEFT_CENTER, text, FontId::proportional(11.5), MUTED);
+    paint_tick(
+        ui,
+        Rect::from_center_size(pos2(rect.left() + 9.0, rect.center().y), Vec2::splat(15.0)),
+        *on,
+        true,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 24.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(11.5),
+        MUTED,
+    );
     if r.clicked() {
         *on = !*on;
         return true;
@@ -1600,42 +2158,105 @@ fn check_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
 fn paint_tick(ui: &egui::Ui, b: Rect, on: bool, enabled: bool) {
     let dim = if enabled { 1.0 } else { 0.5 };
     if on {
-        ui.painter().rect_filled(b, CornerRadius::same(3), ACCENT.gamma_multiply(dim));
+        ui.painter()
+            .rect_filled(b, CornerRadius::same(3), ACCENT.gamma_multiply(dim));
         let s = Stroke::new(1.7, BAR);
         let c = b.center();
-        ui.painter().line_segment([c + vec2(-3.5, 0.0), c + vec2(-1.0, 3.0)], s);
-        ui.painter().line_segment([c + vec2(-1.0, 3.0), c + vec2(4.0, -3.5)], s);
+        ui.painter()
+            .line_segment([c + vec2(-3.5, 0.0), c + vec2(-1.0, 3.0)], s);
+        ui.painter()
+            .line_segment([c + vec2(-1.0, 3.0), c + vec2(4.0, -3.5)], s);
     } else {
-        ui.painter().rect_stroke(b, CornerRadius::same(3), Stroke::new(1.3, MUTED.gamma_multiply(dim)), StrokeKind::Inside);
+        ui.painter().rect_stroke(
+            b,
+            CornerRadius::same(3),
+            Stroke::new(1.3, MUTED.gamma_multiply(dim)),
+            StrokeKind::Inside,
+        );
     }
 }
 
 /// A tick box that cannot be changed, with a note on the right.
 fn disabled_check(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-    paint_tick(ui, Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), Vec2::splat(15.0)), on, false);
-    ui.painter().text(pos2(rect.left() + 28.0, rect.center().y), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT2.gamma_multiply(0.6));
-    ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, crate::lang::tr(note), FontId::proportional(11.0), MUTED);
+    paint_tick(
+        ui,
+        Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), Vec2::splat(15.0)),
+        on,
+        false,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 28.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        crate::lang::tr(text),
+        FontId::proportional(12.5),
+        TEXT2.gamma_multiply(0.6),
+    );
+    ui.painter().text(
+        pos2(rect.right() - 8.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        crate::lang::tr(note),
+        FontId::proportional(11.0),
+        MUTED,
+    );
 }
 
 /// A radio row that cannot be chosen yet.
 fn disabled_radio(ui: &mut egui::Ui, text: &str, note: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
     let c = pos2(rect.left() + 12.0, rect.center().y);
-    ui.painter().circle_stroke(c, 6.0, Stroke::new(1.5, MUTED.gamma_multiply(0.5)));
-    ui.painter().text(pos2(rect.left() + 28.0, rect.center().y), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT2.gamma_multiply(0.6));
-    ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, crate::lang::tr(note), FontId::proportional(11.0), MUTED);
+    ui.painter()
+        .circle_stroke(c, 6.0, Stroke::new(1.5, MUTED.gamma_multiply(0.5)));
+    ui.painter().text(
+        pos2(rect.left() + 28.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        crate::lang::tr(text),
+        FontId::proportional(12.5),
+        TEXT2.gamma_multiply(0.6),
+    );
+    ui.painter().text(
+        pos2(rect.right() - 8.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        crate::lang::tr(note),
+        FontId::proportional(11.0),
+        MUTED,
+    );
 }
 
 /// A switch that is not available: drawn dim with a note beside it.
 fn disabled_switch(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-    ui.painter().text(rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT2.gamma_multiply(0.55));
-    let track = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
-    ui.painter().rect_filled(track, CornerRadius::same(8), (if on { ACCENT } else { BORDER }).gamma_multiply(0.5));
-    let knob_x = if on { track.right() - 8.0 } else { track.left() + 8.0 };
-    ui.painter().circle_filled(pos2(knob_x, track.center().y), 6.0, TEXT.gamma_multiply(0.5));
-    ui.painter().text(pos2(track.left() - 8.0, rect.center().y), Align2::RIGHT_CENTER, crate::lang::tr(note), FontId::proportional(11.0), MUTED);
+    ui.painter().text(
+        rect.left_center() + vec2(8.0, 0.0),
+        Align2::LEFT_CENTER,
+        crate::lang::tr(text),
+        FontId::proportional(12.5),
+        TEXT2.gamma_multiply(0.55),
+    );
+    let track =
+        Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
+    ui.painter().rect_filled(
+        track,
+        CornerRadius::same(8),
+        (if on { ACCENT } else { BORDER }).gamma_multiply(0.5),
+    );
+    let knob_x = if on {
+        track.right() - 8.0
+    } else {
+        track.left() + 8.0
+    };
+    ui.painter().circle_filled(
+        pos2(knob_x, track.center().y),
+        6.0,
+        TEXT.gamma_multiply(0.5),
+    );
+    ui.painter().text(
+        pos2(track.left() - 8.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        crate::lang::tr(note),
+        FontId::proportional(11.0),
+        MUTED,
+    );
 }
 
 /// A switch row with a link on the right. Returns true when the link was clicked.
@@ -1644,15 +2265,45 @@ fn switch_link_row(ui: &mut egui::Ui, text: &str, on: &mut bool, link: &str) -> 
     if r.hovered() || r.has_focus() {
         ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
     }
-    ui.painter().text(rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, crate::lang::tr(text), FontId::proportional(12.5), TEXT2);
-    let track = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
-    ui.painter().rect_filled(track, CornerRadius::same(8), if *on { ACCENT } else { BORDER });
-    let knob_x = if *on { track.right() - 8.0 } else { track.left() + 8.0 };
-    ui.painter().circle_filled(pos2(knob_x, track.center().y), 6.0, TEXT);
-    let galley = ui.painter().layout_no_wrap(crate::lang::tr(link).to_string(), FontId::proportional(12.0), ACCENT);
-    let lr = Rect::from_min_size(pos2(track.left() - 14.0 - galley.size().x, rect.center().y - 10.0), vec2(galley.size().x + 4.0, 20.0));
+    ui.painter().text(
+        rect.left_center() + vec2(8.0, 0.0),
+        Align2::LEFT_CENTER,
+        crate::lang::tr(text),
+        FontId::proportional(12.5),
+        TEXT2,
+    );
+    let track =
+        Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
+    ui.painter().rect_filled(
+        track,
+        CornerRadius::same(8),
+        if *on { ACCENT } else { BORDER },
+    );
+    let knob_x = if *on {
+        track.right() - 8.0
+    } else {
+        track.left() + 8.0
+    };
+    ui.painter()
+        .circle_filled(pos2(knob_x, track.center().y), 6.0, TEXT);
+    let galley = ui.painter().layout_no_wrap(
+        crate::lang::tr(link).to_string(),
+        FontId::proportional(12.0),
+        ACCENT,
+    );
+    let lr = Rect::from_min_size(
+        pos2(
+            track.left() - 14.0 - galley.size().x,
+            rect.center().y - 10.0,
+        ),
+        vec2(galley.size().x + 4.0, 20.0),
+    );
     let lresp = ui.interact(lr, ui.scope_id().with(("link", text)), Sense::click());
-    ui.painter().galley(pos2(lr.left() + 2.0, rect.center().y - galley.size().y / 2.0), galley, if lresp.hovered() { TEXT } else { ACCENT });
+    ui.painter().galley(
+        pos2(lr.left() + 2.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        if lresp.hovered() { TEXT } else { ACCENT },
+    );
     if lresp.clicked() {
         return true;
     }
@@ -1668,7 +2319,10 @@ mod tests {
 
     #[test]
     fn presets_give_their_switches() {
-        let p = |speed| RdpProfile { speed, ..RdpProfile::default() };
+        let p = |speed| RdpProfile {
+            speed,
+            ..RdpProfile::default()
+        };
         assert_eq!(p(Speed::Low).spec(), Spec { speed: 0, bits: 16 });
         assert_eq!(p(Speed::Medium).spec().speed, 1);
         let q = p(Speed::Quality).spec();
@@ -1677,7 +2331,12 @@ mod tests {
 
     #[test]
     fn custom_uses_the_switches() {
-        let p = RdpProfile { speed: Speed::Custom, wallpaper: true, depth32: true, ..RdpProfile::default() };
+        let p = RdpProfile {
+            speed: Speed::Custom,
+            wallpaper: true,
+            depth32: true,
+            ..RdpProfile::default()
+        };
         let s = p.spec();
         assert_eq!(s.speed, 3);
         assert!(s.bits & 1 != 0 && s.bits & 16 != 0 && s.bits & 2 == 0);
@@ -1685,7 +2344,10 @@ mod tests {
 
     #[test]
     fn quick_boxes_follow_the_preset_and_make_custom_keeps_it() {
-        let mut p = RdpProfile { speed: Speed::Quality, ..RdpProfile::default() };
+        let mut p = RdpProfile {
+            speed: Speed::Quality,
+            ..RdpProfile::default()
+        };
         assert_eq!(p.quick(), (true, true, false));
         p.make_custom();
         assert_eq!(p.speed, Speed::Custom);
@@ -1710,8 +2372,16 @@ mod tests {
         assert!(text.contains("custom"));
         assert_eq!(toml::from_str::<RdpProfile>(&text).unwrap(), p);
         // Old files without the fields, or with an old speed word, still load.
-        assert_eq!(toml::from_str::<RdpProfile>("").unwrap(), RdpProfile::default());
-        assert_eq!(toml::from_str::<RdpProfile>("speed = \"auto\"").unwrap().speed, Speed::Low);
+        assert_eq!(
+            toml::from_str::<RdpProfile>("").unwrap(),
+            RdpProfile::default()
+        );
+        assert_eq!(
+            toml::from_str::<RdpProfile>("speed = \"auto\"")
+                .unwrap()
+                .speed,
+            Speed::Low
+        );
         assert!(toml::from_str::<RdpProfile>("").unwrap().clipboard);
     }
 
@@ -1745,7 +2415,10 @@ mod click_tests {
             ..Default::default()
         };
         let mut full = ctx.run_pass(input, |ctx| {
-            out = bar.show(ctx, Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)));
+            out = bar.show(
+                ctx,
+                Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
+            );
         });
         full.textures_delta.clear();
         out
@@ -1753,14 +2426,40 @@ mod click_tests {
 
     fn click(ctx: &egui::Context, bar: &mut RdpBar, p: Pos2) {
         frame(ctx, bar, vec![egui::Event::PointerMoved(p)]);
-        frame(ctx, bar, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
-        frame(ctx, bar, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+        frame(
+            ctx,
+            bar,
+            vec![egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+        );
+        frame(
+            ctx,
+            bar,
+            vec![egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
     }
 
     #[test]
     fn explore_connection_box_clicks() {
         let ctx = egui::Context::default();
-        let mut bar = RdpBar::new(Id::new("t"), "srv (1.2.3.4)", None, RdpProfile { speed: Speed::Medium, ..RdpProfile::default() });
+        let mut bar = RdpBar::new(
+            Id::new("t"),
+            "srv (1.2.3.4)",
+            None,
+            RdpProfile {
+                speed: Speed::Medium,
+                ..RdpProfile::default()
+            },
+        );
         for _ in 0..30 {
             frame(&ctx, &mut bar, vec![]);
         }
@@ -1776,11 +2475,19 @@ mod click_tests {
             let before = bar.profile.clone();
             click(&ctx, &mut bar, pos2(boxr.left() + 60.0, y));
             if bar.profile != before {
-                hits.push((y as i32, bar.profile.speed, bar.profile.clipboard, bar.profile.printer));
+                hits.push((
+                    y as i32,
+                    bar.profile.speed,
+                    bar.profile.clipboard,
+                    bar.profile.printer,
+                ));
             }
             y += 6.0;
         }
         println!("{hits:?}");
-        assert!(hits.iter().any(|h| h.1 == Speed::Low), "the Low radio must react to a click");
+        assert!(
+            hits.iter().any(|h| h.1 == Speed::Low),
+            "the Low radio must react to a click"
+        );
     }
 }
