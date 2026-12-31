@@ -12,7 +12,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("server", "Server"),
     ("storage", "Storage (disk)"),
     ("nutanix", "Nutanix (cluster)"),
-    ("kronpam", "KronPAM (shield)"),
+    ("kronpam", "Gateway (shield)"),
     ("network", "Network"),
     ("database", "Database"),
     ("cloud", "Cloud"),

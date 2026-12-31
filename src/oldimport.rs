@@ -144,7 +144,7 @@ pub fn run(
         Ok(Loaded::Locked(_)) => report.locked = true,
         Err(_) => {}
     }
-    // Gateways (KronPAM, ...) and proxies of the old settings that are missing
+    // Gateways and proxies of the old settings that are missing
     // from the current ones are added; nothing is removed.
     let new_settings = crate::settings::Settings::path_for(sessions_path);
     let old_settings = plan.old.join("settings.json");
