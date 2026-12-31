@@ -999,6 +999,84 @@ impl App {
         !self.read_only
     }
 
+    /// Copies the configuration folder (sessions, settings, plugins, themes)
+    /// to `dir` and switches to it. The old folder stays as it was. With
+    /// `reset` the pointer is removed, so the default folder is used again.
+    pub fn move_config(
+        &mut self,
+        dir: &std::path::Path,
+        replace: bool,
+        reset: bool,
+    ) -> anyhow::Result<String> {
+        use anyhow::bail;
+        if !self.can_save() {
+            bail!("The sessions file could not be read.");
+        }
+        if crate::config::Store::env_override() {
+            bail!("XTEMIR_CONFIG is set; it decides the place.");
+        }
+        let old = self
+            .path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
+        // The files on disk must be current before they are copied.
+        self.store.save(&self.path, self.vault.as_ref())?;
+        self.settings.save(&self.settings_path)?;
+        let report = crate::relocate::copy_dir(&old, dir, replace)?;
+        let default_dir = crate::config::Store::default_dir();
+        let back_home = reset || default_dir.as_deref() == Some(dir);
+        if let Some(default_dir) = &default_dir {
+            crate::relocate::write_pointer(default_dir, (!back_home).then_some(dir))?;
+        }
+        self.path = dir.join("sessions.json");
+        self.settings_path = crate::settings::Settings::path_for(&self.path);
+        let mut text = format!(
+            "Moved to {} ({} files). The old folder is kept.",
+            dir.display(),
+            report.copied
+        );
+        if let Some(moved) = crate::relocate::rebase(&self.settings.keepass_database, &old, dir) {
+            self.settings.keepass_database = moved;
+            self.keepass = None;
+            self.master_tried = false;
+        }
+        self.save_settings();
+        self.open_keepass_with_master();
+        if let Some(backup) = report.backup {
+            text.push_str(&format!(" Replaced files saved in {}.", backup.display()));
+        }
+        text.push_str(" Restart xTemir to load plugins and themes from the new place.");
+        Ok(text)
+    }
+
+    /// Copies the KeePass database into `dir` and uses it from there.
+    pub fn move_passwords(
+        &mut self,
+        dir: &std::path::Path,
+        replace: bool,
+    ) -> anyhow::Result<String> {
+        let from = std::path::PathBuf::from(&self.settings.keepass_database);
+        let Some(name) = from.file_name() else {
+            anyhow::bail!("No database is set.");
+        };
+        let to = dir.join(name);
+        let report = crate::relocate::copy_file(&from, &to, replace)?;
+        self.settings.keepass_database = to.display().to_string();
+        self.keepass = None;
+        self.master_tried = false;
+        self.save_settings();
+        self.open_keepass_with_master();
+        let mut text = format!(
+            "The database was copied to {}. The old file is kept.",
+            to.display()
+        );
+        if let Some(backup) = report.backup {
+            text.push_str(&format!(" Replaced file saved in {}.", backup.display()));
+        }
+        Ok(text)
+    }
+
     pub fn save_settings(&mut self) {
         if let Err(e) = self.settings.save(&self.settings_path) {
             self.dialog = Some(Dialog::Message(format!("Cannot save settings: {e:#}")));
@@ -1586,8 +1664,7 @@ impl App {
             ("RekeyLimit", self.settings.rekey_limit()),
         ] {
             // A legacy host takes its own lists first: ssh keeps the first value.
-            let legacy_host =
-                legacy_any && matches!(name, "KexAlgorithms" | "HostKeyAlgorithms");
+            let legacy_host = legacy_any && matches!(name, "KexAlgorithms" | "HostKeyAlgorithms");
             if let Some(list) = list
                 && !legacy_host
                 && !session

@@ -18,7 +18,8 @@ mod extra;
 mod servers;
 mod widgets;
 use widgets::{
-    card_begin, card_end, helper, path_field, primary, row, seg, seg_group, slider, switch,
+    card_begin, card_end, helper, path_field, path_field_move, primary, row, seg, seg_group,
+    slider, switch,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -470,8 +471,26 @@ pub struct OptionsState {
     original: crate::settings::Settings,
     /// "Reset to Defaults" waits for a second click.
     confirm_reset: bool,
+    /// Moving the configuration paths (Paths page).
+    reloc: Reloc,
     /// Where the window was dragged to, from the centre of the app.
     pub offset: egui::Vec2,
+}
+
+/// What the Paths page is doing: a folder was chosen and files clash, or the
+/// last move ended.
+#[derive(Default)]
+struct Reloc {
+    pending: Option<(RelocKind, PathBuf, Vec<String>)>,
+    message: String,
+    failed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum RelocKind {
+    /// Sessions and settings: the whole configuration folder.
+    Config,
+    Passwords,
 }
 
 struct KeygenForm {
@@ -729,6 +748,7 @@ impl OptionsState {
                 ..Default::default()
             },
             master: MasterForm::default(),
+            reloc: Reloc::default(),
             keygen: KeygenForm::new(),
             export: FileForm {
                 path: home_file("xtemir-export.json"),
@@ -1424,7 +1444,7 @@ impl App {
                                         None => &mut *outer,
                                     };
                                     match state.page {
-                                        Page::Paths => self.page_paths(ui),
+                                        Page::Paths => self.page_paths(ui, &mut state.reloc),
                                         Page::MasterPassword => {
                                             self.page_master(ui, &mut state.master)
                                         }
@@ -1574,31 +1594,85 @@ impl App {
         keep
     }
 
-    fn page_paths(&mut self, ui: &mut egui::Ui) {
+    fn page_paths(&mut self, ui: &mut egui::Ui, reloc: &mut Reloc) {
         page_title(ui, &crate::lang::tr("Configuration Paths"));
         let sessions = self.path.display().to_string();
         let settings = self.settings_path.display().to_string();
         let copy = crate::lang::tr("Copy Path");
+        let change = crate::lang::tr("Change…");
+        let reset = crate::lang::tr("Reset");
+        let env = crate::config::Store::env_override();
+        let moved = !env
+            && crate::config::Store::default_dir()
+                .is_some_and(|d| crate::relocate::read_pointer(&d).is_some());
+        let database = self.settings.keepass_database.clone();
+        let default_db = crate::config::Store::default_dir().map(|d| d.join("passwords.kdbx"));
+        let db_moved = !database.is_empty()
+            && default_db
+                .as_ref()
+                .is_some_and(|d| d.display().to_string() != database);
+        let buttons = [copy.as_str(), change.as_str(), reset.as_str()];
+        let mut action = None;
         options_card(ui, "Configuration paths", |ui| {
-            path_field(ui, &crate::lang::tr("Sessions"), &sessions, &copy);
-            path_field(ui, &crate::lang::tr("Settings"), &settings, &copy);
-            let database = &self.settings.keepass_database;
-            path_field(
+            let (c, r) = path_field_move(
+                ui,
+                &crate::lang::tr("Sessions"),
+                &sessions,
+                buttons,
+                !env,
+                moved,
+            );
+            if c {
+                action = Some((RelocKind::Config, false));
+            }
+            if r {
+                action = Some((RelocKind::Config, true));
+            }
+            let (c, r) = path_field_move(
+                ui,
+                &crate::lang::tr("Settings"),
+                &settings,
+                buttons,
+                !env,
+                moved,
+            );
+            if c {
+                action = Some((RelocKind::Config, false));
+            }
+            if r {
+                action = Some((RelocKind::Config, true));
+            }
+            let (c, r) = path_field_move(
                 ui,
                 &crate::lang::tr("Passwords"),
                 if database.is_empty() {
                     "(none)"
                 } else {
-                    database
+                    &database
                 },
-                &copy,
+                buttons,
+                !database.is_empty(),
+                db_moved,
             );
+            if c {
+                action = Some((RelocKind::Passwords, false));
+            }
+            if r {
+                action = Some((RelocKind::Passwords, true));
+            }
             helper(
                 ui,
-                crate::lang::tr(
-                    "Set the XTEMIR_CONFIG environment variable to keep the sessions \
-                     file somewhere else.",
-                ),
+                if env {
+                    crate::lang::tr(
+                        "The XTEMIR_CONFIG environment variable is set, so it decides where \
+                         the sessions file is. Remove it to move the folder here.",
+                    )
+                } else {
+                    crate::lang::tr(
+                        "Sessions and settings live in one folder (with plugins and themes); \
+                         Change… copies the whole folder. The old files are kept.",
+                    )
+                },
             );
             helper(
                 ui,
@@ -1608,7 +1682,107 @@ impl App {
                     "The sessions file is not encrypted. Set a master password to encrypt it."
                 },
             );
+            note(ui, &reloc.message, reloc.failed);
         });
+        if let Some((kind, is_reset)) = action {
+            reloc.message.clear();
+            reloc.failed = false;
+            let target = if is_reset {
+                match kind {
+                    RelocKind::Config => crate::config::Store::default_dir(),
+                    RelocKind::Passwords => {
+                        default_db.as_ref().and_then(|d| d.parent().map(Into::into))
+                    }
+                }
+            } else {
+                rfd::FileDialog::new().pick_folder()
+            };
+            if let Some(dir) = target {
+                let clash = self.relocate_clashes(kind, &dir);
+                if clash.is_empty() {
+                    self.finish_relocate(kind, &dir, false, is_reset, reloc);
+                } else {
+                    reloc.pending = Some((kind, dir, clash));
+                }
+            }
+        }
+        let mut decision = None;
+        if let Some((kind, dir, clash)) = &reloc.pending {
+            egui::Window::new(crate::lang::tr("Files already exist"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ui.ctx(), |ui| {
+                    ui.label(format!("{}:", dir.display()));
+                    for name in clash.iter().take(8) {
+                        ui.monospace(name);
+                    }
+                    if clash.len() > 8 {
+                        ui.label(format!("… +{}", clash.len() - 8));
+                    }
+                    ui.label(crate::lang::tr(
+                        "Replacing them saves the existing files first, in a xtemir-backup folder.",
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button(crate::lang::tr("Replace")).clicked() {
+                            decision = Some((*kind, dir.clone(), true));
+                        }
+                        if ui.button(crate::lang::tr("Cancel")).clicked() {
+                            decision = Some((*kind, dir.clone(), false));
+                        }
+                    });
+                });
+        }
+        if let Some((kind, dir, replace)) = decision {
+            reloc.pending = None;
+            if replace {
+                self.finish_relocate(kind, &dir, true, false, reloc);
+            }
+        }
+    }
+
+    /// Names that the move would replace in the chosen folder.
+    fn relocate_clashes(&self, kind: RelocKind, dir: &std::path::Path) -> Vec<String> {
+        match kind {
+            RelocKind::Config => crate::relocate::conflicts(
+                self.path.parent().unwrap_or(std::path::Path::new("")),
+                dir,
+            )
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect(),
+            RelocKind::Passwords => {
+                let name = std::path::Path::new(&self.settings.keepass_database)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_owned();
+                let file = dir.join(&name);
+                if file.exists() {
+                    vec![file.display().to_string()]
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+    }
+
+    fn finish_relocate(
+        &mut self,
+        kind: RelocKind,
+        dir: &std::path::Path,
+        replace: bool,
+        reset: bool,
+        reloc: &mut Reloc,
+    ) {
+        let done = match kind {
+            RelocKind::Config => self.move_config(dir, replace, reset),
+            RelocKind::Passwords => self.move_passwords(dir, replace),
+        };
+        reloc.failed = done.is_err();
+        reloc.message = match done {
+            Ok(text) => text,
+            Err(e) => format!("{e:#}"),
+        };
     }
 
     fn page_master(&mut self, ui: &mut egui::Ui, form: &mut MasterForm) {
@@ -2596,7 +2770,10 @@ impl App {
             ui.label(crate::lang::tr("Bracketed paste"));
             for (value, name) in [(0u8, "Auto"), (1, "Always"), (2, "Never")] {
                 if ui
-                    .selectable_label(self.settings.bracketed_paste == value, crate::lang::tr(name))
+                    .selectable_label(
+                        self.settings.bracketed_paste == value,
+                        crate::lang::tr(name),
+                    )
                     .clicked()
                 {
                     self.settings.bracketed_paste = value;

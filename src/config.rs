@@ -439,6 +439,35 @@ pub fn normalize_folder(path: &str) -> String {
 }
 
 impl Store {
+    /// True when `XTEMIR_CONFIG` sets the place, which beats the settings.
+    pub fn env_override() -> bool {
+        std::env::var_os("XTEMIR_CONFIG")
+            .or_else(|| std::env::var_os("TABTERM_CONFIG"))
+            .is_some()
+    }
+
+    /// The folder used when nothing was moved: it also holds `paths.json`.
+    pub fn default_dir() -> Option<PathBuf> {
+        let new =
+            directories::ProjectDirs::from("", "", "xtemir").map(|d| d.config_dir().to_path_buf());
+        let old =
+            directories::ProjectDirs::from("", "", "tabterm").map(|d| d.config_dir().to_path_buf());
+        let new = new?;
+        // First start after the rename: move the old folder (sessions,
+        // settings, plugins). If that fails, keep using the old one.
+        if !new.exists()
+            && let Some(old) = old.filter(|o| o.exists())
+        {
+            if let Some(parent) = new.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if fs::rename(&old, &new).is_err() {
+                return Some(old);
+            }
+        }
+        Some(new)
+    }
+
     pub fn default_path() -> PathBuf {
         // `TABTERM_CONFIG` is the name from before the rename to xTemir.
         if let Some(path) =
@@ -446,27 +475,13 @@ impl Store {
         {
             return path.into();
         }
-        let new =
-            directories::ProjectDirs::from("", "", "xtemir").map(|d| d.config_dir().to_path_buf());
-        let old =
-            directories::ProjectDirs::from("", "", "tabterm").map(|d| d.config_dir().to_path_buf());
-        match (new, old) {
-            (Some(new), old) => {
-                // First start after the rename: move the old folder (sessions,
-                // settings, plugins). If that fails, keep using the old one.
-                if !new.exists()
-                    && let Some(old) = old.filter(|o| o.exists())
-                {
-                    if let Some(parent) = new.parent() {
-                        let _ = fs::create_dir_all(parent);
-                    }
-                    if fs::rename(&old, &new).is_err() {
-                        return old.join("sessions.json");
-                    }
-                }
-                new.join("sessions.json")
-            }
-            _ => "xtemir-sessions.json".into(),
+        match Self::default_dir() {
+            // A folder chosen in Settings > Paths, if it is still there.
+            Some(dir) => match crate::relocate::read_pointer(&dir).filter(|d| d.is_dir()) {
+                Some(moved) => moved.join("sessions.json"),
+                None => dir.join("sessions.json"),
+            },
+            None => "xtemir-sessions.json".into(),
         }
     }
 
