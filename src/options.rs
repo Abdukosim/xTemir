@@ -745,8 +745,8 @@ fn home_file(name: &str) -> String {
 }
 
 /// The KeePass entry that most likely is the login of the gateway `name`:
-/// same title, else one title that starts the other (`KronPAM` for
-/// `KronPam-and`). Entries with an address come first.
+/// same title, else one title that starts the other (`Gateway` for
+/// `Gateway-and`). Entries with an address come first.
 pub fn guess_gateway_entry<'a>(
     entries: &'a [crate::keystore::Found],
     name: &str,
@@ -5983,7 +5983,7 @@ mod gateway_guess_tests {
             id: title.into(),
             title: title.into(),
             user: "u".into(),
-            group: "KronPam".into(),
+            group: "Gateway".into(),
             url: url.into(),
             tags: vec![],
         }
@@ -5993,10 +5993,10 @@ mod gateway_guess_tests {
     fn a_missing_gateway_finds_its_keepass_entry() {
         let list = vec![
             entry("Other", "ssh://x:22"),
-            entry("KronPAM", "ssh://pam.example:2222"),
+            entry("Gateway", "ssh://pam.example:2222"),
         ];
-        let found = guess_gateway_entry(&list, "KronPam-and").unwrap();
-        assert_eq!(found.id, "KronPAM");
+        let found = guess_gateway_entry(&list, "Gateway-and").unwrap();
+        assert_eq!(found.id, "Gateway");
         assert_eq!(found.target(), Some(("pam.example".into(), 2222)));
         assert!(guess_gateway_entry(&list, "zzz").is_none());
         assert!(guess_gateway_entry(&list, "").is_none());

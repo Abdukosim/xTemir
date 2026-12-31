@@ -598,7 +598,7 @@ const ENTRIES: &[Entry] = &[
         glossy: r##"<path d="M8 4l-4 7M8 4l4 7M4 11h8" stroke="#5f7691" stroke-width=".9" fill="none"/><circle cx="8" cy="4" r="2.2" fill="url(#blue)" stroke="#245fa8" stroke-width=".8"/><circle cx="4" cy="11" r="2.2" fill="url(#blue)" stroke="#245fa8" stroke-width=".8"/><circle cx="12" cy="11" r="2.2" fill="url(#blue)" stroke="#245fa8" stroke-width=".8"/>"##,
     },
     Entry {
-        key: "Kind kronpam",
+        key: "Kind gateway",
         line: "",
         tango: tango!("folder-new"),
         glossy: r##"<path d="M8 1.8l5 1.8v4.2c0 3-2.2 5-5 6.4-2.8-1.4-5-3.4-5-6.4V3.6z" fill="url(#green)" stroke="#2a7c3a" stroke-width=".8" stroke-linejoin="round"/>"##,

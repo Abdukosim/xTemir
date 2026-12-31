@@ -1095,10 +1095,10 @@ mod salvage_tests {
 
     #[test]
     fn gateways_survive_a_bad_value_elsewhere() {
-        let text = r#"{"font_size":"huge","gateways":[{"name":"KronPam-and","plugin":"kronpam","host":"h","port":2222},{"name":5}],"proxies":[]}"#;
+        let text = r#"{"font_size":"huge","gateways":[{"name":"Gateway-and","plugin":"kronpam","host":"h","port":2222},{"name":5}],"proxies":[]}"#;
         let (g, _) = salvage_servers(text);
         assert_eq!(g.len(), 1);
-        assert_eq!(g[0].name, "KronPam-and");
+        assert_eq!(g[0].name, "Gateway-and");
         assert_eq!(g[0].port, 2222);
         let dir = std::env::temp_dir().join(format!("xtemir-salv-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

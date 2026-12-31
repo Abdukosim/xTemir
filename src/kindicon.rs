@@ -12,7 +12,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("server", "Server"),
     ("storage", "Storage (disk)"),
     ("nutanix", "Nutanix (cluster)"),
-    ("kronpam", "Gateway (shield)"),
+    ("gateway", "Gateway (shield)"),
     ("network", "Network"),
     ("database", "Database"),
     ("cloud", "Cloud"),
@@ -34,8 +34,8 @@ pub fn kind_for_group(name: &str) -> &'static str {
         "nutanix"
     } else if has(&["storage", "nas", "san", "disk", "backup"]) {
         "storage"
-    } else if has(&["kronpam", "pam", "vault", "gateway", "bastion"]) {
-        "kronpam"
+    } else if has(&["pam", "vault", "gateway", "bastion"]) {
+        "gateway"
     } else if has(&["network", "switch", "router", "firewall", "cisco", "net"]) {
         "network"
     } else if has(&["database", "db", "sql", "oracle", "mongo", "redis"]) {
@@ -60,8 +60,8 @@ pub fn kind_for_session(s: &crate::config::Session) -> &'static str {
         "network"
     } else if s.sftp_only {
         "sftp"
-    } else if !s.gateway.is_empty() || text.contains("kronpam") {
-        "kronpam"
+    } else if !s.gateway.is_empty() {
+        "gateway"
     } else if matches!(
         s.server_os.as_str(),
         "rhel" | "oracle" | "ubuntu" | "debian" | "freebsd" | "openbsd"
@@ -81,6 +81,7 @@ pub fn kind_for_session(s: &crate::config::Session) -> &'static str {
 
 /// Draws `kind` inside `rect` with lines of `color`.
 pub fn paint(painter: &egui::Painter, rect: Rect, kind: &str, color: Color32) {
+    let kind = if kind == "kronpam" { "gateway" } else { kind }; // old saved name
     let s = rect.width().min(rect.height());
     let c = rect.center();
     let w = (s / 12.0).clamp(1.0, 1.8);
@@ -147,7 +148,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, kind: &str, color: Color32) {
                 painter.circle_filled(p(x, y), 0.1 * s, color);
             }
         }
-        "kronpam" => {
+        "gateway" => {
             // A shield with a keyhole.
             closed(vec![
                 p(0.0, -0.44),
@@ -248,6 +249,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, kind: &str, color: Color32) {
 /// Like `paint`, but in the picked icon style: the thin-line styles draw
 /// with the painter, the others use the picture of that style.
 pub fn draw(ui: &egui::Ui, rect: Rect, kind: &str, color: Color32) {
+    let kind = if kind == "kronpam" { "gateway" } else { kind }; // old saved name
     let icons = crate::iconset::current(ui);
     if !crate::iconset::is_plain(&icons.style)
         && let Some(image) = crate::iconset::icon(ui, &icons, &format!("Kind {kind}"), true)
@@ -260,6 +262,7 @@ pub fn draw(ui: &egui::Ui, rect: Rect, kind: &str, color: Color32) {
 
 /// An icon of `size` points as its own widget.
 pub fn show(ui: &mut egui::Ui, kind: &str, color: Color32, size: f32) {
+    let kind = if kind == "kronpam" { "gateway" } else { kind }; // old saved name
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), egui::Sense::hover());
     draw(ui, rect.shrink(size * 0.08), kind, color);
 }
