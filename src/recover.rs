@@ -13,7 +13,7 @@ use crate::settings::Settings;
 pub struct Candidate {
     pub path: PathBuf,
     pub sessions: usize,
-    /// Gateways and proxies (KronPAM etc.) of the settings next to it that
+    /// Gateways and proxies of the settings next to it that
     /// the current settings lack; filled by `only_new`.
     pub servers: usize,
 }

@@ -784,7 +784,7 @@ mod tests {
         let a = kp
             .store(
                 "",
-                "kronpam",
+                "gateway",
                 "me",
                 "https://pam",
                 "secret",
@@ -806,7 +806,7 @@ mod tests {
         // Passwords and tags came along.
         let copy = entries
             .iter()
-            .find(|e| e.group == GROUP && e.title == "kronpam")
+            .find(|e| e.group == GROUP && e.title == "gateway")
             .unwrap();
         assert_eq!(kp.password(&copy.id).unwrap().as_str(), "secret");
         assert!(copy.has_tag("tabterm"));

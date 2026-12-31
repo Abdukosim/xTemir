@@ -1390,7 +1390,7 @@ impl App {
                 self.recover = found;
             } else if let Some(old) = crate::oldimport::old_dir(&self.path) {
                 // Hosts exist here, but the old tabterm folder may hold more
-                // (hosts, KronPAM and other servers): offer to merge them.
+                // (hosts, gateways and other servers): offer to merge them.
                 let found = found
                     .into_iter()
                     .filter(|c| c.path.parent() == Some(old.as_path()))
