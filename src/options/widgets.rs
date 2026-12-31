@@ -307,7 +307,8 @@ pub fn path_field_move(
                 .font(egui::TextStyle::Monospace)
                 .desired_width(w)
                 .margin(egui::Margin::symmetric(10, 6)),
-        );
+        )
+        .on_hover_text(value);
         ui.add_space(8.0);
         if ui.button(buttons[0]).clicked() {
             ui.ctx().copy_text(value.to_string());

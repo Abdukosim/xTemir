@@ -29,7 +29,11 @@ impl Reveal {
     }
 
     pub fn toggle(&mut self) {
-        self.0 = if self.0.is_some() { None } else { Some(Instant::now()) };
+        self.0 = if self.0.is_some() {
+            None
+        } else {
+            Some(Instant::now())
+        };
     }
 
     pub fn hide(&mut self) {

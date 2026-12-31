@@ -279,9 +279,9 @@ impl Default for Row {
             prod_glow: true,
             button_side: 22.0,
             button_radius: 4.0,
-            button_connect: rgb(0x42, 0x85, 0xf4),
-            button_sftp: rgb(0x1f, 0xb5, 0x9f),
-            button_props: rgb(0x8d, 0x99, 0xb0),
+            button_connect: None,
+            button_sftp: None,
+            button_props: None,
         }
     }
 }

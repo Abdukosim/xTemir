@@ -1701,6 +1701,17 @@ impl App {
                 )
             };
             note(ui, &file, !self.path.is_file());
+            helper(
+                ui,
+                format!(
+                    "{}: {}",
+                    crate::lang::tr("Folder in use"),
+                    self.path
+                        .parent()
+                        .map(|d| d.display().to_string())
+                        .unwrap_or_default()
+                ),
+            );
             if let Some(dir) = &self.moved_missing {
                 note(
                     ui,
@@ -1749,6 +1760,9 @@ impl App {
             } else {
                 rfd::FileDialog::new().pick_folder()
             };
+            if target.is_none() {
+                reloc.message = crate::lang::tr("No folder was chosen. Nothing was moved.");
+            }
             if let Some(dir) = target {
                 match self.prepare_relocate(kind, &dir, is_reset) {
                     Ok(pending) => reloc.pending = Some(pending),

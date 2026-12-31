@@ -68,9 +68,9 @@ badge_radius = 4.0
 prod_glow = true      # soft red glow of PROD hosts
 button_side = 22.0    # Connect / SFTP / Properties buttons
 button_radius = 4.0
-button_connect = "#4285f4"
-button_sftp = "#1fb59f"
-button_props = "#8d99b0"
+# button_connect = "#4285f4"   # unset: line icons in the theme colours
+# button_sftp = "#1fb59f"   # unset: line icons in the theme colours
+# button_props = "#8d99b0"   # unset: line icons in the theme colours
 
 [recent]              # RECENT SESSIONS
 row_height = 24.0
