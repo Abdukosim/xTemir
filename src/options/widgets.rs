@@ -288,6 +288,40 @@ pub fn path_field(ui: &mut Ui, label: &str, value: &str, button: &str) {
     });
 }
 
+/// Like `path_field`, with "Change…" and (when the place was moved) "Reset"
+/// buttons. Returns what was clicked: (change, reset).
+pub fn path_field_move(
+    ui: &mut Ui,
+    label: &str,
+    value: &str,
+    buttons: [&str; 3],
+    can_change: bool,
+    can_reset: bool,
+) -> (bool, bool) {
+    let mut clicked = (false, false);
+    row(ui, label, |ui| {
+        let mut text = value.to_string();
+        let w = (ui.available_width() - 290.0).max(120.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .font(egui::TextStyle::Monospace)
+                .desired_width(w)
+                .margin(egui::Margin::symmetric(10, 6)),
+        );
+        ui.add_space(8.0);
+        if ui.button(buttons[0]).clicked() {
+            ui.ctx().copy_text(value.to_string());
+        }
+        clicked.0 = ui
+            .add_enabled(can_change, egui::Button::new(buttons[1]))
+            .clicked();
+        clicked.1 = ui
+            .add_enabled(can_reset, egui::Button::new(buttons[2]))
+            .clicked();
+    });
+    clicked
+}
+
 /// Starts a card the way `options_card` does, for pages that are too long to
 /// wrap in a closure: draw into `card.content_ui`, then call `card_end`.
 pub fn card_begin(ui: &mut Ui, title: &str) -> egui::frame::Prepared {
