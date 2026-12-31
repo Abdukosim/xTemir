@@ -15,6 +15,7 @@ use crate::theme;
 use crate::vault::Vault;
 
 mod extra;
+mod servers;
 mod widgets;
 use widgets::{
     card_begin, card_end, helper, path_field, primary, row, seg, seg_group, slider, switch,
@@ -39,6 +40,7 @@ pub enum Page {
     TabBar,
     /// The server status banner.
     Status,
+    Servers,
     Tags,
     SessionsPanel,
     Logging,
@@ -85,6 +87,7 @@ const TREE: [Group; 8] = [
     (
         "Sessions panel",
         &[
+            (Page::Servers, "Servers"),
             (Page::SessionsPanel, "Sessions panel"),
             (Page::Tags, "Tags"),
             (Page::Snippets, "Snippets"),
@@ -435,6 +438,7 @@ pub struct OptionsState {
     keygen: KeygenForm,
     export: FileForm,
     import: FileForm,
+    servers: servers::ServersState,
     proxy: Option<ProxyEdit>,
     proxy_selected: Option<usize>,
     gateway: Option<GatewayEdit>,
@@ -715,6 +719,7 @@ impl OptionsState {
                 with_db: true,
                 ..Default::default()
             },
+            servers: Default::default(),
             proxy: None,
             proxy_selected: None,
             gateway: None,
@@ -1427,6 +1432,7 @@ impl App {
                                         Page::SshKex => self.page_kex(ui),
                                         Page::SshHostKeys => self.page_host_keys(ui),
                                         Page::SshCiphers => self.page_ciphers(ui),
+                                        Page::Servers => self.page_servers(ui, &mut state.servers),
                                         Page::Tags => self.page_tags(ui),
                                         Page::SessionsPanel => self.page_sessions_panel(ui),
                                         Page::Sftp => self.page_files(ui),
