@@ -29,42 +29,163 @@ fn same_place(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn inside(child: &Path, parent: &Path) -> bool {
-    match (fs::canonicalize(child), fs::canonicalize(parent)) {
-        (Ok(c), Ok(p)) => c.starts_with(p),
-        _ => child.starts_with(parent),
-    }
+/// `child` lies in one of the known folders of `parent` (plugins, themes…),
+/// which would make the copy copy itself.
+fn inside_known(child: &Path, parent: &Path) -> bool {
+    let (c, p) = match (fs::canonicalize(child), fs::canonicalize(parent)) {
+        (Ok(c), Ok(p)) => (c, p),
+        _ => (child.to_path_buf(), parent.to_path_buf()),
+    };
+    c.strip_prefix(&p).ok().is_some_and(|rest| {
+        rest.components()
+            .next()
+            .is_some_and(|f| KNOWN_DIRS.iter().any(|d| f.as_os_str() == *d))
+    })
 }
 
-/// Names (relative) of the files of `src` that already exist in `dst`.
-pub fn conflicts(src: &Path, dst: &Path) -> Vec<PathBuf> {
+/// Files of the configuration folder that xTemir owns. Nothing else in a
+/// folder is ever moved, whatever else lies there.
+pub const KNOWN_FILES: &[&str] = &[
+    "sessions.json",
+    "settings.json",
+    "tabs_theme.toml",
+    "interrupted.json",
+    "transfer-history.json",
+    "audit.log",
+];
+
+/// Folders of the configuration folder that xTemir owns.
+pub const KNOWN_DIRS: &[&str] = &[
+    "plugins", "themes", "lang", "icons", "fonts", "logs", "snippets",
+];
+
+/// The folder made inside the one the user picks.
+pub const SUBDIR: &str = "xtemir";
+
+/// What was moved last (for Undo) and the human-readable log, both kept in
+/// the default folder, which always stays in place.
+pub const LAST: &str = "relocate-last.json";
+pub const LOG: &str = "relocate-log.txt";
+
+fn is_backup(name: &str) -> bool {
+    name.starts_with("xtemir-backup-")
+}
+
+fn is_known_file(name: &str) -> bool {
+    let base = name.strip_suffix(".bak").unwrap_or(name);
+    KNOWN_FILES.contains(&base) || name.ends_with(".kdbx")
+}
+
+/// A file that will be moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub rel: PathBuf,
+    pub size: u64,
+}
+
+/// The xTemir files of `src` (relative names, sizes). Only the known files and
+/// folders are listed; links are not followed.
+pub fn plan(src: &Path) -> Vec<Item> {
     let mut out = Vec::new();
-    walk(src, Path::new(""), &mut |rel, _| {
-        if dst.join(rel).exists() {
-            out.push(rel.to_path_buf());
+    let Ok(entries) = fs::read_dir(src) else {
+        return out;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_file() && is_known_file(&name) {
+            let size = entry.metadata().map_or(0, |m| m.len());
+            out.push(Item {
+                rel: PathBuf::from(&name),
+                size,
+            });
+        } else if kind.is_dir() && KNOWN_DIRS.contains(&name.as_str()) {
+            walk(src, Path::new(&name), &mut out);
         }
-    });
+    }
     out
 }
 
-fn walk(root: &Path, rel: &Path, f: &mut dyn FnMut(&Path, &Path)) {
+fn walk(root: &Path, rel: &Path, out: &mut Vec<Item>) {
     let Ok(entries) = fs::read_dir(root.join(rel)) else {
         return;
     };
-    let mut names: Vec<_> = entries.flatten().collect();
-    names.sort_by_key(|e| e.file_name());
-    for entry in names {
-        let rel = rel.join(entry.file_name());
-        let path = root.join(&rel);
-        if entry.file_name() == POINTER {
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_backup(&name) {
             continue;
         }
+        let rel = rel.join(&name);
         match entry.file_type() {
-            Ok(t) if t.is_dir() => walk(root, &rel, f),
-            Ok(t) if t.is_file() => f(&rel, &path),
+            Ok(t) if t.is_dir() => walk(root, &rel, out),
+            Ok(t) if t.is_file() => out.push(Item {
+                size: entry.metadata().map_or(0, |m| m.len()),
+                rel,
+            }),
             _ => {}
         }
     }
+}
+
+/// Where the configuration goes when the user picks `chosen`: always a
+/// `xtemir` folder inside it, so the picked folder itself is never the
+/// configuration folder. The default folder is used as it is.
+pub fn target_for(chosen: &Path, default_dir: Option<&Path>) -> PathBuf {
+    let own_name = chosen
+        .file_name()
+        .is_some_and(|n| n == SUBDIR || n == "xtemir-config");
+    if own_name || default_dir.is_some_and(|d| same_place(d, chosen)) {
+        chosen.to_path_buf()
+    } else {
+        chosen.join(SUBDIR)
+    }
+}
+
+/// `Err` when `chosen` can never hold a configuration folder (a drive root or
+/// the home folder).
+pub fn check_chosen(chosen: &Path) -> Result<()> {
+    if chosen.parent().is_none() || chosen.file_name().is_none() {
+        bail!("Choose a folder, not the root of a drive.");
+    }
+    if let Some(home) = directories::UserDirs::new().map(|d| d.home_dir().to_path_buf())
+        && same_place(&home, chosen)
+    {
+        bail!("Choose a folder inside your home folder, not the home folder itself.");
+    }
+    Ok(())
+}
+
+/// A personal folder (Documents, Desktop, Downloads…) when `dir` is one.
+pub fn personal_name(dir: &Path) -> Option<&'static str> {
+    let user = directories::UserDirs::new()?;
+    let list: [(&str, Option<&Path>); 8] = [
+        ("Documents", user.document_dir()),
+        ("Desktop", user.desktop_dir()),
+        ("Downloads", user.download_dir()),
+        ("Pictures", user.picture_dir()),
+        ("Music", user.audio_dir()),
+        ("Videos", user.video_dir()),
+        ("Public", user.public_dir()),
+        ("Templates", user.template_dir()),
+    ];
+    list.into_iter()
+        .find(|(_, d)| d.is_some_and(|d| same_place(d, dir)))
+        .map(|(n, _)| n)
+}
+
+/// Names (relative) of the planned files that already exist in `dst`.
+pub fn conflicts(files: &[Item], dst: &Path) -> Vec<PathBuf> {
+    files
+        .iter()
+        .filter(|i| dst.join(&i.rel).exists())
+        .map(|i| i.rel.clone())
+        .collect()
 }
 
 fn stamp() -> String {
@@ -116,20 +237,20 @@ pub fn copy_file(src: &Path, dst: &Path, overwrite: bool) -> Result<Report> {
     Ok(report)
 }
 
-/// Copies the whole folder `src` into `dst`. Files that exist in `dst` need
+/// Copies `files` of `src` into `dst`. Files that exist in `dst` need
 /// `overwrite` and are backed up first. `src` is not changed.
-pub fn copy_dir(src: &Path, dst: &Path, overwrite: bool) -> Result<Report> {
-    if !src.is_dir() {
-        fs::create_dir_all(dst)?;
-        return Ok(Report::default());
-    }
+pub fn copy_files(src: &Path, dst: &Path, files: &[Item], overwrite: bool) -> Result<Report> {
     if same_place(src, dst) {
         bail!("the new place is the same as the old one");
     }
-    if inside(dst, src) {
-        bail!("the new place cannot be inside the old folder");
+    if inside_known(dst, src) {
+        bail!("the new place cannot be inside a folder that is being moved");
     }
-    let clash = conflicts(src, dst);
+    if dst.exists() && !dst.is_dir() {
+        bail!("{} is not a folder", dst.display());
+    }
+    let rels: Vec<_> = files.iter().map(|i| i.rel.clone()).collect();
+    let clash = conflicts(files, dst);
     if !clash.is_empty() && !overwrite {
         bail!("{} file(s) already exist in the new place", clash.len());
     }
@@ -142,18 +263,95 @@ pub fn copy_dir(src: &Path, dst: &Path, overwrite: bool) -> Result<Report> {
         }
         report.backup = Some(backup);
     }
-    let mut files = Vec::new();
-    walk(src, Path::new(""), &mut |rel, _| {
-        files.push(rel.to_path_buf())
-    });
-    // Backups of earlier moves are not carried along.
-    for rel in files.iter().filter(|r| {
-        !r.starts_with("xtemir-backup-") && !r.to_string_lossy().contains("xtemir-backup-")
-    }) {
+    for rel in &rels {
         copy_checked(&src.join(rel), &dst.join(rel))?;
         report.copied += 1;
     }
     Ok(report)
+}
+
+/// One finished move, as kept for Undo and for the log.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Moved {
+    pub time: String,
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub files: Vec<PathBuf>,
+    pub backup: Option<PathBuf>,
+}
+
+pub fn log_path(default_dir: &Path) -> PathBuf {
+    default_dir.join(LOG)
+}
+
+/// Writes the move to the log (one line per file) and remembers it for Undo.
+pub fn record(default_dir: &Path, moved: &Moved) -> Result<()> {
+    use std::io::Write;
+    fs::create_dir_all(default_dir)?;
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path(default_dir))?;
+    writeln!(
+        log,
+        "[{}] {} -> {}",
+        moved.time,
+        moved.from.display(),
+        moved.to.display()
+    )?;
+    for rel in &moved.files {
+        writeln!(
+            log,
+            "  {} -> {}",
+            moved.from.join(rel).display(),
+            moved.to.join(rel).display()
+        )?;
+    }
+    if let Some(backup) = &moved.backup {
+        writeln!(log, "  replaced files saved in {}", backup.display())?;
+    }
+    crate::config::write_atomic(
+        &default_dir.join(LAST),
+        &serde_json::to_string_pretty(moved)?,
+    )
+}
+
+/// The last move, if it can still be undone.
+pub fn last(default_dir: &Path) -> Option<Moved> {
+    let text = fs::read_to_string(default_dir.join(LAST)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Undo: copies the moved files back to where they came from (files there
+/// are backed up first) and forgets the move. Nothing is deleted.
+pub fn undo(default_dir: &Path) -> Result<(Moved, Report)> {
+    let Some(moved) = last(default_dir) else {
+        bail!("There is no move to undo.");
+    };
+    let files: Vec<Item> = moved
+        .files
+        .iter()
+        .filter(|r| moved.to.join(r).is_file())
+        .map(|r| Item {
+            rel: r.clone(),
+            size: 0,
+        })
+        .collect();
+    let report = copy_files(&moved.to, &moved.from, &files, true)?;
+    let _ = fs::remove_file(default_dir.join(LAST));
+    Ok((moved, report))
+}
+
+pub fn now() -> String {
+    stamp()
+}
+
+pub fn human_size(bytes: u64) -> String {
+    if bytes >= 1 << 20 {
+        format!("{:.1} MB", bytes as f64 / (1 << 20) as f64)
+    } else {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    }
 }
 
 /// The pointer file in `default_dir`: where the sessions folder was moved to.
@@ -197,22 +395,71 @@ mod tests {
         dir
     }
 
+    fn files_of(dir: &Path) -> Vec<PathBuf> {
+        plan(dir).into_iter().map(|i| i.rel).collect()
+    }
+
     #[test]
-    fn copies_folder_and_keeps_original() {
+    fn only_known_files_are_planned() {
+        let root = tmp("plan");
+        let a = root.join("a");
+        fs::create_dir_all(a.join("plugins/x")).unwrap();
+        fs::create_dir_all(a.join("Photos")).unwrap();
+        fs::create_dir_all(a.join("plugins/xtemir-backup-1")).unwrap();
+        fs::write(a.join("sessions.json"), "S").unwrap();
+        fs::write(a.join("passwords.kdbx"), "K").unwrap();
+        fs::write(a.join("plugins/x/plugin.toml"), "P").unwrap();
+        fs::write(a.join("plugins/xtemir-backup-1/old"), "B").unwrap();
+        fs::write(a.join("resume.docx"), "mine").unwrap();
+        fs::write(a.join("Photos/me.jpg"), "mine").unwrap();
+        fs::write(a.join(POINTER), "{}").unwrap();
+        assert_eq!(
+            files_of(&a),
+            [
+                PathBuf::from("passwords.kdbx"),
+                Path::new("plugins").join("x").join("plugin.toml"),
+                PathBuf::from("sessions.json"),
+            ]
+        );
+    }
+
+    #[test]
+    fn copies_known_files_only_and_keeps_original() {
         let root = tmp("copy");
         let (a, b) = (root.join("a"), root.join("b"));
         fs::create_dir_all(a.join("plugins/x")).unwrap();
         fs::write(a.join("sessions.json"), "S").unwrap();
         fs::write(a.join("plugins/x/plugin.toml"), "P").unwrap();
-        fs::write(a.join(POINTER), "{}").unwrap();
-        let r = copy_dir(&a, &b, false).unwrap();
+        fs::write(a.join("private.txt"), "mine").unwrap();
+        let r = copy_files(&a, &b, &plan(&a), false).unwrap();
         assert_eq!(r.copied, 2);
         assert_eq!(
             fs::read_to_string(b.join("plugins/x/plugin.toml")).unwrap(),
             "P"
         );
-        assert!(!b.join(POINTER).exists());
-        assert!(a.join("sessions.json").exists());
+        assert!(!b.join("private.txt").exists());
+        assert!(a.join("sessions.json").exists() && a.join("private.txt").exists());
+    }
+
+    #[test]
+    fn target_is_a_subfolder_of_the_chosen_one() {
+        let chosen = Path::new("/home/u/Documents");
+        assert_eq!(
+            target_for(chosen, Some(Path::new("/home/u/.config/xtemir"))),
+            Path::new("/home/u/Documents/xtemir")
+        );
+        assert_eq!(
+            target_for(Path::new("/d/xtemir"), None),
+            Path::new("/d/xtemir")
+        );
+        assert_eq!(
+            target_for(
+                Path::new("/home/u/.config/xtemir"),
+                Some(Path::new("/home/u/.config/xtemir"))
+            ),
+            Path::new("/home/u/.config/xtemir")
+        );
+        assert!(check_chosen(Path::new("/")).is_err());
     }
 
     #[test]
@@ -223,11 +470,14 @@ mod tests {
         fs::create_dir_all(&b).unwrap();
         fs::write(a.join("sessions.json"), "new").unwrap();
         fs::write(b.join("sessions.json"), "old").unwrap();
-        assert_eq!(conflicts(&a, &b), [PathBuf::from("sessions.json")]);
-        assert!(copy_dir(&a, &b, false).is_err());
+        fs::write(b.join("other.txt"), "foreign").unwrap();
+        let files = plan(&a);
+        assert_eq!(conflicts(&files, &b), [PathBuf::from("sessions.json")]);
+        assert!(copy_files(&a, &b, &files, false).is_err());
         assert_eq!(fs::read_to_string(b.join("sessions.json")).unwrap(), "old");
-        let r = copy_dir(&a, &b, true).unwrap();
+        let r = copy_files(&a, &b, &files, true).unwrap();
         assert_eq!(fs::read_to_string(b.join("sessions.json")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(b.join("other.txt")).unwrap(), "foreign");
         let backup = r.backup.unwrap();
         assert_eq!(
             fs::read_to_string(backup.join("sessions.json")).unwrap(),
@@ -240,9 +490,42 @@ mod tests {
         let root = tmp("nest");
         let a = root.join("a");
         fs::create_dir_all(&a).unwrap();
-        fs::write(a.join("f"), "x").unwrap();
-        assert!(copy_dir(&a, &a, true).is_err());
-        assert!(copy_dir(&a, &a.join("inner"), true).is_err());
+        fs::write(a.join("sessions.json"), "x").unwrap();
+        let files = plan(&a);
+        assert!(copy_files(&a, &a, &files, true).is_err());
+        assert!(copy_files(&a, &a.join("plugins").join("inner"), &files, true).is_err());
+    }
+
+    #[test]
+    fn journal_and_undo_restore_without_deleting() {
+        let root = tmp("undo");
+        let (home, a, b) = (root.join("home"), root.join("a"), root.join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::write(a.join("sessions.json"), "v1").unwrap();
+        let files = plan(&a);
+        let r = copy_files(&a, &b, &files, false).unwrap();
+        let moved = Moved {
+            time: now(),
+            from: a.clone(),
+            to: b.clone(),
+            files: files.iter().map(|i| i.rel.clone()).collect(),
+            backup: r.backup,
+        };
+        record(&home, &moved).unwrap();
+        assert!(
+            fs::read_to_string(log_path(&home))
+                .unwrap()
+                .contains("sessions.json")
+        );
+        assert_eq!(last(&home), Some(moved));
+        fs::write(b.join("sessions.json"), "v2").unwrap();
+        let (m, r) = undo(&home).unwrap();
+        assert_eq!(m.from, a);
+        assert_eq!(r.copied, 1);
+        assert_eq!(fs::read_to_string(a.join("sessions.json")).unwrap(), "v2");
+        assert!(b.join("sessions.json").exists());
+        assert!(last(&home).is_none());
+        assert!(undo(&home).is_err());
     }
 
     #[test]
@@ -278,7 +561,10 @@ mod tests {
         let (from, to) = (Path::new("/old"), Path::new("/new"));
         assert_eq!(
             rebase("/old/passwords.kdbx", from, to).unwrap(),
-            Path::new("/new").join("passwords.kdbx").display().to_string()
+            Path::new("/new")
+                .join("passwords.kdbx")
+                .display()
+                .to_string()
         );
         assert_eq!(rebase("/elsewhere/p.kdbx", from, to), None);
     }
