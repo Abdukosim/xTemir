@@ -41,6 +41,28 @@ pub enum Dialog {
         index: usize,
         tag: String,
     },
+    /// Edit or add a snippet (mockup: scope buttons and a picker).
+    SnippetEdit {
+        origin: Option<(crate::snippets::Origin, usize)>,
+        draft: crate::settings::Snippet,
+        /// 0 global, 1 this host, 2 group, 3 tag.
+        kind: u8,
+        /// The group or the tag.
+        value: String,
+        /// Name and address of the host of the active tab.
+        host: Option<(String, String)>,
+        /// `key=value` lines: the variables of the host.
+        vars: String,
+        error: String,
+    },
+    /// Values for `{variables}` that nobody gave, and the "ask first" check.
+    SnippetAsk {
+        name: String,
+        text: String,
+        enter: bool,
+        known: std::collections::BTreeMap<String, String>,
+        missing: Vec<(String, String)>,
+    },
     GroupGateway {
         folder: String,
         gateway: String,
@@ -425,6 +447,8 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Options(_)) {
                     (ctx.content_rect().width() - 40.0).clamp(760.0, 1040.0)
+                } else if matches!(dialog, Dialog::SnippetEdit { .. }) {
+                    520.0
                 } else if matches!(dialog, Dialog::Edit { .. }) {
                     (ctx.content_rect().width() - 60.0).clamp(520.0, 900.0)
                 } else if matches!(dialog, Dialog::Color { .. }) {
@@ -1867,6 +1891,157 @@ let (ssh, serial, local) =
                         if crate::ui::primary(ui, crate::lang::tr("OK")).clicked() {
                             keep = false;
                         }
+                    }
+                    Dialog::SnippetEdit {
+                        origin,
+                        draft,
+                        kind,
+                        value,
+                        host,
+                        vars,
+                        error,
+                    } => {
+                        use crate::options::widgets::{seg, seg_group, switch};
+                        ui.heading(crate::lang::tr("Edit snippet"));
+                        ui.label(crate::lang::tr("Name"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.name)
+                                .hint_text("Name, or Group/Name for a submenu")
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(crate::lang::tr("Command"));
+                        ui.add(
+                            egui::TextEdit::multiline(&mut draft.text)
+                                .font(egui::TextStyle::Monospace)
+                                .desired_rows(5)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.label(crate::lang::tr("Scope"));
+                        let before = *kind;
+                        seg_group(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                seg(ui, kind, 0, crate::lang::tr("Global (all hosts)"));
+                                seg(ui, kind, 1, crate::lang::tr("This host"));
+                                seg(ui, kind, 2, crate::lang::tr("Group"));
+                                seg(ui, kind, 3, crate::lang::tr("Tag"));
+                            });
+                        });
+                        if *kind != before && matches!(*kind, 2 | 3) {
+                            value.clear();
+                        }
+                        match *kind {
+                            2 => {
+                                egui::ComboBox::from_id_salt("snippet group")
+                                    .width(ui.available_width() - 8.0)
+                                    .selected_text(if value.is_empty() {
+                                        crate::lang::tr("(choose a group)")
+                                    } else {
+                                        value.clone()
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        for f in &folders {
+                                            ui.selectable_value(value, f.clone(), f);
+                                        }
+                                    });
+                            }
+                            3 => {
+                                ui.add(
+                                    egui::TextEdit::singleline(value)
+                                        .hint_text(crate::lang::tr("Tag, e.g. PROD"))
+                                        .desired_width(f32::INFINITY),
+                                );
+                            }
+                            1 => {
+                                let name = host.as_ref().map_or("-", |h| h.0.as_str());
+                                ui.label(egui::RichText::new(name).strong());
+                            }
+                            _ => {}
+                        }
+                        ui.label(
+                            egui::RichText::new(crate::lang::tr(
+                                "A host snippet with the same name replaces a group or tag one, and that replaces a global one.",
+                            ))
+                            .small()
+                            .weak(),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "{host} {user} {port} {name}  ·  other {names} are asked for",
+                            )
+                            .small()
+                            .weak(),
+                        );
+                        if *kind == 1 {
+                            ui.label(crate::lang::tr("Variables of this host (name=value, one per line)"));
+                            ui.add(
+                                egui::TextEdit::multiline(vars)
+                                    .font(egui::TextStyle::Monospace)
+                                    .desired_rows(2)
+                                    .desired_width(f32::INFINITY),
+                            );
+                        }
+                        switch(ui, &mut draft.enter, crate::lang::tr("Press Enter after the text"));
+                        switch(ui, &mut draft.confirm, crate::lang::tr("Ask before sending"));
+                        if !error.is_empty() {
+                            ui.colored_label(egui::Color32::LIGHT_RED, crate::lang::tr(error));
+                        }
+                        ui.horizontal(|ui| {
+                            if crate::ui::primary(ui, crate::lang::tr("Save")).clicked() {
+                                match self.save_snippet(
+                                    *origin,
+                                    draft.clone(),
+                                    *kind,
+                                    value,
+                                    host.clone(),
+                                    vars,
+                                ) {
+                                    Ok(()) => keep = false,
+                                    Err(e) => *error = e,
+                                }
+                            }
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
+                                keep = false;
+                            }
+                        });
+                    }
+                    Dialog::SnippetAsk {
+                        name,
+                        text,
+                        enter,
+                        known,
+                        missing,
+                    } => {
+                        ui.heading(crate::lang::tr("Send snippet"));
+                        ui.label(egui::RichText::new(name.as_str()).strong());
+                        for (k, v) in missing.iter_mut() {
+                            ui.label(format!("{{{k}}}"));
+                            ui.add(egui::TextEdit::singleline(v).desired_width(f32::INFINITY));
+                        }
+                        let mut all = known.clone();
+                        for (k, v) in missing.iter() {
+                            all.insert(k.clone(), v.clone());
+                        }
+                        let (final_text, _) = crate::snippets::expand(text, &all);
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(egui::RichText::new(final_text.as_str()).monospace());
+                        });
+                        let ready = missing.iter().all(|(_, v)| !v.is_empty());
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    ready,
+                                    egui::Button::new(crate::lang::tr("Send")),
+                                )
+                                .clicked()
+                            {
+                                self.type_snippet(&final_text, *enter);
+                                keep = false;
+                            }
+                            if crate::ui::secondary(ui, crate::lang::tr("Cancel")).clicked() {
+                                keep = false;
+                            }
+                        });
                     }
                     Dialog::AddTag { index, tag } => {
                         ui.heading(crate::lang::tr("Add tag"));

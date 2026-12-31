@@ -54,22 +54,44 @@ impl ProxyKind {
     }
 }
 
+/// Where a snippet in the global list applies. Host snippets live in the
+/// session instead, so this has no `Host`.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub enum SnippetScope {
+    /// Every host.
+    #[default]
+    Global,
+    /// Hosts in this group (and its subgroups).
+    Group(String),
+    /// Hosts that have this tag.
+    Tag(String),
+}
+
 /// A saved command that can be sent to the active terminal.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Snippet {
+    /// Stable id (empty in files written before ids existed).
+    pub id: String,
     pub name: String,
     pub text: String,
     /// Press Enter after the text.
     pub enter: bool,
+    /// Where it applies (global list only).
+    pub scope: SnippetScope,
+    /// Ask before sending.
+    pub confirm: bool,
 }
 
 impl Default for Snippet {
     fn default() -> Self {
         Self {
+            id: String::new(),
             name: String::new(),
             text: String::new(),
             enter: true,
+            scope: SnippetScope::Global,
+            confirm: false,
         }
     }
 }
@@ -706,6 +728,10 @@ pub struct Settings {
     pub gateways: Vec<Gateway>,
     /// Commands for the Snippets menu. Saved as plain text: no passwords here.
     pub snippets: Vec<Snippet>,
+    /// The Snippets panel under the terminal is open.
+    pub snippets_open: bool,
+    /// Height of that panel.
+    pub snippets_height: f32,
     /// Protocols of the plugins that are switched on.
     pub plugins_enabled: Vec<String>,
     /// The built-in Sessions module (panel and hub); on by default.
@@ -856,6 +882,8 @@ impl Default for Settings {
             proxies: Vec::new(),
             gateways: Vec::new(),
             snippets: Vec::new(),
+            snippets_open: false,
+            snippets_height: 230.0,
             plugins_enabled: Vec::new(),
             sessions_enabled: true,
             local_shell: String::new(),
