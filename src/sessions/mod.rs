@@ -1291,7 +1291,8 @@ impl App {
                     rect,
                     rad,
                     th.row.selected_fill.unwrap_or(if lime {
-                        visuals.selection.bg_fill
+                        // Dark olive, not full neon: light text stays readable.
+                        visuals.panel_fill.lerp_to_gamma(visuals.selection.bg_fill, 0.22)
                     } else {
                         selected_fill(visuals)
                     }),
@@ -1299,9 +1300,20 @@ impl App {
                 painter.rect_stroke(
                     rect.shrink(0.5),
                     rad,
-                    Stroke::new(1.0, visuals.selection.bg_fill),
+                    Stroke::new(
+                        if lime { 1.5 } else { 1.0 },
+                        visuals.selection.bg_fill,
+                    ),
                     StrokeKind::Inside,
                 );
+                if lime {
+                    // Lime bar on the left edge.
+                    let bar = egui::Rect::from_min_size(
+                        rect.min + egui::vec2(0.0, 3.0),
+                        egui::vec2(3.0, rect.height() - 6.0),
+                    );
+                    painter.rect_filled(bar, 1.5, visuals.selection.bg_fill);
+                }
             } else if response.hovered() {
                 painter.rect_filled(rect, rad, th.row.hover_fill.unwrap_or(lift(visuals, 0.10)));
             } else if self.settings.sessions_look.row_bg_on {
@@ -1365,7 +1377,7 @@ impl App {
                 egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x - dots_w, rect.max.y));
             let text = if selected {
                 th.row.selected_text.unwrap_or(if lime {
-                    Color32::BLACK
+                    Color32::WHITE
                 } else {
                     visuals.text_color()
                 })
@@ -1373,7 +1385,7 @@ impl App {
                 th.row.name_color.unwrap_or(visuals.text_color())
             };
             let weak = if lime && selected {
-                Color32::from_rgb(0x2a, 0x36, 0x00)
+                Color32::from_rgb(0xc4, 0xd6, 0xa0)
             } else {
                 th.row.host_color.unwrap_or(
                     visuals

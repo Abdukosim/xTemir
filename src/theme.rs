@@ -950,8 +950,14 @@ pub fn style_interface(style: &mut egui::Style, p: &Palette, size: f32, widget: 
 /// Rows that are picked are tinted softly (the window colour with a little of
 /// the accent) instead of filled with the accent; the text keeps its colour.
 pub fn soft_selection(ui: &mut egui::Ui) {
-    let k = if skin(ui.ctx()).lime { 0.3 } else { 0.18 };
+    let lime = skin(ui.ctx()).lime;
+    let k = if lime { 0.3 } else { 0.18 };
     let v = ui.visuals_mut();
+    if lime {
+        // Table rows paint the hover with the accent itself: bright lime under
+        // light text. Keep it a dark tint, a notch below the picked row.
+        v.widgets.hovered.bg_fill = v.window_fill.lerp_to_gamma(v.selection.bg_fill, 0.16);
+    }
     v.selection.bg_fill = v.window_fill.lerp_to_gamma(v.selection.bg_fill, k);
     v.selection.stroke.color = v.text_color();
 }
