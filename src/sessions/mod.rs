@@ -456,13 +456,13 @@ impl App {
                 ui.horizontal(|ui| {
                     let side = egui::vec2(height, height);
                     let room =
-                        ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
+                        ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0 - 4.0;
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
                             .margin(egui::vec2(8.0, 6.0))
                             .min_size(egui::vec2(0.0, height))
-                            .desired_width(room.max(60.0)),
+                            .desired_width((room - 16.0).max(40.0)),
                     );
                     self.filter_button(ui, side);
                     let any_open = !self.groups_folded;
@@ -484,16 +484,19 @@ impl App {
             }
             if self.settings.sessions_look.show_quick {
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                    // Two equal halves; a little spare so a frame never pokes out.
+                    let width = ((ui.available_width() - ui.spacing().item_spacing.x - 4.0) / 2.0)
+                        .max(20.0)
+                        .floor();
                     let size = egui::vec2(width, height);
                     if ui
-                        .add(egui::Button::new(crate::lang::tr("+ Session")).min_size(size))
+                        .add_sized(size, egui::Button::new(crate::lang::tr("+ Session")).truncate())
                         .clicked()
                     {
                         actions.push(Action::New(String::new()));
                     }
                     if ui
-                        .add(egui::Button::new(crate::lang::tr("+ Group")).min_size(size))
+                        .add_sized(size, egui::Button::new(crate::lang::tr("+ Group")).truncate())
                         .on_hover_text(crate::lang::tr("Selected sessions go into the new group"))
                         .clicked()
                     {
