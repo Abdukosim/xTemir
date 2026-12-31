@@ -22,10 +22,14 @@ pub fn old_dir(current_sessions: &Path) -> Option<PathBuf> {
 
 /// Every file under `dir` as a path relative to it.
 fn files(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_dir() {
             files(&path, base, out);
         } else if kind.is_file()
@@ -49,8 +53,16 @@ pub fn plan(old: &Path, new_dir: &Path) -> Plan {
     let mut all = Vec::new();
     files(old, old, &mut all);
     all.retain(|f| f != Path::new("sessions.json"));
-    let existing = all.iter().filter(|f| new_dir.join(f).exists()).cloned().collect();
-    Plan { old: old.to_path_buf(), files: all, existing }
+    let existing = all
+        .iter()
+        .filter(|f| new_dir.join(f).exists())
+        .cloned()
+        .collect();
+    Plan {
+        old: old.to_path_buf(),
+        files: all,
+        existing,
+    }
 }
 
 pub struct Report {
@@ -65,9 +77,20 @@ pub struct Report {
 /// Merges the old sessions into `store` (a session with the same folder and
 /// name is kept as it is) and copies the other files. Existing files are
 /// replaced only when `overwrite` is set.
-pub fn run(plan: &Plan, sessions_path: &Path, store: &mut Store, overwrite: bool) -> std::io::Result<Report> {
+pub fn run(
+    plan: &Plan,
+    sessions_path: &Path,
+    store: &mut Store,
+    overwrite: bool,
+) -> std::io::Result<Report> {
     let new_dir = sessions_path.parent().unwrap_or(Path::new("."));
-    let mut report = Report { sessions: 0, copied: 0, overwritten: 0, kept: 0, locked: false };
+    let mut report = Report {
+        sessions: 0,
+        copied: 0,
+        overwritten: 0,
+        kept: 0,
+        locked: false,
+    };
     for rel in &plan.files {
         let to = new_dir.join(rel);
         let exists = to.exists();
@@ -88,12 +111,17 @@ pub fn run(plan: &Plan, sessions_path: &Path, store: &mut Store, overwrite: bool
     match Store::load(&plan.old.join("sessions.json")) {
         Ok(Loaded::Plain(old)) => {
             for s in old.sessions {
-                let same = store.sessions.iter().any(|e| e.name == s.name && e.folder == s.folder);
+                let same = store
+                    .sessions
+                    .iter()
+                    .any(|e| e.name == s.name && e.folder == s.folder);
                 if same && !overwrite {
                     continue;
                 }
                 if same {
-                    store.sessions.retain(|e| !(e.name == s.name && e.folder == s.folder));
+                    store
+                        .sessions
+                        .retain(|e| !(e.name == s.name && e.folder == s.folder));
                 }
                 store.sessions.push(s);
                 report.sessions += 1;
@@ -136,10 +164,16 @@ mod tests {
         let mut store = Store::default();
         let r = run(&p, &new.join("sessions.json"), &mut store, false).unwrap();
         assert_eq!((r.copied, r.kept), (1, 1));
-        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), "new");
+        assert_eq!(
+            fs::read_to_string(new.join("settings.json")).unwrap(),
+            "new"
+        );
         let r = run(&p, &new.join("sessions.json"), &mut store, true).unwrap();
         assert_eq!(r.overwritten, 2);
-        assert_eq!(fs::read_to_string(new.join("settings.json")).unwrap(), "old");
+        assert_eq!(
+            fs::read_to_string(new.join("settings.json")).unwrap(),
+            "old"
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

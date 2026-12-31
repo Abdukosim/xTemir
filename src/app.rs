@@ -1696,7 +1696,12 @@ impl App {
     }
 
     /// Runs the import of the old `tabterm` config and shows what happened.
-    pub fn import_old(&mut self, plan: &crate::oldimport::Plan, overwrite: bool, ctx: &egui::Context) {
+    pub fn import_old(
+        &mut self,
+        plan: &crate::oldimport::Plan,
+        overwrite: bool,
+        ctx: &egui::Context,
+    ) {
         let message = match crate::oldimport::run(plan, &self.path, &mut self.store, overwrite) {
             Ok(r) => {
                 self.clear_selection();
@@ -1706,10 +1711,7 @@ impl App {
                 ctx.request_repaint();
                 let mut text = format!(
                     "Imported {} session(s) and {} file(s), replaced {}, kept {} existing.",
-                    r.sessions,
-                    r.copied,
-                    r.overwritten,
-                    r.kept
+                    r.sessions, r.copied, r.overwritten, r.kept
                 );
                 if r.locked {
                     text += "\n\nThe old sessions file is protected by a master password, so its sessions were not read.";
@@ -2463,9 +2465,9 @@ impl App {
                 let new_dir = self.path.parent().unwrap_or(std::path::Path::new("."));
                 self.dialog = Some(match crate::oldimport::old_dir(&self.path) {
                     Some(old) => Dialog::ImportOld(crate::oldimport::plan(&old, new_dir)),
-                    None => Dialog::Message(
-                        crate::lang::tr("No old tabterm folder found on this computer."),
-                    ),
+                    None => Dialog::Message(crate::lang::tr(
+                        "No old tabterm folder found on this computer.",
+                    )),
                 });
             }
             Action::ImportSshConfig => {
@@ -2923,7 +2925,10 @@ impl App {
                 {
                     actions.push(Action::ImportSshConfig);
                 }
-                if ui.button(crate::lang::tr("Import from old tabterm…")).clicked() {
+                if ui
+                    .button(crate::lang::tr("Import from old tabterm…"))
+                    .clicked()
+                {
                     actions.push(Action::ImportOld);
                     ui.close();
                 }
