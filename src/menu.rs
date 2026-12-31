@@ -13,9 +13,27 @@ use eframe::egui::{
 };
 
 /// Blue of the accent line, at its left end.
-pub const ACCENT: Color32 = Color32::from_rgb(0x3d, 0xae, 0xe9);
+pub const SKY: Color32 = Color32::from_rgb(0x3d, 0xae, 0xe9);
+static LIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set by the theme: Lime Dark recolours the blue/teal/badge accents.
+pub fn set_lime(on: bool) {
+    LIME.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn lime() -> bool {
+    LIME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The accent of menus, bars and highlights: sky blue, neon lime in Lime Dark.
+pub fn accent() -> Color32 {
+    if lime() { Color32::from_rgb(0xcc, 0xff, 0x00) } else { SKY }
+}
 /// Teal of the accent line, at its right end.
-pub const TEAL: Color32 = Color32::from_rgb(0x2e, 0xd3, 0xb7);
+/// The second colour of the accent line and of progress bars.
+pub fn teal() -> Color32 {
+    if lime() { Color32::from_rgb(0x7a, 0xa6, 0x00) } else { Color32::from_rgb(0x2e, 0xd3, 0xb7) }
+}
 const RED: Color32 = Color32::from_rgb(0xe5, 0x48, 0x4d);
 /// The widest a menu entry or header grows; longer names end in `…`.
 pub const MAX_WIDTH: f32 = 300.0;
@@ -35,6 +53,9 @@ const BADGES: [Color32; 6] = [
 fn badge_color(key: &str, kind: Kind) -> Color32 {
     if kind == Kind::Danger {
         return RED;
+    }
+    if lime() {
+        return Color32::from_rgb(0x8f, 0xb8, 0x00);
     }
     let hash = key
         .bytes()
@@ -258,7 +279,7 @@ impl Item {
         if lit {
             let (fill, bar) = match self.kind {
                 Kind::Danger => (RED.gamma_multiply(if dark { 0.32 } else { 0.18 }), RED),
-                _ => (ACCENT.gamma_multiply(if dark { 0.26 } else { 0.2 }), ACCENT),
+                _ => (accent().gamma_multiply(if dark { 0.26 } else { 0.2 }), accent()),
             };
             painter.rect_filled(rect, CornerRadius::same(8), fill);
             painter.rect_stroke(
@@ -326,8 +347,8 @@ impl Item {
                 let center = pos2(right - 7.0, rect.center().y);
                 let line = ui.visuals().weak_text_color();
                 if *selected {
-                    painter.circle_stroke(center, 6.5, Stroke::new(1.5, ACCENT));
-                    painter.circle_filled(center, 3.5, ACCENT);
+                    painter.circle_stroke(center, 6.5, Stroke::new(1.5, accent()));
+                    painter.circle_filled(center, 3.5, accent());
                 } else {
                     painter.circle_stroke(center, 6.5, Stroke::new(1.2, line));
                 }
@@ -355,7 +376,7 @@ impl Item {
                     Color32::from_rgb(0xc6, 0x28, 0x28)
                 }
             }
-            Kind::Main => ACCENT,
+            Kind::Main => accent(),
             _ if lit => v.strong_text_color(),
             _ => v.text_color(),
         }
@@ -435,7 +456,7 @@ pub fn keycap(ui: &Ui, rect: Rect, key: &str, font: &FontId, enabled: bool) {
 fn paint_switch(painter: &egui::Painter, track: Rect, on: bool, v: &egui::Visuals) {
     let radius = CornerRadius::same((track.height() / 2.0) as u8);
     if on {
-        painter.rect_filled(track, radius, ACCENT);
+        painter.rect_filled(track, radius, accent());
     } else {
         painter.rect_filled(track, radius, v.widgets.inactive.bg_fill);
     }
@@ -595,7 +616,7 @@ fn top_line(ui: &Ui) {
     }
     let painter = ui.ctx().layer_painter(ui.layer_id());
     let rect = Rect::from_min_max(pos2(left, top + 1.0), pos2(right, top + 3.0));
-    gradient(&painter, rect, &[ACCENT, TEAL]);
+    gradient(&painter, rect, &[accent(), teal()]);
 }
 
 /// What the context header above a right-click menu shows on its left.
@@ -836,10 +857,10 @@ pub fn segmented(ui: &mut Ui, cells: &[Cell], selected: Option<usize>) -> Option
         };
         if on {
             ui.painter()
-                .rect_filled(rect, cell_radius, ACCENT.gamma_multiply(0.85));
+                .rect_filled(rect, cell_radius, accent().gamma_multiply(0.85));
         } else if cell.click && response.hovered() {
             ui.painter()
-                .rect_filled(rect, cell_radius, ACCENT.gamma_multiply(0.22));
+                .rect_filled(rect, cell_radius, accent().gamma_multiply(0.22));
         }
         if i > 0 {
             ui.painter().line_segment(
@@ -1000,9 +1021,9 @@ pub fn check(ui: &mut Ui, value: &mut bool, text: impl Into<egui::WidgetText>) -
     );
     let hot = response.hovered() && enabled;
     let (fill, stroke) = if *value {
-        (ACCENT, ACCENT)
+        (accent(), accent())
     } else if hot {
-        (visuals.widgets.hovered.weak_bg_fill, ACCENT)
+        (visuals.widgets.hovered.weak_bg_fill, accent())
     } else {
         (
             visuals.extreme_bg_color,
@@ -1048,7 +1069,7 @@ pub fn title(ui: &mut Ui, text: impl Into<String>) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let (bar, _) = ui.allocate_exact_size(vec2(3.0, 14.0), Sense::hover());
-        ui.painter().rect_filled(bar, CornerRadius::same(2), ACCENT);
+        ui.painter().rect_filled(bar, CornerRadius::same(2), accent());
         let size = egui::TextStyle::Body.resolve(ui.style()).size * 0.85;
         ui.label(
             egui::RichText::new(text.into().to_uppercase())

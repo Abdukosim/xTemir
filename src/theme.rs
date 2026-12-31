@@ -1081,6 +1081,7 @@ pub fn apply(ctx: &egui::Context, s: &crate::settings::Settings) {
     } else {
         &s.frame_light
     };
+    crate::menu::set_lime(known_theme(&s.ui_theme) == "lime_dark");
     set_skin(
         ctx,
         Skin {

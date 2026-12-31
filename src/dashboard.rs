@@ -169,7 +169,7 @@ impl App {
                 ui.label(tr("Port:"));
                 ui.add(egui::TextEdit::singleline(&mut self.dash.port).desired_width(50.0));
                 if ui
-                    .add(egui::Button::new(tr("Connect")).fill(crate::menu::ACCENT))
+                    .add(egui::Button::new(tr("Connect")).fill(crate::menu::accent()))
                     .clicked()
                 {
                     go = true;

@@ -563,7 +563,7 @@ fn chrono_now() -> String {
 /// Blue for this computer, amber for the server.
 fn side_color(side: Side) -> egui::Color32 {
     match side {
-        Side::Local => crate::menu::ACCENT,
+        Side::Local => crate::menu::accent(),
         Side::Remote => egui::Color32::from_rgb(0xe0, 0x9a, 0x2c),
     }
 }
@@ -643,7 +643,7 @@ fn drive_picker(ui: &mut egui::Ui, path: &str, out: &mut Vec<(Side, Command)>) {
             };
             let response =
                 crate::menu::Item::new("", format!("{text}   {} free", size_text(d.free)))
-                    .dot(crate::menu::ACCENT)
+                    .dot(crate::menu::accent())
                     .show(ui);
             let bar = egui::Rect::from_min_size(
                 response.rect.left_bottom() + egui::vec2(26.0, -4.0),
@@ -2487,7 +2487,7 @@ impl SftpView {
                 Side::Remote => ("Server", &remote_title, sorts.1),
             };
             let dot = if side == Side::Remote && linked {
-                crate::menu::ACCENT
+                crate::menu::accent()
             } else {
                 ui.visuals().weak_text_color()
             };
@@ -3851,7 +3851,7 @@ impl SftpView {
                                         .strong()
                                         .color(egui::Color32::WHITE),
                                 )
-                                .fill(crate::menu::ACCENT),
+                                .fill(crate::menu::accent()),
                             )
                             .clicked()
                         {
@@ -4014,7 +4014,7 @@ impl SftpView {
                         .strong()
                         .color(egui::Color32::WHITE),
                 )
-                .fill(crate::menu::ACCENT);
+                .fill(crate::menu::accent());
                 if ui.add(skip).clicked() {
                     choice = Some(Choice::Skip);
                 }
@@ -4484,7 +4484,7 @@ fn speed_graph(ui: &mut egui::Ui, t: &Transfer) -> Option<u32> {
     let mut mesh = egui::Mesh::default();
     for pair in points.windows(2) {
         let base = mesh.vertices.len() as u32;
-        let fill = crate::menu::TEAL.gamma_multiply(0.18);
+        let fill = crate::menu::teal().gamma_multiply(0.18);
         mesh.colored_vertex(pair[0], fill);
         mesh.colored_vertex(pair[1], fill);
         mesh.colored_vertex(egui::pos2(pair[1].x, plot.bottom()), fill);
@@ -4496,7 +4496,7 @@ fn speed_graph(ui: &mut egui::Ui, t: &Transfer) -> Option<u32> {
     if points.len() > 1 {
         painter.add(egui::Shape::line(
             points,
-            egui::Stroke::new(2.0, crate::menu::TEAL),
+            egui::Stroke::new(2.0, crate::menu::teal()),
         ));
     }
     painter.text(
@@ -4548,8 +4548,8 @@ fn big_bar(ui: &mut egui::Ui, fraction: f32, height: f32, moving: bool) {
     }
     let mut mesh = egui::Mesh::default();
     for (i, (x, color)) in [
-        (filled.left(), crate::menu::ACCENT),
-        (filled.right(), crate::menu::TEAL),
+        (filled.left(), crate::menu::accent()),
+        (filled.right(), crate::menu::teal()),
     ]
     .into_iter()
     .enumerate()
@@ -4570,12 +4570,12 @@ fn big_bar(ui: &mut egui::Ui, fraction: f32, height: f32, moving: bool) {
     painter.circle_filled(
         egui::pos2(filled.left() + height / 2.0, filled.center().y),
         height / 2.0,
-        crate::menu::ACCENT,
+        crate::menu::accent(),
     );
     painter.circle_filled(
         egui::pos2(filled.right() - height / 2.0, filled.center().y),
         height / 2.0,
-        crate::menu::TEAL,
+        crate::menu::teal(),
     );
     if moving {
         let t = ui.input(|i| i.time) as f32;
@@ -4627,7 +4627,7 @@ fn state_mark(ui: &mut egui::Ui, state: State) {
                 .collect();
             painter.add(egui::Shape::line(
                 points,
-                egui::Stroke::new(2.0, crate::menu::ACCENT),
+                egui::Stroke::new(2.0, crate::menu::accent()),
             ));
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
@@ -4660,7 +4660,7 @@ fn state_mark(ui: &mut egui::Ui, state: State) {
 /// The arrow in a box in front of the file being moved.
 fn direction_box(ui: &mut egui::Ui, upload: bool) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(42.0, 42.0), Sense::hover());
-    let color = if upload { GREEN } else { crate::menu::ACCENT };
+    let color = if upload { GREEN } else { crate::menu::accent() };
     let painter = ui.painter();
     painter.rect_filled(rect, 8.0, color.gamma_multiply(0.18));
     let c = rect.center();
@@ -4697,8 +4697,8 @@ fn transfer_panel(ui: &mut egui::Ui, t: &Transfer) -> Option<TransferCmd> {
         );
         let mut mesh = egui::Mesh::default();
         for (x, color) in [
-            (line.left(), crate::menu::ACCENT),
-            (line.right(), crate::menu::TEAL),
+            (line.left(), crate::menu::accent()),
+            (line.right(), crate::menu::teal()),
         ] {
             mesh.colored_vertex(egui::pos2(x, line.top()), color);
             mesh.colored_vertex(egui::pos2(x, line.bottom()), color);
@@ -4999,7 +4999,7 @@ fn counting_bar(ui: &mut egui::Ui, _t: &Transfer) {
     painter.rect_filled(
         egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(width, height)),
         5.0,
-        crate::menu::ACCENT,
+        crate::menu::accent(),
     );
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(100));
@@ -5291,7 +5291,7 @@ fn saved_panel(
                         ready,
                         egui::Button::new(
                             egui::RichText::new(crate::lang::tr("Retry all"))
-                                .color(crate::menu::ACCENT),
+                                .color(crate::menu::accent()),
                         ),
                     )
                     .clicked()
@@ -5356,7 +5356,7 @@ fn saved_panel(
                                     ready,
                                     egui::Button::new(
                                         egui::RichText::new(crate::lang::tr("Retry"))
-                                            .color(crate::menu::ACCENT),
+                                            .color(crate::menu::accent()),
                                     ),
                                 )
                                 .clicked()

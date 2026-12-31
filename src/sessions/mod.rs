@@ -378,7 +378,7 @@ impl App {
         labels.dedup();
         let active = self.proto_filter.is_some() || self.fav_only;
         let button = egui::Button::new(egui::RichText::new("☰").color(if active {
-            crate::menu::ACCENT
+            crate::menu::accent()
         } else {
             ui.visuals().text_color()
         }))
