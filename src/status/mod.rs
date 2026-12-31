@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::{App, Content, Phase};
 use crate::lang::tr;
-use collect::{Collector, MountKind, Shared, Snapshot};
+use collect::{Collector, MountKind, Shared, Snapshot, lock};
 use theme::{Level, StatusTheme};
 
 pub mod collect;
@@ -48,6 +48,11 @@ pub struct State {
     /// Tabs whose banner was opened with the toolbar button.
     pub open: HashSet<u64>,
     run: Option<Run>,
+    /// Gateway tabs whose reader failed: the reason. They are not tried again
+    /// (each try would ask for a new one time code) until the tab is closed.
+    gw_failed: std::collections::HashMap<u64, String>,
+    /// When the status of a gateway tab was first wanted.
+    gw_since: std::collections::HashMap<u64, std::time::Instant>,
     /// "+N more" is open.
     more: bool,
     /// The whole disk list is open.
@@ -60,6 +65,8 @@ impl State {
             live: theme::Live::load(dir),
             open: HashSet::new(),
             run: None,
+            gw_failed: Default::default(),
+            gw_since: Default::default(),
             more: false,
             disks_all: false,
         }
@@ -138,6 +145,15 @@ pub fn button(ui: &mut egui::Ui, size: f32, color: Color32, tip: &str, active: b
     response.clicked()
 }
 
+/// A reader that runs nothing: it only holds a message (or "Reading…").
+fn message_run(key: String, error: Option<String>) -> Collector {
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(Shared::default()));
+    lock(&shared).error = error;
+    let mut col = Collector::new(key, shared, None);
+    col.gateway = true;
+    col
+}
+
 // ---- running the readers ---------------------------------------------------
 
 impl App {
@@ -164,13 +180,73 @@ impl App {
                     && t.session.is_ssh()
                     && t.phase() == Phase::Connected
                     && self.status.visible(&cfg, t.id)
-                    && self.gateway_of(&t.session).is_none()
             })
             .map(|t| (t.id, t.session.clone()));
         let Some((tab, session)) = target else {
             self.status.run = None;
             return;
         };
+        let gateway = self.gateway_of(&session);
+        if gateway.is_some() {
+            // A failed reader stays failed: no new login, no new code.
+            if let Some(run) = &self.status.run
+                && run.tab == tab
+                && run.col.gateway
+            {
+                let s = lock(&run.col.shared);
+                if s.snap.is_none() && (s.error.is_some() || s.ended) {
+                    let why = s.error.clone().unwrap_or_default();
+                    drop(s);
+                    self.status.gw_failed.insert(tab, why);
+                }
+            }
+            if let Some(why) = self.status.gw_failed.get(&tab).cloned() {
+                let key = format!("failed|{tab}");
+                if self.status.run.as_ref().is_none_or(|r| r.col.key != key) {
+                    self.status.run = Some(Run {
+                        tab,
+                        col: message_run(key, Some(why)),
+                    });
+                }
+                return;
+            }
+        }
+        if let Some((gw, _)) = &gateway {
+            let routed = self.routed_files(&session);
+            if gw.sftp_user.trim().is_empty() || routed.host.is_empty() {
+                let key = format!("nologin|{tab}");
+                if self.status.run.as_ref().is_none_or(|r| r.col.key != key) {
+                    let why = crate::lang::tr(
+                        "Through a gateway the status needs the login of the gateway's Files settings (Options > Servers), so that it reaches this server and not the gateway itself.",
+                    );
+                    self.status.run = Some(Run {
+                        tab,
+                        col: message_run(key, Some(why)),
+                    });
+                }
+                return;
+            }
+            if gw.totp {
+                // The terminal just used a one time code; a code is not
+                // accepted twice, so wait for the next one.
+                let since = *self
+                    .status
+                    .gw_since
+                    .entry(tab)
+                    .or_insert_with(std::time::Instant::now);
+                if since.elapsed() < std::time::Duration::from_secs(32) {
+                    let key = format!("wait|{tab}");
+                    if self.status.run.as_ref().is_none_or(|r| r.col.key != key) {
+                        self.status.run = Some(Run {
+                            tab,
+                            col: message_run(key, None),
+                        });
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_secs(1));
+                    return;
+                }
+            }
+        }
         let theme = &self.status.live.theme;
         let custom: Vec<(String, String)> = theme
             .custom
@@ -197,13 +273,20 @@ impl App {
         let keep = theme.general.history;
         let virt = theme.general.virtual_disks;
         let interval = cfg.interval.clamp(2, 300);
-        let routed = self.routed(&session);
+        let is_gateway = gateway.is_some();
+        let routed = if is_gateway {
+            self.routed_files(&session)
+        } else {
+            self.routed(&session)
+        };
         let Ok(eff) = self.effective(&routed) else {
             return;
         };
-        let offer = self.offer(&eff);
+        // Through a gateway the one time code is given out once.
+        let offer = self.offer_with_code_tries(&eff, if is_gateway { 1 } else { 3 });
         let envs = offer.as_ref().map_or(Vec::new(), |o| o.envs().to_vec());
         let mut col = Collector::new(key, shared, offer);
+        col.gateway = is_gateway;
         col.start_ssh(&eff, envs, interval, custom, keep, virt, ctx.clone());
         self.status.run = Some(Run { tab, col });
     }

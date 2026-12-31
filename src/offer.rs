@@ -142,6 +142,18 @@ impl Offer {
         otp: Option<crate::totp::Totp>,
         can_save: bool,
     ) -> Result<Self> {
+        Self::with_code_tries(session, password, proxy_password, otp, can_save, 3)
+    }
+
+    /// Like `new`, but the one time code is given out at most `tries` times.
+    pub fn with_code_tries(
+        session: &Session,
+        password: Option<Zeroizing<String>>,
+        proxy_password: Option<Zeroizing<String>>,
+        otp: Option<crate::totp::Totp>,
+        can_save: bool,
+        tries: u8,
+    ) -> Result<Self> {
         let listener =
             TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("cannot open a local port")?;
         listener.set_nonblocking(true)?;
@@ -163,7 +175,7 @@ impl Offer {
         let name = session.name.clone();
         let (mut password, mut proxy_password) = (password, proxy_password);
         // A wrong code is asked again: the code may be given out a few times.
-        let mut otp = otp.map(|t| (t, 3u8));
+        let mut otp = otp.map(|t| (t, tries));
         std::thread::spawn(move || {
             let started = Instant::now();
             while !stop.load(Ordering::Relaxed)
