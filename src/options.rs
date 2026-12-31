@@ -405,8 +405,8 @@ struct KeePassForm {
     group: Option<String>,
     /// The entry chosen in the list.
     selected: Option<String>,
-    /// Whether the password of the chosen entry is shown.
-    reveal: bool,
+    /// Whether the password of the chosen entry is shown (hides itself).
+    reveal: crate::reveal::Reveal,
 }
 
 #[derive(Default)]
@@ -2051,6 +2051,7 @@ impl App {
     fn page_keepass_entries(&mut self, ui: &mut egui::Ui, form: &mut KeePassForm) {
         page_title(ui, &crate::lang::tr("Entries"));
         let tag = self.settings.keepass_tag.trim().to_string();
+        let shown = form.reveal.on(ui.ctx());
         let Some(keepass) = &mut self.keepass else {
             helper(
                 ui,
@@ -2183,7 +2184,7 @@ impl App {
                                     ui.end_row();
                                 }
                                 ui.label(crate::lang::tr("Password"));
-                                if form.reveal {
+                                if shown {
                                     let mut text = keepass
                                         .password(&e.id)
                                         .map(|p| p.to_string())
@@ -2202,9 +2203,9 @@ impl App {
                             });
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
-                            let label = if form.reveal { "Hide password" } else { "Show password" };
+                            let label = if shown { "Hide password" } else { "Show password" };
                             if ui.button(crate::lang::tr(label)).clicked() {
-                                form.reveal = !form.reveal;
+                                form.reveal.toggle();
                             }
                             if ui.button(crate::lang::tr("Copy password")).clicked()
                                 && let Some(p) = keepass.password(&e.id)
@@ -2244,7 +2245,7 @@ impl App {
         }
         if let Some(id) = pick {
             form.selected = Some(id);
-            form.reveal = false;
+            form.reveal.hide();
         }
         if let Some((id, on)) = toggle
             && let Err(e) = keepass.set_tag(&id, &tag, on)

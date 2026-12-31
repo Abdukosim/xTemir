@@ -35,6 +35,7 @@ mod putty;
 mod rdpbar;
 mod recover;
 mod relocate;
+mod reveal;
 mod script;
 mod serial;
 mod sessionlog;

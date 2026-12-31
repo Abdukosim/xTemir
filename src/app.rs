@@ -389,7 +389,7 @@ pub enum PaneCmd {
 pub struct ScreenLock {
     password: Zeroizing<String>,
     error: String,
-    reveal: bool,
+    reveal: crate::reveal::Reveal,
 }
 
 /// The lock screen: a centred card. Colours come from the active theme.
@@ -398,9 +398,10 @@ fn lock_card(
     ui: &mut egui::Ui,
     subtitle: &str,
     password: &mut Zeroizing<String>,
-    reveal: &mut bool,
+    reveal: &mut crate::reveal::Reveal,
     error: &str,
 ) -> bool {
+    let shown = reveal.on(ui.ctx());
     let v = ui.visuals().clone();
     let text = v.text_color();
     let weak = v.weak_text_color();
@@ -471,7 +472,7 @@ fn lock_card(
                         ui.horizontal(|ui| {
                             let field = ui.add(
                                 egui::TextEdit::singleline(&mut **password)
-                                    .password(!*reveal)
+                                    .password(!shown)
                                     .hint_text(crate::lang::tr("Master password"))
                                     .frame(egui::Frame::NONE)
                                     .desired_width(w - 60.0),
@@ -500,7 +501,7 @@ fn lock_card(
                             p.add(egui::Shape::line(pts(-1.0), st));
                             p.add(egui::Shape::line(pts(1.0), st));
                             p.circle_stroke(m, 2.6, st);
-                            if !*reveal {
+                            if !shown {
                                 p.line_segment(
                                     [m + egui::vec2(-8.0, 8.0), m + egui::vec2(8.0, -8.0)],
                                     st,
@@ -512,7 +513,7 @@ fn lock_card(
                         });
                     });
                 if toggle {
-                    *reveal = !*reveal;
+                    reveal.toggle();
                 }
                 ui.allocate_ui_with_layout(
                     egui::vec2(w, 22.0),
@@ -749,7 +750,7 @@ struct Locked {
     envelope: Envelope,
     password: Zeroizing<String>,
     error: String,
-    reveal: bool,
+    reveal: crate::reveal::Reveal,
 }
 
 pub struct App {
@@ -929,7 +930,7 @@ impl App {
                     envelope,
                     password: Zeroizing::default(),
                     error: String::new(),
-                    reveal: false,
+                    reveal: Default::default(),
                 });
             }
             Err(e) => {
