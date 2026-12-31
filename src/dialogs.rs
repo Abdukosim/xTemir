@@ -2523,7 +2523,7 @@ let (ssh, serial, local) =
         crate::menu::title(ui, crate::lang::tr("Password (KeePass)"));
         if self.settings.keepass_database.is_empty() {
             ui.weak(crate::lang::tr(
-                "To save passwords, choose a database in Options > Global > Credentials.",
+                "To save passwords, choose a database in Options > KeePass.",
             ));
             return;
         }

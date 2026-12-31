@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, Key, RichText};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::app::App;
 use crate::backup;
@@ -30,6 +30,8 @@ pub enum Page {
     MasterPassword,
     Lock,
     Credentials,
+    /// The entries of the KeePass database.
+    KeepassEntries,
     Backup,
     Icons,
     Snippets,
@@ -64,7 +66,7 @@ pub enum Page {
 /// The groups on the left (always all visible), and the pages of each group,
 /// which are shown as tabs above the page.
 type Group = (&'static str, &'static [(Page, &'static str)]);
-const TREE: [Group; 8] = [
+const TREE: [Group; 9] = [
     (
         "General",
         &[
@@ -119,9 +121,15 @@ const TREE: [Group; 8] = [
         &[
             (Page::MasterPassword, "Master Password"),
             (Page::Lock, "Lock"),
-            (Page::Credentials, "Credentials"),
             (Page::Audit, "Audit and known hosts"),
             (Page::Tools, "Key generator"),
+        ],
+    ),
+    (
+        "KeePass",
+        &[
+            (Page::Credentials, "Database"),
+            (Page::KeepassEntries, "Entries"),
         ],
     ),
     ("Plugins", &[(Page::Plugins, "Plugins")]),
@@ -144,7 +152,7 @@ fn size_slider(ui: &mut egui::Ui, salt: &str, value: &mut f32) -> egui::Response
     response
 }
 
-/// A small line drawing for each of the eight groups.
+/// A small line drawing for each of the groups.
 fn nav_glyph(p: &egui::Painter, r: egui::Rect, group: usize, c: egui::Color32) {
     use egui::{Stroke, pos2};
     let st = Stroke::new(1.5, c);
@@ -193,8 +201,15 @@ fn nav_glyph(p: &egui::Painter, r: egui::Rect, group: usize, c: egui::Color32) {
             p.line_segment([pos2(cx + 3.0, cy), pos2(cx + 3.0, t + 3.0)], st);
             p.line_segment([pos2(cx - 3.0, t + 3.0), pos2(cx + 3.0, t + 3.0)], st);
         }
-        // Plugins: a block
+        // KeePass: a key
         6 => {
+            p.circle_stroke(pos2(l + 4.0, cy), 3.5, st);
+            p.line_segment([pos2(l + 7.5, cy), pos2(rt, cy)], st);
+            p.line_segment([pos2(rt - 2.5, cy), pos2(rt - 2.5, cy + 3.5)], st);
+            p.line_segment([pos2(rt - 6.0, cy), pos2(rt - 6.0, cy + 2.5)], st);
+        }
+        // Plugins: a block
+        7 => {
             p.rect_stroke(r.shrink(1.0), 2.0, st, egui::StrokeKind::Inside);
             p.line_segment([pos2(cx, t + 1.0), pos2(cx, b - 1.0)], st);
             p.line_segment([pos2(l + 1.0, cy), pos2(rt - 1.0, cy)], st);
@@ -270,7 +285,7 @@ fn group_of(page: Page) -> usize {
         .unwrap_or(0)
 }
 
-/// The eight groups on the left: never scrolls, never moves.
+/// The groups on the left: never scrolls, never moves.
 fn category_tree(ui: &mut egui::Ui, page: &mut Page, search: &mut String) {
     let current = group_of(*page);
     ui.add(
@@ -383,6 +398,12 @@ struct KeePassForm {
     repeat: Zeroizing<String>,
     error: String,
     filter: String,
+    /// Entries page: the group chosen on the left (`None` = all).
+    group: Option<String>,
+    /// The entry chosen in the list.
+    selected: Option<String>,
+    /// Whether the password of the chosen entry is shown.
+    reveal: bool,
 }
 
 #[derive(Default)]
@@ -1409,6 +1430,9 @@ impl App {
                                         Page::Credentials => {
                                             self.page_credentials(ui, &mut state.keepass)
                                         }
+                                        Page::KeepassEntries => {
+                                            self.page_keepass_entries(ui, &mut state.keepass)
+                                        }
                                         Page::Backup => self.page_backup(
                                             ui,
                                             &mut state.export,
@@ -1815,85 +1839,220 @@ impl App {
              New passwords saved by xTemir get it automatically.",
             ),
         );
-        self.entry_table(ui, form);
     }
 
-    /// The entries of the database with a switch for the tag.
-    fn entry_table(&mut self, ui: &mut egui::Ui, form: &mut KeePassForm) {
+    /// KeePass > Entries: groups on the left, entries in the middle, the
+    /// chosen entry on the right. The password stays hidden until asked for
+    /// and is never logged.
+    fn page_keepass_entries(&mut self, ui: &mut egui::Ui, form: &mut KeePassForm) {
+        page_title(ui, &crate::lang::tr("Entries"));
         let tag = self.settings.keepass_tag.trim().to_string();
         let Some(keepass) = &mut self.keepass else {
-            return;
-        };
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Entries").strong());
-            ui.add(
-                egui::TextEdit::singleline(&mut form.filter)
-                    .hint_text("find")
-                    .desired_width(180.0),
-            );
-        });
-        if tag.is_empty() {
-            helper(ui, crate::lang::tr("Enter a tag above to mark entries."));
-            return;
-        }
-        let writable = keepass.writable();
-        if !writable {
             helper(
                 ui,
-                crate::lang::tr("KDBX 3 databases are read only: tags cannot be changed here."),
+                crate::lang::tr("The database is locked. Unlock it on the Database tab."),
             );
-        }
-        let wanted = form.filter.to_lowercase();
+            return;
+        };
         let entries = keepass.entries();
+        let writable = keepass.writable();
+        // Every group path with its parents.
+        let mut groups: Vec<String> = Vec::new();
+        for e in &entries {
+            let mut path = String::new();
+            for part in e.group.split('/').filter(|p| !p.is_empty()) {
+                if !path.is_empty() {
+                    path.push('/');
+                }
+                path.push_str(part);
+                if !groups.contains(&path) {
+                    groups.push(path.clone());
+                }
+            }
+        }
+        groups.sort_by_key(|g| g.to_lowercase());
+        if let Some(g) = &form.group
+            && !groups.contains(g)
+        {
+            form.group = None;
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut form.filter)
+                .hint_text(crate::lang::tr("Search: title, user, host, tag…"))
+                .desired_width(240.0),
+        );
+        ui.add_space(4.0);
+        let in_group = |e: &crate::keystore::Found| match &form.group {
+            None => true,
+            Some(g) => e.group == *g || e.group.starts_with(&format!("{g}/")),
+        };
+        let height = (ui.available_height() - 28.0).max(200.0);
+        let total = ui.available_width();
+        let groups_w = (total * 0.22).clamp(110.0, 200.0);
+        let list_w = (total * 0.36).clamp(150.0, 340.0);
+        let col = egui::Layout::top_down(egui::Align::Min);
         let mut toggle = None;
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("entries")
-                .max_height(150.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    egui::Grid::new("entry list")
-                        .num_columns(4)
-                        .striped(true)
-                        .spacing([14.0, 4.0])
-                        .show(ui, |ui| {
-                            helper(ui, crate::lang::tr("Title"));
-                            helper(ui, crate::lang::tr("User"));
-                            helper(ui, crate::lang::tr("Host"));
-                            helper(ui, format!("Tag \"{tag}\""));
-                            ui.end_row();
-                            for entry in &entries {
-                                let host = entry
-                                    .target()
-                                    .map(|(h, p)| if p == 22 { h } else { format!("{h}:{p}") })
-                                    .unwrap_or_default();
-                                let hay =
-                                    format!("{} {} {host}", entry.title, entry.user).to_lowercase();
-                                if !hay.contains(&wanted) {
-                                    continue;
-                                }
-                                ui.label(&entry.title);
-                                ui.label(&entry.user);
-                                ui.label(host);
-                                let mut on = entry.has_tag(&tag);
+        let mut pick = None;
+        let mut group_pick: Option<Option<String>> = None;
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(egui::vec2(groups_w, height), col, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("keepass groups")
+                    .show(ui, |ui| {
+                        ui.set_width(groups_w - 10.0);
+                        let all = format!("{} ({})", crate::lang::tr("All"), entries.len());
+                        if ui.selectable_label(form.group.is_none(), all).clicked() {
+                            group_pick = Some(None);
+                        }
+                        for g in &groups {
+                            let depth = g.matches('/').count();
+                            let n = entries.iter().filter(|e| e.group == *g).count();
+                            let leaf = g.rsplit('/').next().unwrap_or(g);
+                            ui.horizontal(|ui| {
+                                ui.add_space(12.0 * depth as f32);
                                 if ui
-                                    .add_enabled_ui(writable, |ui| switch(ui, &mut on, ""))
-                                    .inner
-                                    .changed()
+                                    .selectable_label(
+                                        form.group.as_deref() == Some(g.as_str()),
+                                        format!("{leaf} ({n})"),
+                                    )
+                                    .clicked()
                                 {
-                                    toggle = Some((entry.id.clone(), on));
+                                    group_pick = Some(Some(g.clone()));
+                                }
+                            });
+                        }
+                    });
+            });
+            ui.separator();
+            ui.allocate_ui_with_layout(egui::vec2(list_w, height), col, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("keepass list")
+                    .show(ui, |ui| {
+                        ui.set_width(list_w - 10.0);
+                        for e in entries.iter().filter(|e| in_group(e) && e.matches(&form.filter))
+                        {
+                            let label = if e.user.is_empty() {
+                                e.title.clone()
+                            } else {
+                                format!("{}   {}", e.title, e.user)
+                            };
+                            let chosen = form.selected.as_deref() == Some(e.id.as_str());
+                            if ui.selectable_label(chosen, label).clicked() {
+                                pick = Some(e.id.clone());
+                            }
+                        }
+                    });
+            });
+            ui.separator();
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), col, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("keepass detail")
+                    .show(ui, |ui| {
+                        let Some(e) = entries
+                            .iter()
+                            .find(|e| form.selected.as_deref() == Some(e.id.as_str()))
+                        else {
+                            helper(ui, crate::lang::tr("Choose an entry to see it."));
+                            return;
+                        };
+                        egui::Grid::new("keepass detail grid")
+                            .num_columns(2)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                for (name, value) in [
+                                    ("Title", &e.title),
+                                    ("User", &e.user),
+                                    ("URL", &e.url),
+                                    ("Group", &e.group),
+                                ] {
+                                    ui.label(crate::lang::tr(name));
+                                    ui.add(
+                                        egui::Label::new(value.as_str())
+                                            .selectable(true)
+                                            .wrap(),
+                                    );
+                                    ui.end_row();
+                                }
+                                if !e.tags.is_empty() {
+                                    ui.label(crate::lang::tr("Tags"));
+                                    ui.label(e.tags.join(", "));
+                                    ui.end_row();
+                                }
+                                ui.label(crate::lang::tr("Password"));
+                                if form.reveal {
+                                    let mut text = keepass
+                                        .password(&e.id)
+                                        .map(|p| p.to_string())
+                                        .unwrap_or_default();
+                                    // Read only: edits are dropped.
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut text)
+                                            .interactive(true)
+                                            .desired_width(200.0),
+                                    );
+                                    text.zeroize();
+                                } else {
+                                    ui.label("••••••••");
                                 }
                                 ui.end_row();
+                            });
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let label = if form.reveal { "Hide password" } else { "Show password" };
+                            if ui.button(crate::lang::tr(label)).clicked() {
+                                form.reveal = !form.reveal;
+                            }
+                            if ui.button(crate::lang::tr("Copy password")).clicked()
+                                && let Some(p) = keepass.password(&e.id)
+                            {
+                                ui.ctx().copy_text(p.to_string());
+                            }
+                            if ui.button(crate::lang::tr("Copy user")).clicked() {
+                                ui.ctx().copy_text(e.user.clone());
                             }
                         });
-                });
+                        if !tag.is_empty() {
+                            ui.add_space(6.0);
+                            let mut on = e.has_tag(&tag);
+                            if ui
+                                .add_enabled_ui(writable, |ui| {
+                                    switch(ui, &mut on, format!("Tag \"{tag}\""))
+                                })
+                                .inner
+                                .changed()
+                            {
+                                toggle = Some((e.id.clone(), on));
+                            }
+                            if !writable {
+                                helper(
+                                    ui,
+                                    crate::lang::tr(
+                                        "KDBX 3 databases are read only: tags cannot be changed here.",
+                                    ),
+                                );
+                            }
+                        }
+                    });
+            });
         });
+        if let Some(g) = group_pick {
+            form.group = g;
+        }
+        if let Some(id) = pick {
+            form.selected = Some(id);
+            form.reveal = false;
+        }
         if let Some((id, on)) = toggle
             && let Err(e) = keepass.set_tag(&id, &tag, on)
         {
             form.error = format!("{e:#}");
         }
+        note(ui, &form.error, true);
+        ui.add_space(4.0);
+        helper(
+            ui,
+            format!("{} {}", entries.len(), crate::lang::tr("entries")),
+        );
     }
 
     fn page_backup(&mut self, ui: &mut egui::Ui, export: &mut FileForm, import: &mut FileForm) {
@@ -4963,7 +5122,7 @@ impl App {
                 helper(
                     ui,
                     crate::lang::tr(
-                        "Unlock the KeePass database (Credentials) to choose or save the \
+                        "Unlock the KeePass database (Options > KeePass) to choose or save the \
                      password of this server.",
                     ),
                 );
