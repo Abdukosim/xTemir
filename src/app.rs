@@ -5136,7 +5136,7 @@ impl App {
                 .rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
         }
         let Some(tab) = self.tabs.get_mut(self.active) else {
-            self.dashboard(ui, actions);
+            // No session open: an empty page, Quick Connect is on the toolbar.
             return;
         };
         if matches!(tab.content, Content::Dashboard) {
