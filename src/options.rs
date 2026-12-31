@@ -89,7 +89,6 @@ const TREE: [Group; 9] = [
     (
         "Sessions panel",
         &[
-            (Page::Servers, "Servers"),
             (Page::SessionsPanel, "Sessions panel"),
             (Page::Tags, "Tags"),
             (Page::Snippets, "Snippets"),
@@ -129,6 +128,7 @@ const TREE: [Group; 9] = [
         "KeePass",
         &[
             (Page::Credentials, "Database"),
+            (Page::Servers, "Servers"),
             (Page::KeepassEntries, "Entries"),
         ],
     ),
