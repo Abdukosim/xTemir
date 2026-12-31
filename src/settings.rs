@@ -936,6 +936,26 @@ impl Default for Settings {
     }
 }
 
+/// The gateways and proxies that can still be read from a settings text that
+/// as a whole does not parse: each entry on its own.
+pub fn salvage_servers(text: &str) -> (Vec<Gateway>, Vec<Proxy>) {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return (Vec::new(), Vec::new());
+    };
+    fn each<T: serde::de::DeserializeOwned>(value: &serde_json::Value, key: &str) -> Vec<T> {
+        value
+            .get(key)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    (each(&value, "gateways"), each(&value, "proxies"))
+}
+
 impl Settings {
     /// The OpenSSH `Ciphers` list of the global preference, if one is set.
     pub fn cipher_preference(&self) -> Option<String> {
@@ -979,10 +999,19 @@ impl Settings {
     }
 
     pub fn load(path: &Path) -> Self {
-        let mut settings: Self = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
+        let text = std::fs::read_to_string(path).ok();
+        let mut settings: Self = text
+            .as_deref()
+            .and_then(|text| serde_json::from_str(text).ok())
             .unwrap_or_default();
+        // One bad value must not drop the gateways and proxies with it.
+        if let Some(text) = text.as_deref().filter(|t| !t.trim().is_empty())
+            && serde_json::from_str::<Self>(text).is_err()
+        {
+            let (gateways, proxies) = salvage_servers(text);
+            settings.gateways = gateways;
+            settings.proxies = proxies;
+        }
         settings.font_size = settings.font_size.clamp(8.0, 32.0);
         // Once: an older file moves to the colour icon set.
         if settings.icon_version < 1 {
@@ -1056,6 +1085,27 @@ mod look_tests {
         assert_eq!((s.icon_style.as_str(), s.icon_version), ("outline", 2));
         std::fs::write(&path, r#"{"icon_style":"tango","icon_version":1}"#).unwrap();
         assert_eq!(Settings::load(&path).icon_style, "tango");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod salvage_tests {
+    use super::*;
+
+    #[test]
+    fn gateways_survive_a_bad_value_elsewhere() {
+        let text = r#"{"font_size":"huge","gateways":[{"name":"KronPam-and","plugin":"kronpam","host":"h","port":2222},{"name":5}],"proxies":[]}"#;
+        let (g, _) = salvage_servers(text);
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].name, "KronPam-and");
+        assert_eq!(g[0].port, 2222);
+        let dir = std::env::temp_dir().join(format!("xtemir-salv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, text).unwrap();
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded.gateways.len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

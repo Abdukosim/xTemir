@@ -744,7 +744,75 @@ fn home_file(name: &str) -> String {
         .to_string()
 }
 
+/// The KeePass entry that most likely is the login of the gateway `name`:
+/// same title, else one title that starts the other (`KronPAM` for
+/// `KronPam-and`). Entries with an address come first.
+pub fn guess_gateway_entry<'a>(
+    entries: &'a [crate::keystore::Found],
+    name: &str,
+) -> Option<&'a crate::keystore::Found> {
+    let name = name.trim().to_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    let score = |f: &crate::keystore::Found| -> u8 {
+        let title = f.title.trim().to_lowercase();
+        let near = title.len() >= 3 && (name.starts_with(&title) || title.starts_with(&name));
+        let base = if title == name {
+            4
+        } else if near {
+            2
+        } else {
+            return 0;
+        };
+        base + u8::from(f.target().is_some())
+    };
+    entries
+        .iter()
+        .filter(|f| score(f) > 0)
+        .max_by_key(|f| score(f))
+}
+
 impl OptionsState {
+    /// The gateways page with a new gateway called `name` to fill in; the
+    /// address and login come from a matching KeePass entry when it is open.
+    pub fn new_gateway(app: &App, name: &str) -> Self {
+        let mut state = Self::new(Page::Gateways, app);
+        let plugin = app
+            .plugins
+            .iter()
+            .find(|p| p.is_gateway() && app.settings.plugins_enabled.contains(&p.manifest.protocol))
+            .map(|p| p.manifest.protocol.clone())
+            .unwrap_or_default();
+        let mut draft = Gateway {
+            name: name.to_string(),
+            plugin,
+            ..Gateway::default()
+        };
+        if let Some(keepass) = &app.keepass {
+            let entries = keepass.entries();
+            if let Some(entry) = guess_gateway_entry(&entries, name) {
+                draft.keepass_entry = entry.id.clone();
+                draft.user = entry.user.clone();
+                if let Some((host, port)) = entry.target() {
+                    draft.host = host;
+                    draft.port = port;
+                }
+            }
+        }
+        state.gateway = Some(GatewayEdit {
+            index: None,
+            port: draft.port.to_string(),
+            sftp_port: draft.sftp_port.to_string(),
+            draft,
+            password: Zeroizing::default(),
+            otp_key: Zeroizing::default(),
+            search: String::new(),
+            error: String::new(),
+        });
+        state
+    }
+
     pub fn new(page: Page, app: &App) -> Self {
         let mut database = app.settings.keepass_database.clone();
         if database.is_empty() {
@@ -5500,7 +5568,16 @@ impl App {
                     }
                 });
         });
+        let note_id = egui::Id::new("gateway restore note");
         ui.horizontal(|ui| {
+            if let Some(old) = crate::oldimport::old_dir(&self.path)
+                && ui
+                    .button(crate::lang::tr("Restore from old tabterm"))
+                    .clicked()
+            {
+                let note = self.restore_servers_from(&old.join("settings.json"));
+                ui.data_mut(|d| d.insert_temp(note_id, note));
+            }
             if ui.button(crate::lang::tr("Add…")).clicked() {
                 let draft = Gateway {
                     plugin: plugins[0].0.clone(),
@@ -5558,6 +5635,23 @@ impl App {
                 *selected = None;
             }
         });
+        if let Some(note) = ui.data(|d| d.get_temp::<String>(note_id)) {
+            helper(ui, note);
+        }
+    }
+
+    /// Adds the gateways and proxies of an old settings file that are missing
+    /// here (nothing is removed or replaced). Says what happened.
+    fn restore_servers_from(&mut self, old: &std::path::Path) -> String {
+        if !old.is_file() {
+            return format!("No settings file at {}.", old.display());
+        }
+        let old = crate::settings::Settings::load(old);
+        let added = crate::recover::merge_settings(&old, &mut self.settings);
+        if added > 0 {
+            self.save_settings();
+        }
+        format!("Added {added} gateway(s) and proxy(ies) from the old settings.")
     }
 
     /// The form of one gateway. Returns false when it is finished.
@@ -5877,4 +5971,34 @@ fn flat_card_title(page: Page) -> Option<&'static str> {
         Page::Credentials => "KeePass Database",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod gateway_guess_tests {
+    use super::*;
+    use crate::keystore::Found;
+
+    fn entry(title: &str, url: &str) -> Found {
+        Found {
+            id: title.into(),
+            title: title.into(),
+            user: "u".into(),
+            group: "KronPam".into(),
+            url: url.into(),
+            tags: vec![],
+        }
+    }
+
+    #[test]
+    fn a_missing_gateway_finds_its_keepass_entry() {
+        let list = vec![
+            entry("Other", "ssh://x:22"),
+            entry("KronPAM", "ssh://pam.example:2222"),
+        ];
+        let found = guess_gateway_entry(&list, "KronPam-and").unwrap();
+        assert_eq!(found.id, "KronPAM");
+        assert_eq!(found.target(), Some(("pam.example".into(), 2222)));
+        assert!(guess_gateway_entry(&list, "zzz").is_none());
+        assert!(guess_gateway_entry(&list, "").is_none());
+    }
 }

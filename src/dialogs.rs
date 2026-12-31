@@ -7,7 +7,7 @@ use crate::app::{Action, App};
 use crate::config::{Session, normalize_folder};
 use crate::icons::{self, Glyph, Look};
 use crate::keystore::KeePass;
-use crate::options::OptionsState;
+use crate::options::{OptionsState, Page};
 use crate::{ssh, view};
 
 #[allow(clippy::large_enum_variant)]
@@ -115,6 +115,12 @@ pub enum Dialog {
     CloseTabs(Vec<u64>),
     /// Asks before importing the config folder of the old name, `tabterm`.
     ImportOld(crate::oldimport::Plan),
+    /// A session names a gateway that does not exist (or cannot be used).
+    /// Offers to create it, or to bring it back from the old settings.
+    GatewayMissing {
+        session: String,
+        gateway: String,
+    },
     Paste {
         tab: u64,
         text: String,
@@ -1884,6 +1890,30 @@ let (ssh, serial, local) =
                         ui.horizontal(|ui| {
                             if crate::ui::secondary(ui, crate::lang::tr("Copy")).clicked() {
                                 ui.ctx().copy_text(text.clone());
+                            }
+                            if crate::ui::secondary(ui, crate::lang::tr("Close")).clicked() {
+                                keep = false;
+                            }
+                        });
+                    }
+                    Dialog::GatewayMissing { session, gateway } => {
+                        ui.label(format!(
+                            "\"{session}\" goes through the gateway \"{gateway}\", which is not \
+                             available: it was removed, or its plugin is missing or switched off \
+                             (Options > Plugins).\n\nYou can create the gateway again, or bring it \
+                             back from the old tabterm settings. Nothing was deleted."
+                        ));
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if crate::ui::primary(ui, crate::lang::tr("Create gateway…")).clicked() {
+                                let state = OptionsState::new_gateway(self, gateway);
+                                self.dialog = Some(Dialog::Options(Box::new(state)));
+                                keep = false;
+                            }
+                            if crate::ui::secondary(ui, crate::lang::tr("Gateways…")).clicked() {
+                                let state = OptionsState::new(Page::Gateways, self);
+                                self.dialog = Some(Dialog::Options(Box::new(state)));
+                                keep = false;
                             }
                             if crate::ui::secondary(ui, crate::lang::tr("Close")).clicked() {
                                 keep = false;
