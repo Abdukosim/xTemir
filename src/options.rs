@@ -1564,8 +1564,20 @@ impl App {
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(10.0, 0.0);
-                    if primary(ui, &crate::lang::tr("OK")).clicked() && self.save_open_edit(state) {
-                        keep = false;
+                    if primary(ui, &crate::lang::tr("OK")).clicked() {
+                        // An open edit that cannot be saved stays open: go to
+                        // its page, where the reason is shown.
+                        let page = if state.proxy.is_some() {
+                            Page::Proxies
+                        } else {
+                            Page::Gateways
+                        };
+                        let had_edit = state.proxy.is_some() || state.gateway.is_some();
+                        if self.save_open_edit(state) {
+                            keep = false;
+                        } else if had_edit {
+                            state.page = page;
+                        }
                     }
                     if ui
                         .add(

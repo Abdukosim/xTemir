@@ -6,12 +6,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::{Loaded, Store};
+use crate::settings::Settings;
 
 /// A sessions file somewhere else that holds hosts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Candidate {
     pub path: PathBuf,
     pub sessions: usize,
+    /// Gateways and proxies (KronPAM etc.) of the settings next to it that
+    /// the current settings lack; filled by `only_new`.
+    pub servers: usize,
 }
 
 fn same(a: &Path, b: &Path) -> bool {
@@ -66,7 +70,11 @@ pub fn find(current: &Path, dirs: &[PathBuf]) -> Vec<Candidate> {
             continue;
         }
         if let Some(sessions) = count(&path).filter(|n| *n > 0) {
-            found.push(Candidate { path, sessions });
+            found.push(Candidate {
+                path,
+                sessions,
+                servers: 0,
+            });
         }
     }
     found.sort_by_key(|c| std::cmp::Reverse(c.sessions));
@@ -83,6 +91,52 @@ pub fn default_dirs() -> Vec<PathBuf> {
         dirs.push(old.config_dir().to_path_buf());
     }
     dirs
+}
+
+/// Adds the gateways and proxies of `old` that `new` lacks (same name counts
+/// as the same one); nothing is removed or replaced. Returns how many.
+pub fn merge_settings(old: &Settings, new: &mut Settings) -> usize {
+    let mut added = 0;
+    for g in &old.gateways {
+        if !new.gateways.iter().any(|e| e.name == g.name) {
+            new.gateways.push(g.clone());
+            added += 1;
+        }
+    }
+    for p in &old.proxies {
+        if !new.proxies.iter().any(|e| e.name == p.name) {
+            new.proxies.push(p.clone());
+            added += 1;
+        }
+    }
+    added
+}
+
+/// For a store that already has hosts: the candidates of `find` reduced to
+/// what is new (sessions missing from `store`, gateways and proxies missing
+/// from `settings`); those with nothing new are dropped.
+pub fn only_new(found: Vec<Candidate>, store: &Store, settings: &Settings) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    for mut c in found {
+        if let Ok(Loaded::Plain(old)) = Store::load(&c.path) {
+            c.sessions = old
+                .sessions
+                .iter()
+                .filter(|s| {
+                    !store
+                        .sessions
+                        .iter()
+                        .any(|e| e.name == s.name && e.folder == s.folder)
+                })
+                .count();
+        }
+        let mut probe = settings.clone();
+        c.servers = merge_settings(&Settings::load(&Settings::path_for(&c.path)), &mut probe);
+        if c.sessions > 0 || c.servers > 0 {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Adds the sessions and folders of `from` that `store` does not have yet
@@ -180,6 +234,44 @@ mod tests {
         assert_eq!(merge(&old, &mut store).unwrap(), 2);
         assert_eq!(merge(&old, &mut store).unwrap(), 0);
         assert_eq!(store.sessions.len(), 2);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_new_counts_missing_hosts_and_servers() {
+        let root = temp("onlynew");
+        let old = root.join("old/sessions.json");
+        write(&old, &["a", "b", "c"]);
+        let mut old_settings = Settings::default();
+        old_settings.gateways.push(crate::settings::Gateway {
+            name: "kron".into(),
+            ..Default::default()
+        });
+        old_settings.save(&Settings::path_for(&old)).unwrap();
+        let mut store = Store::default();
+        let mut settings = Settings::default();
+        // Only "a" exists in the new store, so the merge is additive.
+        let one = root.join("one/sessions.json");
+        write(&one, &["a"]);
+        merge(&one, &mut store).unwrap();
+        let found = vec![Candidate {
+            path: old.clone(),
+            sessions: 3,
+            servers: 0,
+        }];
+        let n = only_new(found.clone(), &store, &settings);
+        assert_eq!((n[0].sessions, n[0].servers), (2, 1));
+        assert_eq!(merge(&old, &mut store).unwrap(), 2);
+        assert_eq!(store.sessions.len(), 3);
+        assert_eq!(
+            merge_settings(&Settings::load(&Settings::path_for(&old)), &mut settings),
+            1
+        );
+        assert_eq!(
+            merge_settings(&Settings::load(&Settings::path_for(&old)), &mut settings),
+            0
+        );
+        assert!(only_new(found, &store, &settings).is_empty());
         let _ = fs::remove_dir_all(root);
     }
 }

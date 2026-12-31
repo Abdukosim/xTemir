@@ -70,6 +70,8 @@ pub struct Report {
     pub copied: usize,
     pub overwritten: usize,
     pub kept: usize,
+    /// Gateways and proxies added from the old settings.
+    pub servers: usize,
     /// The old sessions file is encrypted, so its sessions were not read.
     pub locked: bool,
 }
@@ -89,6 +91,7 @@ pub fn run(
         copied: 0,
         overwritten: 0,
         kept: 0,
+        servers: 0,
         locked: false,
     };
     for rel in &plan.files {
@@ -140,6 +143,23 @@ pub fn run(
         }
         Ok(Loaded::Locked(_)) => report.locked = true,
         Err(_) => {}
+    }
+    // Gateways (KronPAM, ...) and proxies of the old settings that are missing
+    // from the current ones are added; nothing is removed.
+    let new_settings = crate::settings::Settings::path_for(sessions_path);
+    let old_settings = plan.old.join("settings.json");
+    if old_settings.is_file() {
+        let mut current = crate::settings::Settings::load(&new_settings);
+        let added = crate::recover::merge_settings(
+            &crate::settings::Settings::load(&old_settings),
+            &mut current,
+        );
+        if added > 0 {
+            current
+                .save(&new_settings)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            report.servers = added;
+        }
     }
     Ok(report)
 }

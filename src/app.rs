@@ -1378,8 +1378,17 @@ impl App {
     fn recover_banner(&mut self, ui: &mut egui::Ui) {
         if !self.recover_checked && self.locked.is_none() && !self.read_only {
             self.recover_checked = true;
+            let found = crate::recover::find(&self.path, &crate::recover::default_dirs());
             if self.store.sessions.is_empty() {
-                self.recover = crate::recover::find(&self.path, &crate::recover::default_dirs());
+                self.recover = found;
+            } else if let Some(old) = crate::oldimport::old_dir(&self.path) {
+                // Hosts exist here, but the old tabterm folder may hold more
+                // (hosts, KronPAM and other servers): offer to merge them.
+                let found = found
+                    .into_iter()
+                    .filter(|c| c.path.parent() == Some(old.as_path()))
+                    .collect();
+                self.recover = crate::recover::only_new(found, &self.store, &self.settings);
             }
         }
         if self.recover.is_empty() && self.moved_missing.is_none() {
@@ -1404,13 +1413,17 @@ impl App {
                         ));
                     }
                     if let Some(best) = self.recover.first() {
-                        ui.label(format!(
-                            "{} {} ({} {})",
+                        let mut text = format!(
+                            "{} {} ({} {}",
                             crate::lang::tr("Old sessions found:"),
                             best.path.display(),
                             best.sessions,
                             crate::lang::tr("hosts")
-                        ));
+                        );
+                        if best.servers > 0 {
+                            text += &format!(", {} {}", best.servers, crate::lang::tr("servers"));
+                        }
+                        ui.label(text + ")");
                         if ui.button(crate::lang::tr("Import")).clicked() {
                             import = Some(best.clone());
                         }
@@ -1420,7 +1433,18 @@ impl App {
                     }
                 });
             });
-        if let Some(c) = import {
+        let old_folder = import
+            .as_ref()
+            .and_then(|c| c.path.parent())
+            .and_then(|p| crate::oldimport::old_dir(&self.path).filter(|o| o == p));
+        if let Some(old) = old_folder {
+            // The old tabterm folder: merge hosts, servers and missing plugins
+            // without replacing anything.
+            let new_dir = self.path.parent().unwrap_or(std::path::Path::new("."));
+            let plan = crate::oldimport::plan(&old, new_dir);
+            self.import_old(&plan, false, ui.ctx());
+            self.recover.clear();
+        } else if let Some(c) = import {
             let message = match crate::recover::merge(&c.path, &mut self.store) {
                 Ok(n) => {
                     self.save();
