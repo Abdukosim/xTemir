@@ -128,6 +128,10 @@ pub struct Session {
     pub anti_idle: bool,
     /// Answers a one-time code prompt from the KeePass entry's TOTP secret.
     pub totp: bool,
+    /// Snippets of this host only (they win over group, tag and global ones).
+    pub snippets: Vec<crate::settings::Snippet>,
+    /// Values for `{name}` in snippets of this host.
+    pub vars: BTreeMap<String, String>,
     /// The tool that asks for a password after login: empty = sudo, `su`,
     /// `doas`, `custom` or `off` (see `escalate`).
     pub escalation: String,
@@ -338,6 +342,8 @@ impl Default for Session {
             cipher: String::new(),
             anti_idle: false,
             totp: false,
+            snippets: Vec::new(),
+            vars: BTreeMap::new(),
             escalation: String::new(),
             escalation_prompt: String::new(),
             server_os: String::new(),

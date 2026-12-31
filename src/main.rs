@@ -41,6 +41,8 @@ mod serial;
 mod sessionlog;
 mod sessions;
 mod settings;
+mod snippets;
+mod snippets_panel;
 mod sftp;
 mod sftp_view;
 mod ssh;

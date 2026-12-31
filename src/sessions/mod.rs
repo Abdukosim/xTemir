@@ -20,11 +20,6 @@ fn lift(v: &egui::Visuals, amount: f32) -> Color32 {
     v.panel_fill.lerp_to_gamma(v.text_color(), amount)
 }
 
-/// Fill of a selected row: the accent, softened so the text stays readable.
-fn selected_fill(v: &egui::Visuals) -> Color32 {
-    v.panel_fill.lerp_to_gamma(v.selection.bg_fill, 0.45)
-}
-
 fn drop_target(ui: &egui::Ui, response: &egui::Response) -> bool {
     if response.dnd_hover_payload::<Dragged>().is_some() {
         let stroke = Stroke::new(1.5, ui.visuals().selection.stroke.color);
@@ -1307,17 +1302,27 @@ impl App {
                             .panel_fill
                             .lerp_to_gamma(visuals.selection.bg_fill, 0.22)
                     } else {
-                        selected_fill(visuals)
+                        // A faint tint of the theme accent, never a muddy mix.
+                        visuals
+                            .panel_fill
+                            .lerp_to_gamma(visuals.selection.bg_fill, 0.16)
                     }),
                 );
                 painter.rect_stroke(
                     rect.shrink(0.5),
                     rad,
-                    Stroke::new(if lime { 1.5 } else { 1.0 }, visuals.selection.bg_fill),
+                    Stroke::new(
+                        if lime { 1.5 } else { 1.0 },
+                        if lime {
+                            visuals.selection.bg_fill
+                        } else {
+                            visuals.selection.bg_fill.gamma_multiply(0.7)
+                        },
+                    ),
                     StrokeKind::Inside,
                 );
-                if lime {
-                    // Lime bar on the left edge.
+                {
+                    // Accent bar on the left edge.
                     let bar = egui::Rect::from_min_size(
                         rect.min + egui::vec2(0.0, 3.0),
                         egui::vec2(3.0, rect.height() - 6.0),
@@ -1545,28 +1550,10 @@ impl App {
         let mut button_hit = false;
         if hover && self.settings.sessions_look.hover_buttons {
             let side = th.row.button_side;
-            for (n, (tip, color)) in [
-                (
-                    "Connect",
-                    th.row
-                        .button_connect
-                        .unwrap_or(Color32::from_rgb(0x42, 0x85, 0xf4)),
-                ),
-                (
-                    "Open SFTP",
-                    th.row
-                        .button_sftp
-                        .unwrap_or(Color32::from_rgb(0x1f, 0xb5, 0x9f)),
-                ),
-                (
-                    "Properties",
-                    th.row
-                        .button_props
-                        .unwrap_or(Color32::from_rgb(0x8d, 0x99, 0xb0)),
-                ),
-            ]
-            .into_iter()
-            .enumerate()
+            let accent = ui.visuals().selection.bg_fill;
+            for (n, tip) in ["Connect", "Open SFTP", "Properties"]
+                .into_iter()
+                .enumerate()
             {
                 let x = rect.right() - dots_w - 6.0 - side * (3 - n) as f32 - 3.0 * (2 - n) as f32;
                 let b = egui::Rect::from_min_size(
@@ -1577,17 +1564,18 @@ impl App {
                     .interact(b, ui.scope_id().with(("row button", i, n)), Sense::click())
                     .on_hover_text(crate::lang::tr(tip));
                 let p = ui.painter();
-                p.rect_filled(
-                    b,
-                    th.row.button_radius,
-                    if r.hovered() {
-                        color
-                    } else {
-                        color.gamma_multiply(0.8)
-                    },
-                );
+                // One look for all three, like the icons in Settings: line
+                // icons in the text colour, the theme accent on hover.
+                let tone = if r.hovered() {
+                    accent
+                } else {
+                    ui.visuals().weak_text_color()
+                };
+                if r.hovered() {
+                    p.rect_filled(b, th.row.button_radius, accent.gamma_multiply(0.18));
+                }
                 let c = b.center();
-                let white = Stroke::new(1.5, Color32::WHITE);
+                let white = Stroke::new(1.5, tone);
                 // A picked icon style (not the thin lines) draws its own icon.
                 let icons = crate::iconset::current(ui);
                 let key = ["Connect selected session", "Open SFTP", "Properties"][n];
@@ -1598,14 +1586,13 @@ impl App {
                     image.paint_at(ui, egui::Rect::from_center_size(c, egui::Vec2::splat(14.0)));
                 } else {
                     match n {
-                        0 => p.add(egui::Shape::convex_polygon(
+                        0 => p.add(egui::Shape::closed_line(
                             vec![
                                 c + egui::vec2(-3.0, -4.5),
                                 c + egui::vec2(4.5, 0.0),
                                 c + egui::vec2(-3.0, 4.5),
                             ],
-                            Color32::WHITE,
-                            Stroke::NONE,
+                            white,
                         )),
                         1 => {
                             p.line_segment(

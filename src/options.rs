@@ -400,6 +400,8 @@ struct KeePassForm {
     password: Zeroizing<String>,
     repeat: Zeroizing<String>,
     error: String,
+    /// Result of copying the old group (Settings > KeePass).
+    legacy_note: String,
     filter: String,
     /// Entries page: the group chosen on the left (`None` = all).
     group: Option<String>,
@@ -1701,6 +1703,17 @@ impl App {
                 )
             };
             note(ui, &file, !self.path.is_file());
+            helper(
+                ui,
+                format!(
+                    "{}: {}",
+                    crate::lang::tr("Folder in use"),
+                    self.path
+                        .parent()
+                        .map(|d| d.display().to_string())
+                        .unwrap_or_default()
+                ),
+            );
             if let Some(dir) = &self.moved_missing {
                 note(
                     ui,
@@ -1749,6 +1762,9 @@ impl App {
             } else {
                 rfd::FileDialog::new().pick_folder()
             };
+            if target.is_none() {
+                reloc.message = crate::lang::tr("No folder was chosen. Nothing was moved.");
+            }
             if let Some(dir) = target {
                 match self.prepare_relocate(kind, &dir, is_reset) {
                     Ok(pending) => reloc.pending = Some(pending),
@@ -2158,6 +2174,51 @@ impl App {
                 "Entries with this tag are suggested when you type in \"Enter host\". \
              New passwords saved by xTemir get it automatically.",
             ),
+        );
+        row(ui, &crate::lang::tr("KeePass group"), |ui| {
+            let group = ui.add(
+                egui::TextEdit::singleline(&mut self.settings.keepass_group)
+                    .desired_width(120.0)
+                    .hint_text(crate::lang::tr("auto")),
+            );
+            if group.lost_focus() {
+                self.settings.keepass_group = self.settings.keepass_group.trim().to_string();
+                self.save_settings();
+            }
+        });
+        helper(
+            ui,
+            crate::lang::tr(
+                "Group for new entries. Empty = automatic: \"xTemir\", or the old \
+             \"tabterm\" group when only that one exists. Existing entries are read from \
+             every group and stay where they are.",
+            ),
+        );
+        let can_copy = self.keepass.as_ref().is_some_and(|k| k.writable());
+        if ui
+            .add_enabled(
+                can_copy,
+                egui::Button::new(crate::lang::tr(
+                    "Copy entries of the old \"tabterm\" group to xTemir",
+                )),
+            )
+            .clicked()
+        {
+            let target = self.settings.keepass_group.clone();
+            form.legacy_note = match self.keepass.as_mut().map(|k| k.copy_legacy_group(&target)) {
+                Some(Ok((0, 0))) => "There is no \"tabterm\" group.".to_string(),
+                Some(Ok((copied, skipped))) => format!(
+                    "{copied} copied, {skipped} already there. Nothing was removed; \
+                     the previous file is kept as .bak."
+                ),
+                Some(Err(e)) => format!("{e:#}"),
+                None => "Unlock the database first.".to_string(),
+            };
+        }
+        note(
+            ui,
+            &form.legacy_note,
+            form.legacy_note.contains("rror") || form.legacy_note.contains("annot"),
         );
     }
 
@@ -3294,9 +3355,14 @@ impl App {
         page_title(ui, &crate::lang::tr("Snippets"));
         ui.label(crate::lang::tr(
             "Commands you use often. Pick one in the Snippets menu to type it into the \
-             active terminal. Write a name like Linux/Disk usage to put it in a submenu. \
+             active terminal. Use {host} {user} {port} {name} for the host's values. Write a name like Linux/Disk usage to put it in a submenu. \
              They are saved as plain text: do not put passwords here.",
         ));
+        if !self.settings.snippets_open
+            && crate::ui::secondary(ui, crate::lang::tr("Open the Snippets panel")).clicked()
+        {
+            self.settings.snippets_open = true;
+        }
         ui.add_space(6.0);
         let sel_id = ui.make_persistent_id("snippet selected");
         let snippets = &mut self.settings.snippets;
@@ -3402,6 +3468,45 @@ impl App {
                     ui,
                     &mut snippet.enter,
                     crate::lang::tr("Press Enter after the text"),
+                );
+                switch(
+                    ui,
+                    &mut snippet.confirm,
+                    crate::lang::tr("Ask before sending"),
+                );
+                use crate::settings::SnippetScope as Sc;
+                let mut kind: u8 = match snippet.scope {
+                    Sc::Global => 0,
+                    Sc::Group(_) => 1,
+                    Sc::Tag(_) => 2,
+                };
+                ui.label(crate::lang::tr("Scope"));
+                seg_group(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        seg(ui, &mut kind, 0, crate::lang::tr("Global (all hosts)"));
+                        seg(ui, &mut kind, 1, crate::lang::tr("Group"));
+                        seg(ui, &mut kind, 2, crate::lang::tr("Tag"));
+                    });
+                });
+                let mut value = match &snippet.scope {
+                    Sc::Global => String::new(),
+                    Sc::Group(v) | Sc::Tag(v) => v.clone(),
+                };
+                if kind != 0 {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut value)
+                            .hint_text(if kind == 1 { "Group, e.g. Prod/Web" } else { "Tag, e.g. PROD" })
+                            .desired_width(f32::INFINITY),
+                    );
+                }
+                snippet.scope = match kind {
+                    1 => Sc::Group(value),
+                    2 => Sc::Tag(value),
+                    _ => Sc::Global,
+                };
+                helper(
+                    ui,
+                    "Snippets of one host are edited in the Snippets panel under the terminal.".to_string(),
                 );
                 let lines = snippet.text.lines().count();
                 helper(
@@ -5670,6 +5775,7 @@ impl App {
                 &url,
                 &form.password,
                 &tag,
+                &self.settings.keepass_group,
             ) {
                 Ok(id) => draft.keepass_entry = id,
                 Err(e) => {

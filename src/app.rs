@@ -684,7 +684,12 @@ pub enum Action {
     LocalTerminal,
     ImportSshConfig,
     ImportOld,
-    Snippet(usize),
+    SendSnippet(crate::settings::Snippet),
+    /// `None`: a new one.
+    EditSnippet(Option<(crate::snippets::Origin, usize)>),
+    DeleteSnippet(crate::snippets::Origin, usize),
+    SnippetToGlobal(usize),
+    ToggleSnippets,
     CloseTab(u64),
     CloseTabs(Vec<u64>),
     Reconnect,
@@ -808,6 +813,7 @@ pub struct App {
     pub collapse_cmd: Option<(bool, u8)>,
     pub groups_folded: bool,
     pub dialog: Option<Dialog>,
+    pub snip: crate::snippets_panel::PanelState,
     /// A running check for a newer version.
     update_rx: Option<std::sync::mpsc::Receiver<Result<Option<Release>, String>>>,
     /// The key being put on a server: the session and the result.
@@ -906,6 +912,7 @@ impl App {
             collapse_cmd: None,
             groups_folded: false,
             dialog: None,
+            snip: Default::default(),
             update_rx: None,
             update_last: std::time::Instant::now(),
             update_note: String::new(),
@@ -2739,19 +2746,13 @@ impl App {
                     self.dialog = Some(Dialog::Message(message));
                 }
             }
-            Action::Snippet(i) => {
-                if let (Some(snippet), Some(t)) = (
-                    self.settings.snippets.get(i),
-                    self.tabs
-                        .get(self.active)
-                        .and_then(|t| t.content.terminal()),
-                ) {
-                    let mut text = snippet.text.replace("\r\n", "\n").replace('\n', "\r");
-                    if snippet.enter && !text.ends_with('\r') {
-                        text.push('\r');
-                    }
-                    t.send(text.into_bytes());
-                }
+            Action::SendSnippet(snippet) => self.send_snippet(&snippet),
+            Action::EditSnippet(origin) => self.open_snippet_edit(origin),
+            Action::DeleteSnippet(origin, i) => self.delete_snippet(origin, i),
+            Action::SnippetToGlobal(i) => self.snippet_to_global(i),
+            Action::ToggleSnippets => {
+                self.settings.snippets_open = !self.settings.snippets_open;
+                self.save_settings();
             }
             Action::SaveRdp(session, profile) => {
                 if let Some(i) = self.saved_index(&session) {
@@ -3312,18 +3313,19 @@ impl App {
                     .tabs
                     .get(self.active)
                     .is_some_and(|t| t.content.terminal().is_some());
+                let session = self.tabs.get(self.active).map(|t| &t.session);
+                let resolved = crate::snippets::resolve(&self.settings.snippets, session);
                 // "Group/Name" goes into a submenu called Group.
                 let mut groups: Vec<&str> = Vec::new();
-                for snippet in &self.settings.snippets {
-                    if let Some((group, _)) = snippet.name.split_once('/')
+                for r in &resolved {
+                    if let Some((group, _)) = r.snippet.name.split_once('/')
                         && !group.is_empty()
                         && !groups.contains(&group)
                     {
                         groups.push(group);
                     }
                 }
-                let mut send = |ui: &mut egui::Ui, i: usize, label: &str| {
-                    let snippet = &self.settings.snippets[i];
+                let mut send = |ui: &mut egui::Ui, snippet: &crate::settings::Snippet, label: &str| {
                     let mut tip = snippet.text.clone();
                     if tip.chars().count() > 300 {
                         tip = tip.chars().take(300).collect::<String>() + "…";
@@ -3332,39 +3334,49 @@ impl App {
                         .on_hover_text(tip)
                         .clicked()
                     {
-                        actions.push(Action::Snippet(i));
+                        actions.push(Action::SendSnippet(snippet.clone()));
                         ui.close();
                     }
                 };
                 for group in groups {
                     crate::iconset::submenu(ui, "Snippet Group", group, |ui| {
-                        for (i, snippet) in self.settings.snippets.iter().enumerate() {
-                            if let Some((g, name)) = snippet.name.split_once('/')
+                        for r in &resolved {
+                            if let Some((g, name)) = r.snippet.name.split_once('/')
                                 && g == group
                             {
-                                send(ui, i, name.trim());
+                                send(ui, &r.snippet, name.trim());
                             }
                         }
                     });
                 }
-                for (i, snippet) in self.settings.snippets.iter().enumerate() {
-                    let grouped = snippet
+                for r in &resolved {
+                    let grouped = r
+                        .snippet
                         .name
                         .split_once('/')
                         .is_some_and(|(g, _)| !g.is_empty());
                     if !grouped {
-                        let label = if snippet.name.trim().is_empty() {
+                        let label = if r.snippet.name.trim().is_empty() {
                             "(no name)"
                         } else {
-                            snippet.name.as_str()
+                            r.snippet.name.as_str()
                         };
-                        send(ui, i, label);
+                        send(ui, &r.snippet, label);
                     }
                 }
-                if self.settings.snippets.is_empty() {
+                if resolved.is_empty() {
                     ui.weak(crate::lang::tr("No snippets yet."));
                 }
                 crate::menu::separator(ui);
+                let label = if self.settings.snippets_open {
+                    "Hide Snippets Panel"
+                } else {
+                    "Show Snippets Panel"
+                };
+                if crate::iconset::button(ui, "Snippets Panel", label, true).clicked() {
+                    actions.push(Action::ToggleSnippets);
+                    ui.close();
+                }
                 if crate::iconset::button(ui, "Edit Snippets…", "Edit Snippets…", true).clicked()
                 {
                     actions.push(Action::Options(Page::Snippets));
@@ -6042,6 +6054,9 @@ impl eframe::App for App {
         let rdp_full = crate::frames::take_full();
         if !rdp_full && self.status_bar_wanted() {
             egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &mut actions));
+            if self.snippets_panel_wanted() {
+                self.snippets_panel(ui, &mut actions);
+            }
         }
         let right = self.settings.manager_right;
         let side_panel = |id: &str| {
