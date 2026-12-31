@@ -814,6 +814,11 @@ pub struct App {
     update_last: std::time::Instant,
     update_note: String,
     pub update_available: Option<Release>,
+    /// Sessions files with hosts found elsewhere while this list is empty.
+    pub recover: Vec<crate::recover::Candidate>,
+    recover_checked: bool,
+    /// The moved config folder from Settings > Paths is missing.
+    pub moved_missing: Option<std::path::PathBuf>,
     update_hidden: bool,
     pub focus_terminal: bool,
     /// Set after the pane prefix key (like Ctrl+B of tmux): the next key is a command.
@@ -904,6 +909,9 @@ impl App {
             update_last: std::time::Instant::now(),
             update_note: String::new(),
             update_available: None,
+            recover: Vec::new(),
+            recover_checked: false,
+            moved_missing: Store::missing_moved_dir(),
             update_hidden: false,
             focus_terminal: false,
             prefix_until: None,
@@ -1305,6 +1313,71 @@ impl App {
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(std::sync::mpsc::TryRecvError::Disconnected) => self.update_rx = None,
+        }
+    }
+
+    /// A strip under the toolbar when the list is empty but a sessions file
+    /// with hosts exists elsewhere (old folder, backup, default folder), or
+    /// when the folder chosen in Settings > Paths is gone.
+    fn recover_banner(&mut self, ui: &mut egui::Ui) {
+        if !self.recover_checked && self.locked.is_none() && !self.read_only {
+            self.recover_checked = true;
+            if self.store.sessions.is_empty() {
+                self.recover = crate::recover::find(&self.path, &crate::recover::default_dirs());
+            }
+        }
+        if self.recover.is_empty() && self.moved_missing.is_none() {
+            return;
+        }
+        let accent = ui.visuals().warn_fg_color;
+        let mut import = None;
+        let mut dismiss = false;
+        egui::Panel::top("recover")
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill.lerp_to_gamma(accent, 0.2))
+                    .inner_margin(egui::Margin::symmetric(10, 5)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(dir) = &self.moved_missing {
+                        ui.label(format!(
+                            "{} {}",
+                            crate::lang::tr("The folder chosen in Paths was not found:"),
+                            dir.display()
+                        ));
+                    }
+                    if let Some(best) = self.recover.first() {
+                        ui.label(format!(
+                            "{} {} ({} {})",
+                            crate::lang::tr("Old sessions found:"),
+                            best.path.display(),
+                            best.sessions,
+                            crate::lang::tr("hosts")
+                        ));
+                        if ui.button(crate::lang::tr("Import")).clicked() {
+                            import = Some(best.clone());
+                        }
+                    }
+                    if ui.button("×").clicked() {
+                        dismiss = true;
+                    }
+                });
+            });
+        if let Some(c) = import {
+            let message = match crate::recover::merge(&c.path, &mut self.store) {
+                Ok(n) => {
+                    self.save();
+                    self.recover.clear();
+                    format!("Imported {n} session(s) from {}.", c.path.display())
+                }
+                Err(e) => format!("Import failed: {e:#}"),
+            };
+            self.dialog = Some(Dialog::Message(message));
+        }
+        if dismiss {
+            self.recover.clear();
+            self.moved_missing = None;
         }
     }
 
@@ -5882,6 +5955,7 @@ impl eframe::App for App {
             self.toolbar(ui, &mut actions);
             ui.add_space(1.0);
         });
+        self.recover_banner(ui);
         self.update_banner(ui);
         // "Full Screen" of a remote desktop: only the picture grows; the menu
         // and the tool bar above stay.

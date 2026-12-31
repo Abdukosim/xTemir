@@ -455,8 +455,10 @@ impl App {
             if self.settings.sessions_look.show_search {
                 ui.horizontal(|ui| {
                     let side = egui::vec2(height, height);
-                    let room =
-                        ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0 - 4.0;
+                    let room = ui.available_width()
+                        - side.x * 2.0
+                        - ui.spacing().item_spacing.x * 2.0
+                        - 4.0;
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
@@ -490,13 +492,19 @@ impl App {
                         .floor();
                     let size = egui::vec2(width, height);
                     if ui
-                        .add_sized(size, egui::Button::new(crate::lang::tr("+ Session")).truncate())
+                        .add_sized(
+                            size,
+                            egui::Button::new(crate::lang::tr("+ Session")).truncate(),
+                        )
                         .clicked()
                     {
                         actions.push(Action::New(String::new()));
                     }
                     if ui
-                        .add_sized(size, egui::Button::new(crate::lang::tr("+ Group")).truncate())
+                        .add_sized(
+                            size,
+                            egui::Button::new(crate::lang::tr("+ Group")).truncate(),
+                        )
                         .on_hover_text(crate::lang::tr("Selected sessions go into the new group"))
                         .clicked()
                     {
@@ -1295,7 +1303,9 @@ impl App {
                     rad,
                     th.row.selected_fill.unwrap_or(if lime {
                         // Dark olive, not full neon: light text stays readable.
-                        visuals.panel_fill.lerp_to_gamma(visuals.selection.bg_fill, 0.22)
+                        visuals
+                            .panel_fill
+                            .lerp_to_gamma(visuals.selection.bg_fill, 0.22)
                     } else {
                         selected_fill(visuals)
                     }),
@@ -1303,10 +1313,7 @@ impl App {
                 painter.rect_stroke(
                     rect.shrink(0.5),
                     rad,
-                    Stroke::new(
-                        if lime { 1.5 } else { 1.0 },
-                        visuals.selection.bg_fill,
-                    ),
+                    Stroke::new(if lime { 1.5 } else { 1.0 }, visuals.selection.bg_fill),
                     StrokeKind::Inside,
                 );
                 if lime {

@@ -429,6 +429,27 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Before the first write of a run, keeps the file as it was in
+/// `sessions.json.bak`, so a bad start (empty list, wrong place) can never
+/// destroy the hosts. An empty file does not replace a better backup.
+fn backup_once(path: &Path) {
+    use std::sync::{Mutex, OnceLock};
+    static DONE: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
+    let done = DONE.get_or_init(Default::default);
+    let Ok(mut done) = done.lock() else { return };
+    if done.iter().any(|p| p == path) || !path.is_file() {
+        return;
+    }
+    done.push(path.to_path_buf());
+    let bak = path.with_extension("json.bak");
+    let current = crate::recover::count(path);
+    let kept = crate::recover::count(&bak);
+    if current == Some(0) && kept.is_some_and(|n| n > 0) {
+        return;
+    }
+    let _ = fs::copy(path, bak);
+}
+
 /// Trims each part of a folder path and drops empty parts.
 pub fn normalize_folder(path: &str) -> String {
     path.split('/')
@@ -466,6 +487,16 @@ impl Store {
             }
         }
         Some(new)
+    }
+
+    /// The folder chosen in Settings > Paths when it is gone (an unplugged
+    /// drive, a deleted folder): the default one is used then.
+    pub fn missing_moved_dir() -> Option<PathBuf> {
+        if Self::env_override() {
+            return None;
+        }
+        let moved = crate::relocate::read_pointer(&Self::default_dir()?)?;
+        (!moved.is_dir()).then_some(moved)
     }
 
     pub fn default_path() -> PathBuf {
@@ -526,6 +557,7 @@ impl Store {
                 serde_json::to_string_pretty(&value)?
             }
         };
+        backup_once(path);
         write_atomic(path, &text)
     }
 
@@ -740,6 +772,23 @@ mod tests {
         fs::write(&path, "not json").unwrap();
         assert!(Store::load(&path).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_keeps_a_backup_of_the_file_it_replaces() {
+        let dir = std::env::temp_dir().join(format!("xtemir-bak-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sessions.json");
+        let mut store = Store::default();
+        store.sessions.push(session(""));
+        store.save(&path, None).unwrap();
+        // First write of the run: nothing to back up yet, the next one copies.
+        Store::default().save(&path, None).unwrap();
+        let bak = path.with_extension("json.bak");
+        assert_eq!(crate::recover::count(&bak), Some(1));
+        assert_eq!(crate::recover::count(&path), Some(0));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

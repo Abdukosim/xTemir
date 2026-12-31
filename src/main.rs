@@ -33,6 +33,7 @@ mod plugin;
 mod proxy;
 mod putty;
 mod rdpbar;
+mod recover;
 mod relocate;
 mod script;
 mod serial;

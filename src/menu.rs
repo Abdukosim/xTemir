@@ -27,12 +27,20 @@ fn lime() -> bool {
 
 /// The accent of menus, bars and highlights: sky blue, neon lime in Lime Dark.
 pub fn accent() -> Color32 {
-    if lime() { Color32::from_rgb(0xcc, 0xff, 0x00) } else { SKY }
+    if lime() {
+        Color32::from_rgb(0xcc, 0xff, 0x00)
+    } else {
+        SKY
+    }
 }
 /// Teal of the accent line, at its right end.
 /// The second colour of the accent line and of progress bars.
 pub fn teal() -> Color32 {
-    if lime() { Color32::from_rgb(0x7a, 0xa6, 0x00) } else { Color32::from_rgb(0x2e, 0xd3, 0xb7) }
+    if lime() {
+        Color32::from_rgb(0x7a, 0xa6, 0x00)
+    } else {
+        Color32::from_rgb(0x2e, 0xd3, 0xb7)
+    }
 }
 const RED: Color32 = Color32::from_rgb(0xe5, 0x48, 0x4d);
 /// The widest a menu entry or header grows; longer names end in `…`.
@@ -276,7 +284,10 @@ impl Item {
         if lit {
             let (fill, bar) = match self.kind {
                 Kind::Danger => (RED.gamma_multiply(if dark { 0.32 } else { 0.18 }), RED),
-                _ => (accent().gamma_multiply(if dark { 0.26 } else { 0.2 }), accent()),
+                _ => (
+                    accent().gamma_multiply(if dark { 0.26 } else { 0.2 }),
+                    accent(),
+                ),
             };
             painter.rect_filled(rect, CornerRadius::same(8), fill);
             painter.rect_stroke(
@@ -1066,7 +1077,8 @@ pub fn title(ui: &mut Ui, text: impl Into<String>) {
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let (bar, _) = ui.allocate_exact_size(vec2(3.0, 14.0), Sense::hover());
-        ui.painter().rect_filled(bar, CornerRadius::same(2), accent());
+        ui.painter()
+            .rect_filled(bar, CornerRadius::same(2), accent());
         let size = egui::TextStyle::Body.resolve(ui.style()).size * 0.85;
         ui.label(
             egui::RichText::new(text.into().to_uppercase())
