@@ -1660,6 +1660,33 @@ impl App {
             if r {
                 action = Some((RelocKind::Passwords, true));
             }
+            let file = if self.path.is_file() {
+                format!(
+                    "{}: {} ({} {})",
+                    crate::lang::tr("Sessions file"),
+                    crate::lang::tr("found"),
+                    self.store.sessions.len(),
+                    crate::lang::tr("hosts")
+                )
+            } else {
+                format!(
+                    "{}: {}",
+                    crate::lang::tr("Sessions file"),
+                    crate::lang::tr("not found here yet; it is created on the first save")
+                )
+            };
+            note(ui, &file, !self.path.is_file());
+            if let Some(dir) = &self.moved_missing {
+                note(
+                    ui,
+                    &format!(
+                        "{} {}",
+                        crate::lang::tr("The folder chosen before was not found:"),
+                        dir.display()
+                    ),
+                    true,
+                );
+            }
             helper(
                 ui,
                 if env {

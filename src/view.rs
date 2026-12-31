@@ -136,7 +136,11 @@ pub fn paste(terminal: &Terminal, text: &str, plain: bool, delay_ms: u32) {
         let chunk = PASTE_CHUNK.load(std::sync::atomic::Ordering::Relaxed) as usize;
         // Automatic: a long text goes in small pieces with a short gap, so a
         // switch or router does not overflow its input buffer and lose characters.
-        let chunk = if chunk == 0 && text.len() > 2048 { 512 } else { chunk };
+        let chunk = if chunk == 0 && text.len() > 2048 {
+            512
+        } else {
+            chunk
+        };
         if delay_ms > 0 || chunk > 0 {
             terminal.send_paced(&text, delay_ms, chunk);
         } else {

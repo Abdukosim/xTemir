@@ -415,7 +415,11 @@ impl Terminal {
         for line in text.split_inclusive('\r') {
             let mut rest = line;
             while !rest.is_empty() {
-                let mut end = if chunk > 0 { chunk.min(rest.len()) } else { rest.len() };
+                let mut end = if chunk > 0 {
+                    chunk.min(rest.len())
+                } else {
+                    rest.len()
+                };
                 while !rest.is_char_boundary(end) {
                     end += 1;
                 }
