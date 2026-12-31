@@ -136,6 +136,17 @@ pub const SCHEMES: &[Scheme] = &[
         ],
     ),
     scheme(
+        "Gruvbox Dark",
+        0x282828,
+        0xebdbb2,
+        0xfabd2f,
+        0x504945,
+        [
+            0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
+            0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
+        ],
+    ),
+    scheme(
         "Green on Black",
         0x000000,
         0x33ff66,
@@ -304,6 +315,7 @@ pub const THEMES: &[(&str, &str)] = &[
     ("midnight", "Midnight"),
     ("nord", "Nord / Slate"),
     ("lime_dark", "Lime Dark"),
+    ("gruvbox_dark", "Gruvbox Dark"),
     ("custom", "Custom"),
 ];
 
@@ -510,6 +522,20 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x0b, 0x12, 0x04),
             button_hover: c(0x16, 0x22, 0x06),
             accent: c(0xcc, 0xff, 0x00),
+        },
+        // Gruvbox Dark: #282828 background, yellow #fabd2f accent.
+        "gruvbox_dark" => Palette {
+            dark: true,
+            panel: c(0x28, 0x28, 0x28),
+            window: c(0x3c, 0x38, 0x36),
+            sunken: c(0x1d, 0x20, 0x21),
+            faint: c(0x32, 0x30, 0x2f),
+            text: c(0xeb, 0xdb, 0xb2),
+            weak_text: c(0xa8, 0x99, 0x84),
+            line: c(0x50, 0x49, 0x45),
+            button: c(0x3c, 0x38, 0x36),
+            button_hover: c(0x50, 0x49, 0x45),
+            accent: c(0xfa, 0xbd, 0x2f),
         },
         "custom" => {
             let accent = parse_hex(&custom.accent).unwrap_or(c(0x3d, 0xae, 0xe9));
@@ -1002,6 +1028,25 @@ mod tests {
         let p = palette("lime_dark", &CustomColors::default());
         assert!(p.dark);
         assert_eq!(p.accent, Color32::from_rgb(0xcc, 0xff, 0x00));
+    }
+
+    #[test]
+    fn gruvbox_dark_is_a_selectable_dark_theme() {
+        assert_eq!(known_theme("gruvbox_dark"), "gruvbox_dark");
+        assert!(THEMES.iter().any(|(k, _)| *k == "gruvbox_dark"));
+        let p = palette("gruvbox_dark", &CustomColors::default());
+        assert!(p.dark);
+        assert_eq!(p.panel, Color32::from_rgb(0x28, 0x28, 0x28));
+        assert_eq!(p.accent, Color32::from_rgb(0xfa, 0xbd, 0x2f));
+    }
+
+    #[test]
+    fn gruvbox_dark_terminal_scheme_has_16_ansi_colours() {
+        let s = find("Gruvbox Dark");
+        assert_eq!(s.name, "Gruvbox Dark");
+        assert_eq!(s.ansi.len(), 16);
+        assert_eq!(s.ansi[14], 0x8ec07c);
+        assert_eq!(s.ansi[11], 0xfabd2f);
     }
 
     #[test]
