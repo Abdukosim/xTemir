@@ -278,7 +278,7 @@ mod tests {
         let (from, to) = (Path::new("/old"), Path::new("/new"));
         assert_eq!(
             rebase("/old/passwords.kdbx", from, to).unwrap(),
-            "/new/passwords.kdbx"
+            Path::new("/new").join("passwords.kdbx").display().to_string()
         );
         assert_eq!(rebase("/elsewhere/p.kdbx", from, to), None);
     }
