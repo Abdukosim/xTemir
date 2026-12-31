@@ -599,7 +599,9 @@ pub struct Settings {
     pub scheme: String,
     /// Size of the tabs: 1.0 is the usual size, set in Options > Tabs and panels.
     pub tab_size: f32,
-    /// Text beside the toolbar icons.
+    /// Text beside the toolbar icons. Stored under a new key so that the old
+    /// icon-only default does not carry over to existing settings.
+    #[serde(rename = "toolbar_text")]
     pub toolbar_labels: bool,
     /// Toolbar icons from the picked icon style instead of thin outlines.
     pub toolbar_own_icons: bool,
@@ -797,7 +799,7 @@ impl Default for Settings {
             font_size: 14.0,
             scheme: "xTemir".into(),
             tab_size: 1.0,
-            toolbar_labels: false,
+            toolbar_labels: true,
             toolbar_own_icons: true,
             tab_icons: true,
             tabbar: Default::default(),
