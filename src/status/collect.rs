@@ -556,6 +556,9 @@ fn no_data_message(os: Option<&str>) -> String {
     )
 }
 
+/// Shown when a gateway did not run the status loop.
+pub const GATEWAY_NO_EXEC: &str = "The gateway did not give a command channel to the server, so the status cannot be read through it.";
+
 // ---- the SSH reader --------------------------------------------------------
 
 /// A running reader: dropping it stops it.
@@ -565,6 +568,8 @@ pub struct Collector {
     child: Arc<Mutex<Option<Child>>>,
     /// What it was started with; a different key means start again.
     pub key: String,
+    /// The connection goes through a gateway: failures say so.
+    pub gateway: bool,
     _offer: Option<Offer>,
 }
 
@@ -585,6 +590,7 @@ impl Collector {
             stop: Arc::new(AtomicBool::new(false)),
             child: Arc::new(Mutex::new(None)),
             key,
+            gateway: false,
             _offer: offer,
         }
     }
@@ -661,6 +667,7 @@ impl Collector {
             let _ = w.flush();
         }
         let err_shared = shared.clone();
+        let gateway = self.gateway;
         if let Some(stderr) = stderr {
             std::thread::spawn(move || {
                 let mut msg = String::new();
@@ -672,7 +679,12 @@ impl Collector {
                 }
                 if !msg.is_empty() {
                     let mut s = lock(&err_shared);
-                    s.error = Some(msg.trim().to_string());
+                    let msg = msg.trim().to_string();
+                    s.error = Some(if gateway {
+                        format!("{} {msg}", crate::lang::tr("Gateway:"))
+                    } else {
+                        msg
+                    });
                 }
             });
         }
@@ -698,7 +710,11 @@ impl Collector {
                             lock(&shared).error = Some(unsupported_message(sys));
                         } else if snap.mem.is_none() && snap.load.is_none() && snap.uptime.is_none()
                         {
-                            lock(&shared).error = Some(no_data_message(snap.os.as_deref()));
+                            lock(&shared).error = Some(if gateway {
+                                crate::lang::tr(GATEWAY_NO_EXEC)
+                            } else {
+                                no_data_message(snap.os.as_deref())
+                            });
                         } else {
                             publish(&shared, snap, keep);
                         }
@@ -709,6 +725,12 @@ impl Collector {
                 }
             }
             if !stop.load(Ordering::Relaxed) {
+                let mut s = lock(&shared);
+                if gateway && s.snap.is_none() && s.error.is_none() {
+                    // The gateway showed its menu or closed: no exec channel.
+                    s.error = Some(crate::lang::tr(GATEWAY_NO_EXEC));
+                }
+                drop(s);
                 lock(&shared).ended = true;
                 ctx.request_repaint();
             }
