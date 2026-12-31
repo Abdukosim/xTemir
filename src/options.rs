@@ -16,7 +16,7 @@ use crate::vault::Vault;
 
 mod extra;
 mod servers;
-mod widgets;
+pub(crate) mod widgets;
 use widgets::{
     card_begin, card_end, helper, path_field, primary, row, seg, seg_group, slider, switch,
 };

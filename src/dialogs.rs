@@ -214,11 +214,6 @@ fn page_glyph(painter: &egui::Painter, r: egui::Rect, kind: u8) {
 
 /// The glyph kind and color of each page of the session dialog.
 fn page_look(page: u8) -> (u8, egui::Color32) {
-    if crate::menu::accent() != crate::menu::SKY {
-        // Lime Dark: one colour for every page.
-        let kind = match page { 0 => 0, 4 => 1, 5 => 2, 3 => 3, 1 => 4, _ => 5 };
-        return (kind, egui::Color32::from_rgb(0x4a, 0x66, 0x00));
-    }
     match page {
         0 => (0, egui::Color32::from_rgb(0x2f, 0x6f, 0xd6)),
         4 => (1, egui::Color32::from_rgb(0xd9, 0x9a, 0x2b)),
@@ -870,7 +865,7 @@ let (ssh, serial, local) =
                                 }
                             }
                             if draft.is_ssh() {
-                                crate::menu::check(ui,
+                                crate::options::widgets::switch(ui,
                                     &mut draft.totp,
                                     crate::lang::tr("2FA: answer a one-time code prompt (TOTP)"),
                                 )
@@ -919,7 +914,7 @@ let (ssh, serial, local) =
                                 ));
                             }
                             if draft.is_ssh() || draft.is_serial() {
-                                crate::menu::check(ui,
+                                crate::options::widgets::switch(ui,
                                     &mut draft.anti_idle,
                                     crate::lang::tr("Anti-idle: send a character now and then"),
                                 )
@@ -929,7 +924,7 @@ let (ssh, serial, local) =
                                      Options > Connection. Your organisation's rules may forbid it."),
                                 );
                             }
-                            crate::menu::check(
+                            crate::options::widgets::switch(
                                 ui,
                                 &mut draft.x11,
                                 crate::lang::tr("Forward X11 (run graphical programs through X.Org)"),
@@ -939,7 +934,7 @@ let (ssh, serial, local) =
                                  install VcXsrv or X410 and start it first."),
                             );
                             ui.add_enabled_ui(draft.x11, |ui| {
-                                crate::menu::check(
+                                crate::options::widgets::switch(
                                     ui,
                                     &mut draft.x11_trusted,
                                     "Trusted forwarding (ssh -Y)",
@@ -1208,7 +1203,7 @@ let (ssh, serial, local) =
                                         for (label, line) in crate::ssh::PRESETS {
                                             let mut on =
                                                 crate::ssh::has_line(&draft.ssh_options, line);
-                                            if crate::menu::check(ui, &mut on, label).changed() {
+                                            if crate::options::widgets::switch(ui, &mut on, label).changed() {
                                                 crate::ssh::set_line(
                                                     &mut draft.ssh_options,
                                                     line,
@@ -2055,7 +2050,7 @@ let (ssh, serial, local) =
                                     ui.end_row();
                                 }
                             });
-                        crate::menu::check(ui,
+                        crate::options::widgets::switch(ui,
                             clear_user,
                             crate::lang::tr("Use the user name of the entry (empty the session's)"),
                         );
