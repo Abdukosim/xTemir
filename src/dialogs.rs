@@ -162,9 +162,9 @@ fn field_label(ui: &mut egui::Ui, text: &str) {
 }
 
 /// The little drawing on a colored square of the page list.
-fn page_glyph(painter: &egui::Painter, r: egui::Rect, kind: u8) {
+fn page_glyph(painter: &egui::Painter, r: egui::Rect, kind: u8, color: egui::Color32) {
     let c = r.center();
-    let w = egui::Stroke::new(1.5, egui::Color32::WHITE);
+    let w = egui::Stroke::new(1.5, color);
     match kind {
         0 => {
             painter.circle_stroke(c, 5.0, w);
@@ -212,26 +212,25 @@ fn page_glyph(painter: &egui::Painter, r: egui::Rect, kind: u8) {
     }
 }
 
-/// The glyph kind and color of each page of the session dialog.
-fn page_look(page: u8) -> (u8, egui::Color32) {
+/// The glyph kind of each page of the session dialog.
+fn page_look(page: u8) -> u8 {
     match page {
-        0 => (0, egui::Color32::from_rgb(0x2f, 0x6f, 0xd6)),
-        4 => (1, egui::Color32::from_rgb(0xd9, 0x9a, 0x2b)),
-        5 => (2, egui::Color32::from_rgb(0xc1, 0x4a, 0x55)),
-        3 => (3, egui::Color32::from_rgb(0x3f, 0x9d, 0x6a)),
-        1 => (4, egui::Color32::from_rgb(0x2f, 0x8f, 0xa8)),
-        _ => (5, egui::Color32::from_rgb(0x8a, 0x8f, 0x9c)),
+        0 => 0,
+        4 => 1,
+        5 => 2,
+        3 => 3,
+        1 => 4,
+        _ => 5,
     }
 }
 
-fn square(ui: &egui::Ui, center: egui::Pos2, page: u8) {
-    let (kind, color) = page_look(page);
+/// A plain line icon in one color, like the left list of Options (no colored badge).
+fn square(ui: &egui::Ui, center: egui::Pos2, page: u8, color: egui::Color32) {
     let r = egui::Rect::from_center_size(center, egui::vec2(20.0, 20.0));
-    ui.painter().rect_filled(r, 5.0, color);
-    page_glyph(ui.painter(), r, kind);
+    page_glyph(ui.painter(), r, page_look(page), color);
 }
 
-/// One row of the page list of the session dialog: a colored square and the name.
+/// One row of the page list of the session dialog: a line icon and the name.
 fn page_item(ui: &mut egui::Ui, selected: bool, page: u8, text: &str) -> egui::Response {
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
@@ -249,7 +248,12 @@ fn page_item(ui: &mut egui::Ui, selected: bool, page: u8, text: &str) -> egui::R
         ui.painter()
             .rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
     }
-    square(ui, rect.left_center() + egui::vec2(18.0, 0.0), page);
+    square(
+        ui,
+        rect.left_center() + egui::vec2(18.0, 0.0),
+        page,
+        if selected { accent } else { ui.visuals().weak_text_color() },
+    );
     let color = if selected {
         ui.visuals().strong_text_color()
     } else {
@@ -270,7 +274,7 @@ fn section_head(ui: &mut egui::Ui, page: u8, title: &str) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-        square(ui, rect.center(), page);
+        square(ui, rect.center(), page, crate::menu::accent());
         ui.label(egui::RichText::new(crate::lang::tr(title)).strong());
     });
     ui.add_space(2.0);
