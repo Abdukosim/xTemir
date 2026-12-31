@@ -79,6 +79,23 @@ pub enum Menu {
 static CONFIRM_ALL_PASTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Every paste into the terminals drawn next asks first (hosts marked as production).
+static PASTE_BRACKETED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static PASTE_NORMALIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static PASTE_CONFIRM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static COPY_ON_SELECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The Copy & Paste options of the settings.
+pub fn set_copy_paste(s: &crate::settings::Settings) {
+    use std::sync::atomic::Ordering::Relaxed;
+    PASTE_CHUNK.store(s.paste_chunk, Relaxed);
+    PASTE_BRACKETED.store(s.bracketed_paste, Relaxed);
+    PASTE_NORMALIZE.store(s.paste_normalize_newlines, Relaxed);
+    PASTE_CONFIRM.store(s.paste_confirm_multiline, Relaxed);
+    COPY_ON_SELECT.store(s.copy_on_select, Relaxed);
+}
+
+static PASTE_CHUNK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 pub fn set_confirm_all_paste(on: bool) {
     CONFIRM_ALL_PASTE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
@@ -91,12 +108,22 @@ pub struct Output {
     pub clicked: bool,
 }
 
-/// `plain`: no paste markers (the shell does not highlight the text) and the
-/// last line break is left out, so one Enter runs what was pasted.
+/// A program that asked for bracketed paste (vim, nano, zsh) always gets the
+/// markers, so it does not auto-indent or run each line. `plain`: for the rest
+/// the last line break is left out, so one Enter runs what was pasted.
 pub fn paste(terminal: &Terminal, text: &str, plain: bool, delay_ms: u32) {
-    let bracketed = !plain && terminal.screen().mode().contains(TermMode::BRACKETED_PASTE);
-    let text = text.replace("\r\n", "\r").replace('\n', "\r");
-    let text = if plain {
+    use std::sync::atomic::Ordering::Relaxed;
+    let bracketed = match PASTE_BRACKETED.load(Relaxed) {
+        1 => true,
+        2 => false,
+        _ => terminal.screen().mode().contains(TermMode::BRACKETED_PASTE),
+    };
+    let text = if PASTE_NORMALIZE.load(Relaxed) {
+        text.replace("\r\n", "\r").replace('\n', "\r")
+    } else {
+        text.to_string()
+    };
+    let text = if plain && !bracketed {
         text.trim_end_matches('\r').to_string()
     } else {
         text
@@ -105,11 +132,16 @@ pub fn paste(terminal: &Terminal, text: &str, plain: bool, delay_ms: u32) {
         // An embedded end marker must not break out of the paste.
         let text = text.replace('\x1b', "");
         terminal.send(format!("\x1b[200~{text}\x1b[201~"));
-    } else if delay_ms > 0 && text.contains('\r') {
-        // One line at a time, for devices that drop what comes too fast.
-        terminal.send_slowly(&text, delay_ms);
     } else {
-        terminal.send(text);
+        let chunk = PASTE_CHUNK.load(std::sync::atomic::Ordering::Relaxed) as usize;
+        // Automatic: a long text goes in small pieces with a short gap, so a
+        // switch or router does not overflow its input buffer and lose characters.
+        let chunk = if chunk == 0 && text.len() > 2048 { 512 } else { chunk };
+        if delay_ms > 0 || chunk > 0 {
+            terminal.send_paced(&text, delay_ms, chunk);
+        } else {
+            terminal.send(text);
+        }
     }
     terminal.screen().scroll_display(Scroll::Bottom);
 }
@@ -341,7 +373,8 @@ pub fn show(
                 term.selection = None;
             }
         }
-        if (response.drag_stopped() || response.double_clicked() || response.triple_clicked())
+        if COPY_ON_SELECT.load(std::sync::atomic::Ordering::Relaxed)
+            && (response.drag_stopped() || response.double_clicked() || response.triple_clicked())
             && let Some(text) = term.selection_to_string().filter(|t| !t.is_empty())
         {
             ui.ctx().copy_text(text);
@@ -408,7 +441,8 @@ pub fn show(
                     if modifiers.ctrl && !modifiers.shift {
                         // Plain Ctrl+V belongs to the remote program.
                         typed.push(22);
-                    } else if text.trim_end().contains('\n')
+                    } else if (PASTE_CONFIRM.load(std::sync::atomic::Ordering::Relaxed)
+                        && text.trim_end().contains('\n'))
                         || CONFIRM_ALL_PASTE.load(std::sync::atomic::Ordering::Relaxed)
                     {
                         output.confirm_paste = Some(text);
