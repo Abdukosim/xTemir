@@ -379,6 +379,12 @@ fn confirm_card(ui: &mut egui::Ui, title: &str, body: &str, ok_label: &str) -> O
 impl App {
     pub fn dialogs(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.dialog.take() else {
+            // No dialog open: forget any revealed password.
+            ctx.data_mut(|d| {
+                d.remove_temp::<(String, crate::reveal::Reveal)>(egui::Id::new(
+                    "xtemir reveal draft password",
+                ))
+            });
             return;
         };
         let mut keep = true;
@@ -2656,8 +2662,14 @@ let (ssh, serial, local) =
                 } else {
                     "leave empty to keep it"
                 };
-                let show = ui.id().with("show password");
-                let mut visible = ui.data(|d| d.get_temp::<bool>(show)).unwrap_or(false);
+                // Per field and per entry: another entry, Save, Cancel or 15 s hide it.
+                let show = egui::Id::new("xtemir reveal draft password");
+                let mut state = ui
+                    .data(|d| d.get_temp::<(String, crate::reveal::Reveal)>(show))
+                    .filter(|(entry, _)| *entry == draft.keepass_entry)
+                    .map(|(_, r)| r)
+                    .unwrap_or_default();
+                let mut visible = state.on(ui.ctx());
                 ui.horizontal(|ui| {
                     ui.add_enabled(
                         writable,
@@ -2671,10 +2683,11 @@ let (ssh, serial, local) =
                         .on_hover_text(crate::lang::tr("Show password"))
                         .clicked()
                     {
-                        visible = !visible;
+                        state.toggle();
+                        visible = state.on(ui.ctx());
                     }
                 });
-                ui.data_mut(|d| d.insert_temp(show, visible));
+                ui.data_mut(|d| d.insert_temp(show, (draft.keepass_entry.clone(), state)));
                 ui.end_row();
                 if visible
                     && !draft.keepass_entry.is_empty()
