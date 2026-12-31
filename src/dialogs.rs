@@ -252,7 +252,11 @@ fn page_item(ui: &mut egui::Ui, selected: bool, page: u8, text: &str) -> egui::R
         ui,
         rect.left_center() + egui::vec2(18.0, 0.0),
         page,
-        if selected { accent } else { ui.visuals().weak_text_color() },
+        if selected {
+            accent
+        } else {
+            ui.visuals().weak_text_color()
+        },
     );
     let color = if selected {
         ui.visuals().strong_text_color()
@@ -2316,6 +2320,7 @@ let (ssh, serial, local) =
             &url,
             password,
             &tag,
+            &self.settings.keepass_group,
         )?;
         Ok(())
     }

@@ -14,8 +14,13 @@ use keepass::db::{EntryId, GroupRef};
 use keepass::{Database, DatabaseKey, DatabaseVersion};
 use zeroize::Zeroizing;
 
-/// Group that receives the entries created by tabterm.
-const GROUP: &str = "tabterm";
+/// Group that receives the entries created by xTemir.
+pub const GROUP: &str = "xTemir";
+/// Group of the old name of the program. Its entries are still used and,
+/// when it exists and the new group does not, new entries go there too.
+pub const LEGACY_GROUP: &str = "tabterm";
+/// Tag of the old name; counts as the current tag.
+const LEGACY_TAG: &str = "tabterm";
 
 /// One entry, without its password.
 pub struct Found {
@@ -47,7 +52,11 @@ impl Found {
     }
 
     pub fn has_tag(&self, tag: &str) -> bool {
-        !tag.is_empty() && self.tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
+        !tag.is_empty()
+            && self.tags.iter().any(|t| {
+                t.eq_ignore_ascii_case(tag)
+                    || (tag.eq_ignore_ascii_case(GROUP) && t.eq_ignore_ascii_case(LEGACY_TAG))
+            })
     }
 
     /// Host and port the entry stands for: its URL, else its title.
@@ -122,6 +131,21 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     name.into()
+}
+
+/// The group that receives a new entry: the chosen one, else (automatic)
+/// `xTemir` if it exists, else the old `tabterm` if it exists, else `xTemir`.
+fn write_group(db: &Database, chosen: &str) -> String {
+    let chosen = chosen.trim();
+    if !chosen.is_empty() {
+        return chosen.to_string();
+    }
+    let root = db.root();
+    if root.group_by_name(GROUP).is_none() && root.group_by_name(LEGACY_GROUP).is_some() {
+        LEGACY_GROUP.to_string()
+    } else {
+        GROUP.to_string()
+    }
 }
 
 fn id_of(text: &str) -> Option<EntryId> {
@@ -276,6 +300,7 @@ impl KeePass {
         url: &str,
         password: &str,
         tag: &str,
+        group: &str,
     ) -> Result<String> {
         let (before, mut db) = self.writable_copy()?;
 
@@ -289,12 +314,13 @@ impl KeePass {
                 id
             }
             None => {
+                let name = write_group(&db, group);
                 let mut root = db.root_mut();
-                let group = match root.as_ref().group_by_name(GROUP).map(|g| g.id()) {
+                let group = match root.as_ref().group_by_name(&name).map(|g| g.id()) {
                     Some(id) => id,
                     None => {
                         let mut group = root.add_group();
-                        group.name = GROUP.into();
+                        group.name = name;
                         group.id()
                     }
                 };
@@ -311,6 +337,69 @@ impl KeePass {
             }
         };
         self.commit(before, db, id, Some(password))
+    }
+
+    /// Copies the entries of the old group (`tabterm`) into `target` (the new
+    /// group when empty). Nothing is moved or deleted, and an entry that the
+    /// target already has (same title, user and address) is skipped. The
+    /// previous file is kept as `.bak`. Returns (copied, skipped).
+    pub fn copy_legacy_group(&mut self, target: &str) -> Result<(usize, usize)> {
+        let target = if target.trim().is_empty() {
+            GROUP
+        } else {
+            target.trim()
+        };
+        if target == LEGACY_GROUP {
+            bail!("The target group is the old group itself.");
+        }
+        let (before, mut db) = self.writable_copy()?;
+        let Some(old) = db.root().group_by_name(LEGACY_GROUP).map(|g| g.id()) else {
+            return Ok((0, 0));
+        };
+        let key = |e: &keepass::db::EntryRef<'_>| {
+            (
+                e.get_title().unwrap_or_default().to_string(),
+                e.get_username().unwrap_or_default().to_string(),
+                e.get_url().unwrap_or_default().to_string(),
+            )
+        };
+        let target_id = match db.root().group_by_name(target).map(|g| g.id()) {
+            Some(id) => id,
+            None => {
+                let mut root = db.root_mut();
+                let mut group = root.add_group();
+                group.name = target.to_string();
+                group.id()
+            }
+        };
+        let have: Vec<_> = db
+            .group(target_id)
+            .context("group disappeared")?
+            .entries()
+            .map(|e| key(&e))
+            .collect();
+        let todo: Vec<_> = db
+            .group(old)
+            .context("group disappeared")?
+            .entries()
+            .filter(|e| !have.contains(&key(e)))
+            .map(|e| (e.fields.clone(), e.tags.clone(), e.override_url.clone()))
+            .collect();
+        let total = db.group(old).map_or(0, |g| g.entries().count());
+        let mut last = None;
+        for (fields, tags, override_url) in &todo {
+            let mut group = db.group_mut(target_id).context("group disappeared")?;
+            let mut entry = group.add_entry();
+            entry.fields = fields.clone();
+            entry.tags = tags.clone();
+            entry.override_url = override_url.clone();
+            last = Some(entry.id());
+        }
+        let Some(last) = last else {
+            return Ok((0, total));
+        };
+        self.commit(before, db, last, None)?;
+        Ok((todo.len(), total - todo.len()))
     }
 
     /// Adds or removes a tag on an entry, keeping its other tags.
@@ -457,7 +546,7 @@ mod tests {
     fn the_totp_secret_is_read_from_the_entry() {
         let dir = scratch("otp");
         let mut kp = KeePass::create(&dir.join("pw.kdbx"), "database pw").unwrap();
-        let id = kp.store("", "pam", "me", "", "pw", "").unwrap();
+        let id = kp.store("", "pam", "me", "", "pw", "", "").unwrap();
         assert!(kp.otp(&id).is_none());
         let uuid = id_of(&id).unwrap();
         kp.db
@@ -473,7 +562,7 @@ mod tests {
         let dir = scratch("otp import");
         let path = dir.join("pw.kdbx");
         let mut kp = KeePass::create(&path, "database pw").unwrap();
-        let id = kp.store("", "pam", "me", "", "pw", "").unwrap();
+        let id = kp.store("", "pam", "me", "", "pw", "", "").unwrap();
         let key = crate::totp::Import::parse(
             "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ&digits=8&period=60",
         )
@@ -493,9 +582,17 @@ mod tests {
         let path = dir.join("pw.kdbx");
         let mut kp = KeePass::create(&path, "database pw").unwrap();
         let a = kp
-            .store("", "web1", "root", "ssh://10.1.2.3:2200", "x", "tabterm")
+            .store(
+                "",
+                "web1",
+                "root",
+                "ssh://10.1.2.3:2200",
+                "x",
+                "tabterm",
+                "",
+            )
             .unwrap();
-        let b = kp.store("", "other", "u", "", "y", "").unwrap();
+        let b = kp.store("", "other", "u", "", "y", "", "").unwrap();
         kp.set_tag(&b, "work", true).unwrap();
         kp.set_tag(&b, "tabterm", true).unwrap();
         kp.set_tag(&a, "tabterm", false).unwrap();
@@ -539,10 +636,10 @@ mod tests {
         assert!(KeePass::open(&path, "wrong", "").is_err());
 
         let id = kp
-            .store("", "web1", "admin", "ssh://web1:22", "one ü", "")
+            .store("", "web1", "admin", "ssh://web1:22", "one ü", "", "")
             .unwrap();
         assert_eq!(kp.password(&id).unwrap().as_str(), "one ü");
-        let same = kp.store(&id, "web1", "admin", "", "two", "").unwrap();
+        let same = kp.store(&id, "web1", "admin", "", "two", "", "").unwrap();
         assert_eq!(same, id);
 
         let again = KeePass::open(&path, "database pw", "").unwrap();
@@ -565,7 +662,7 @@ mod tests {
                 "-a",
                 "Password",
                 path.to_str().unwrap(),
-                "tabterm/web1",
+                "xTemir/web1",
             ],
         ) {
             assert_eq!(shown.trim_end(), "two");
@@ -580,8 +677,8 @@ mod tests {
         let path = dir.join("pw.kdbx");
         let mut first = KeePass::create(&path, "pw").unwrap();
         let mut second = KeePass::open(&path, "pw", "").unwrap();
-        second.store("", "theirs", "", "", "a", "").unwrap();
-        first.store("", "ours", "", "", "b", "").unwrap();
+        second.store("", "theirs", "", "", "a", "", "").unwrap();
+        first.store("", "ours", "", "", "b", "", "").unwrap();
         let titles: Vec<String> = first.entries().into_iter().map(|f| f.title).collect();
         assert_eq!(titles, ["ours", "theirs"]);
         second.refresh().unwrap();
@@ -604,7 +701,7 @@ mod tests {
             let mut kp = KeePass::open(&path, "pw", keys).unwrap();
             assert!(!kp.writable());
             let before = fs::read(&path).unwrap();
-            assert!(kp.store("", "x", "", "", "y", "").is_err());
+            assert!(kp.store("", "x", "", "", "y", "", "").is_err());
             assert_eq!(fs::read(&path).unwrap(), before);
         }
         fs::remove_dir_all(dir).unwrap();
@@ -624,7 +721,7 @@ mod tests {
 
         let mut kp = KeePass::open(&path, "pw", keys).unwrap();
         assert!(kp.writable());
-        kp.store("", "ours", "u", "", "secret", "").unwrap();
+        kp.store("", "ours", "u", "", "secret", "", "").unwrap();
         if let Some(list) = keepassxc("pw", &["ls", "-q", "-R", "-k", keys, db]) {
             assert!(list.contains("ours"), "{list}");
         }
@@ -637,8 +734,89 @@ mod tests {
         let path = dir.join("pw.kdbx");
         let mut kp = KeePass::create(&path, "pw").unwrap();
         fs::write(&path, b"not a database").unwrap();
-        assert!(kp.store("", "x", "", "", "y", "").is_err());
+        assert!(kp.store("", "x", "", "", "y", "", "").is_err());
         assert_eq!(fs::read(&path).unwrap(), b"not a database");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn new_entries_follow_the_existing_group() {
+        let dir = scratch("legacy-group");
+        let path = dir.join("pw.kdbx");
+        let mut kp = KeePass::create(&path, "pw").unwrap();
+        // Only the old group exists: it keeps receiving entries.
+        kp.store("", "a", "u", "", "1", "", LEGACY_GROUP).unwrap();
+        let b = kp.store("", "b", "u", "", "2", "", "").unwrap();
+        let group_of =
+            |kp: &KeePass, id: &str| kp.entries().into_iter().find(|e| e.id == id).unwrap().group;
+        assert_eq!(group_of(&kp, &b), LEGACY_GROUP);
+        // A chosen group wins, and updating keeps the entry where it is.
+        let c = kp.store("", "c", "u", "", "3", "", "Work").unwrap();
+        assert_eq!(group_of(&kp, &c), "Work");
+        kp.store(&b, "b", "u", "", "22", "", "Work").unwrap();
+        assert_eq!(group_of(&kp, &b), LEGACY_GROUP);
+        assert_eq!(kp.password(&b).unwrap().as_str(), "22");
+        // Once the new group exists, automatic picks it.
+        let d = kp.store("", "d", "u", "", "4", "", GROUP).unwrap();
+        let e = kp.store("", "e", "u", "", "5", "", "").unwrap();
+        assert_eq!(group_of(&kp, &d), GROUP);
+        assert_eq!(group_of(&kp, &e), GROUP);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_old_tag_counts_as_the_current_one() {
+        let dir = scratch("legacy-tag");
+        let path = dir.join("pw.kdbx");
+        let mut kp = KeePass::create(&path, "pw").unwrap();
+        let id = kp.store("", "h", "u", "", "p", "tabterm", "").unwrap();
+        let found = kp.entries().into_iter().find(|e| e.id == id).unwrap();
+        assert!(found.has_tag("xTemir") && found.has_tag("tabterm"));
+        assert!(!found.has_tag("other"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_old_group_is_copied_not_moved() {
+        let dir = scratch("copy-group");
+        let path = dir.join("pw.kdbx");
+        let mut kp = KeePass::create(&path, "pw").unwrap();
+        let a = kp
+            .store(
+                "",
+                "kronpam",
+                "me",
+                "https://pam",
+                "secret",
+                "tabterm",
+                LEGACY_GROUP,
+            )
+            .unwrap();
+        let _ = a;
+        kp.store("", "web1", "root", "ssh://web1:22", "x", "", LEGACY_GROUP)
+            .unwrap();
+        kp.store("", "mine", "u", "", "y", "", "Other").unwrap();
+        assert_eq!(kp.copy_legacy_group("").unwrap(), (2, 0));
+        let entries = kp.entries();
+        assert_eq!(
+            entries.iter().filter(|e| e.group == LEGACY_GROUP).count(),
+            2
+        );
+        assert_eq!(entries.iter().filter(|e| e.group == GROUP).count(), 2);
+        // Passwords and tags came along.
+        let copy = entries
+            .iter()
+            .find(|e| e.group == GROUP && e.title == "kronpam")
+            .unwrap();
+        assert_eq!(kp.password(&copy.id).unwrap().as_str(), "secret");
+        assert!(copy.has_tag("tabterm"));
+        assert!(with_suffix(&path, ".bak").exists());
+        // Running it again creates no duplicates.
+        assert_eq!(kp.copy_legacy_group("").unwrap(), (0, 2));
+        assert_eq!(kp.entries().len(), 5);
+        // It survives reopening.
+        let again = KeePass::open(&path, "pw", "").unwrap();
+        assert_eq!(again.entries().len(), 5);
         fs::remove_dir_all(dir).unwrap();
     }
 }
