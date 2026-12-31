@@ -400,6 +400,8 @@ struct KeePassForm {
     password: Zeroizing<String>,
     repeat: Zeroizing<String>,
     error: String,
+    /// Result of copying the old group (Settings > KeePass).
+    legacy_note: String,
     filter: String,
     /// Entries page: the group chosen on the left (`None` = all).
     group: Option<String>,
@@ -2172,6 +2174,51 @@ impl App {
                 "Entries with this tag are suggested when you type in \"Enter host\". \
              New passwords saved by xTemir get it automatically.",
             ),
+        );
+        row(ui, &crate::lang::tr("KeePass group"), |ui| {
+            let group = ui.add(
+                egui::TextEdit::singleline(&mut self.settings.keepass_group)
+                    .desired_width(120.0)
+                    .hint_text(crate::lang::tr("auto")),
+            );
+            if group.lost_focus() {
+                self.settings.keepass_group = self.settings.keepass_group.trim().to_string();
+                self.save_settings();
+            }
+        });
+        helper(
+            ui,
+            crate::lang::tr(
+                "Group for new entries. Empty = automatic: \"xTemir\", or the old \
+             \"tabterm\" group when only that one exists. Existing entries are read from \
+             every group and stay where they are.",
+            ),
+        );
+        let can_copy = self.keepass.as_ref().is_some_and(|k| k.writable());
+        if ui
+            .add_enabled(
+                can_copy,
+                egui::Button::new(crate::lang::tr(
+                    "Copy entries of the old \"tabterm\" group to xTemir",
+                )),
+            )
+            .clicked()
+        {
+            let target = self.settings.keepass_group.clone();
+            form.legacy_note = match self.keepass.as_mut().map(|k| k.copy_legacy_group(&target)) {
+                Some(Ok((0, 0))) => "There is no \"tabterm\" group.".to_string(),
+                Some(Ok((copied, skipped))) => format!(
+                    "{copied} copied, {skipped} already there. Nothing was removed; \
+                     the previous file is kept as .bak."
+                ),
+                Some(Err(e)) => format!("{e:#}"),
+                None => "Unlock the database first.".to_string(),
+            };
+        }
+        note(
+            ui,
+            &form.legacy_note,
+            form.legacy_note.contains("rror") || form.legacy_note.contains("annot"),
         );
     }
 
@@ -5684,6 +5731,7 @@ impl App {
                 &url,
                 &form.password,
                 &tag,
+                &self.settings.keepass_group,
             ) {
                 Ok(id) => draft.keepass_entry = id,
                 Err(e) => {

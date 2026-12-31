@@ -2320,6 +2320,7 @@ let (ssh, serial, local) =
             &url,
             password,
             &tag,
+            &self.settings.keepass_group,
         )?;
         Ok(())
     }

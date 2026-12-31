@@ -716,6 +716,9 @@ pub struct Settings {
     pub pane_prefix: String,
     /// Tag given to passwords saved by xTemir and searched by "Enter host".
     pub keepass_tag: String,
+    /// Group of new KeePass entries; empty = automatic (`xTemir`, or the old
+    /// `tabterm` group when only that one exists).
+    pub keepass_group: String,
     /// Try the master password on the KeePass database too.
     pub master_opens_keepass: bool,
     /// SFTP and FTP copies skip files that are there already with the same size.
@@ -861,6 +864,7 @@ impl Default for Settings {
             local_shell: String::new(),
             pane_prefix: "ctrl+b".into(),
             keepass_tag: "xTemir".into(),
+            keepass_group: String::new(),
             master_opens_keepass: true,
             sftp_skip_identical: false,
             sftp_limit_kbps: 0,
