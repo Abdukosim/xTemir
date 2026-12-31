@@ -9,6 +9,62 @@ use serde::{Deserialize, Serialize};
 
 use crate::vault::{Envelope, Vault};
 
+/// Old algorithms for one host: follows the global option, or is forced on/off.
+/// An older file holds a plain `true`/`false`: `true` stays on, `false` follows
+/// the global option, as before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Legacy {
+    #[default]
+    Default,
+    On,
+    Off,
+}
+
+impl Legacy {
+    /// Whether the old algorithms are used, given the global option.
+    pub fn resolve(self, global: bool) -> bool {
+        match self {
+            Legacy::Default => global,
+            Legacy::On => true,
+            Legacy::Off => false,
+        }
+    }
+
+    pub fn is_on(self) -> bool {
+        self == Legacy::On
+    }
+}
+
+impl Serialize for Legacy {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Legacy::Default => s.serialize_bool(false),
+            Legacy::On => s.serialize_bool(true),
+            Legacy::Off => s.serialize_str("off"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Legacy {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Bool(bool),
+            Text(String),
+        }
+        Ok(match Raw::deserialize(d)? {
+            Raw::Bool(true) => Legacy::On,
+            Raw::Bool(false) => Legacy::Default,
+            Raw::Text(t) => match t.as_str() {
+                "on" | "true" => Legacy::On,
+                "off" => Legacy::Off,
+                _ => Legacy::Default,
+            },
+        })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Session {
@@ -21,7 +77,9 @@ pub struct Session {
     pub identity_file: String,
     pub jump_host: String,
     /// Allow old algorithms for old switches and appliances.
-    pub legacy_algorithms: bool,
+    pub legacy_algorithms: Legacy,
+    /// The same for the file transfer (SFTP) of this host.
+    pub legacy_sftp: Legacy,
     /// Per-host lists for the legacy mode, appended with `+` (empty = built-in list).
     pub legacy_kex: String,
     pub legacy_hostkeys: String,
@@ -251,7 +309,8 @@ impl Default for Session {
             user: String::new(),
             identity_file: String::new(),
             jump_host: String::new(),
-            legacy_algorithms: false,
+            legacy_algorithms: Legacy::Default,
+            legacy_sftp: Legacy::Default,
             legacy_kex: String::new(),
             legacy_hostkeys: String::new(),
             legacy_ciphers: String::new(),
@@ -812,5 +871,23 @@ pub fn tag_look(tag: &str, tab: bool) -> TagLook {
         fill: own_fill.or_else(|| if tab { parse_hex(&def.bg) } else { None }),
         opacity: (opacity as f32 / 100.0).clamp(0.1, 1.0),
         font: font.clamp(6, 24) as f32,
+    }
+}
+
+#[cfg(test)]
+mod legacy_tests {
+    use super::*;
+
+    #[test]
+    fn old_bool_values_migrate() {
+        let s: Session = serde_json::from_str(r#"{"legacy_algorithms":true}"#).unwrap();
+        assert_eq!(s.legacy_algorithms, Legacy::On);
+        assert_eq!(s.legacy_sftp, Legacy::Default);
+        let s: Session = serde_json::from_str(r#"{"legacy_algorithms":false}"#).unwrap();
+        assert_eq!(s.legacy_algorithms, Legacy::Default);
+        let s: Session = serde_json::from_str(r#"{"legacy_sftp":"off"}"#).unwrap();
+        assert!(!s.legacy_sftp.resolve(true));
+        let back: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.legacy_sftp, Legacy::Off);
     }
 }
