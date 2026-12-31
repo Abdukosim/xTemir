@@ -125,6 +125,17 @@ pub const SCHEMES: &[Scheme] = &[
         ],
     ),
     scheme(
+        "Lime Dark",
+        0x0b0d0b,
+        0xe4e9df,
+        0xc6ff3d,
+        0x2a3a14,
+        [
+            0x161a16, 0xff6b5e, 0xa6e22e, 0xe6d84a, 0x6ab0f3, 0xc792ea, 0x4fd6b8, 0xc9d1c3,
+            0x4a524a, 0xff8a7e, 0xc6ff3d, 0xf5ea6a, 0x8cc8ff, 0xdcaaff, 0x7ff0d4, 0xf4f8ef,
+        ],
+    ),
+    scheme(
         "Green on Black",
         0x000000,
         0x33ff66,
@@ -292,6 +303,7 @@ pub const THEMES: &[(&str, &str)] = &[
     ("refined_nord", "Nord (refined)"),
     ("midnight", "Midnight"),
     ("nord", "Nord / Slate"),
+    ("lime_dark", "Lime Dark"),
     ("custom", "Custom"),
 ];
 
@@ -484,6 +496,20 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x3b, 0x42, 0x52),
             button_hover: c(0x43, 0x4c, 0x5e),
             accent: c(0x88, 0xc0, 0xd0),
+        },
+        // Near-black green-tinted cards with a bright lime accent.
+        "lime_dark" => Palette {
+            dark: true,
+            panel: c(0x12, 0x15, 0x12),
+            window: c(0x0b, 0x0d, 0x0b),
+            sunken: c(0x08, 0x0a, 0x08),
+            faint: c(0x0f, 0x12, 0x0f),
+            text: c(0xec, 0xf0, 0xe8),
+            weak_text: c(0x8a, 0x93, 0x86),
+            line: c(0x23, 0x29, 0x22),
+            button: c(0x18, 0x1c, 0x18),
+            button_hover: c(0x22, 0x28, 0x21),
+            accent: c(0xc6, 0xff, 0x3d),
         },
         "custom" => {
             let accent = parse_hex(&custom.accent).unwrap_or(c(0x3d, 0xae, 0xe9));
@@ -958,6 +984,14 @@ mod tests {
                 assert!(c.r() < 0xfa || c.g() < 0xfa || c.b() < 0xfa, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn lime_dark_is_a_selectable_dark_theme() {
+        assert_eq!(known_theme("lime_dark"), "lime_dark");
+        let p = palette("lime_dark", &CustomColors::default());
+        assert!(p.dark);
+        assert_eq!(p.accent, Color32::from_rgb(0xc6, 0xff, 0x3d));
     }
 
     #[test]
