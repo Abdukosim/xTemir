@@ -3355,9 +3355,14 @@ impl App {
         page_title(ui, &crate::lang::tr("Snippets"));
         ui.label(crate::lang::tr(
             "Commands you use often. Pick one in the Snippets menu to type it into the \
-             active terminal. Write a name like Linux/Disk usage to put it in a submenu. \
+             active terminal. Use {host} {user} {port} {name} for the host's values. Write a name like Linux/Disk usage to put it in a submenu. \
              They are saved as plain text: do not put passwords here.",
         ));
+        if !self.settings.snippets_open
+            && crate::ui::secondary(ui, crate::lang::tr("Open the Snippets panel")).clicked()
+        {
+            self.settings.snippets_open = true;
+        }
         ui.add_space(6.0);
         let sel_id = ui.make_persistent_id("snippet selected");
         let snippets = &mut self.settings.snippets;
@@ -3463,6 +3468,45 @@ impl App {
                     ui,
                     &mut snippet.enter,
                     crate::lang::tr("Press Enter after the text"),
+                );
+                switch(
+                    ui,
+                    &mut snippet.confirm,
+                    crate::lang::tr("Ask before sending"),
+                );
+                use crate::settings::SnippetScope as Sc;
+                let mut kind: u8 = match snippet.scope {
+                    Sc::Global => 0,
+                    Sc::Group(_) => 1,
+                    Sc::Tag(_) => 2,
+                };
+                ui.label(crate::lang::tr("Scope"));
+                seg_group(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        seg(ui, &mut kind, 0, crate::lang::tr("Global (all hosts)"));
+                        seg(ui, &mut kind, 1, crate::lang::tr("Group"));
+                        seg(ui, &mut kind, 2, crate::lang::tr("Tag"));
+                    });
+                });
+                let mut value = match &snippet.scope {
+                    Sc::Global => String::new(),
+                    Sc::Group(v) | Sc::Tag(v) => v.clone(),
+                };
+                if kind != 0 {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut value)
+                            .hint_text(if kind == 1 { "Group, e.g. Prod/Web" } else { "Tag, e.g. PROD" })
+                            .desired_width(f32::INFINITY),
+                    );
+                }
+                snippet.scope = match kind {
+                    1 => Sc::Group(value),
+                    2 => Sc::Tag(value),
+                    _ => Sc::Global,
+                };
+                helper(
+                    ui,
+                    "Snippets of one host are edited in the Snippets panel under the terminal.".to_string(),
                 );
                 let lines = snippet.text.lines().count();
                 helper(
