@@ -817,11 +817,30 @@ let (ssh, serial, local) =
                             ui.add_space(8.0);
                             ui.separator();
                             crate::menu::title(ui, crate::lang::tr("Options"));
-                            crate::menu::check(ui,
-                                &mut draft.legacy_algorithms,
-                                crate::lang::tr("Allow legacy algorithms (old switches, less secure)"),
-                            );
-                            if draft.legacy_algorithms {
+                            for (salt, label, field) in [
+                                ("legacy ssh", "Old algorithms for SSH (old switches, less secure)", &mut draft.legacy_algorithms),
+                                ("legacy sftp", "Old algorithms for SFTP (old switches, less secure)", &mut draft.legacy_sftp),
+                            ] {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized([110.0, 18.0], egui::Label::new(crate::lang::tr(label)));
+                                    egui::ComboBox::from_id_salt(salt)
+                                        .selected_text(crate::lang::tr(match field {
+                                            crate::config::Legacy::Default => "Default (Options)",
+                                            crate::config::Legacy::On => "On",
+                                            crate::config::Legacy::Off => "Off",
+                                        }))
+                                        .show_ui(ui, |ui| {
+                                            for (v, n) in [
+                                                (crate::config::Legacy::Default, "Default (Options)"),
+                                                (crate::config::Legacy::On, "On"),
+                                                (crate::config::Legacy::Off, "Off"),
+                                            ] {
+                                                ui.selectable_value(field, v, crate::lang::tr(n));
+                                            }
+                                        });
+                                });
+                            }
+                            if draft.legacy_algorithms.is_on() || draft.legacy_sftp.is_on() {
                                 ui.colored_label(
                                     egui::Color32::from_rgb(0xf5, 0xa6, 0x23),
                                     format!("⚠ {}", crate::lang::tr(

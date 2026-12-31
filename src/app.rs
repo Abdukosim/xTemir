@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, Key, Modifiers, Sense, ViewportCommand};
 use zeroize::Zeroizing;
 
-use crate::config::{Loaded, Session, Store, TabStyle};
+use crate::config::{Legacy, Loaded, Session, Store, TabStyle};
 use crate::dialogs::Dialog;
 use crate::fonts::SystemFonts;
 use crate::keybind;
@@ -1562,10 +1562,16 @@ impl App {
         if session.user.trim().is_empty() && !self.settings.default_user.trim().is_empty() {
             session.user = self.settings.default_user.trim().to_string();
         }
-        session.legacy_algorithms |= self.settings.legacy_ssh;
+        // Per host choice (Default / On / Off) over the global option; SSH and
+        // SFTP are separate. After this both hold On or Off.
+        let legacy_ssh = session.legacy_algorithms.resolve(self.settings.legacy_ssh);
+        let legacy_sftp = session.legacy_sftp.resolve(self.settings.legacy_ssh);
+        session.legacy_algorithms = if legacy_ssh { Legacy::On } else { Legacy::Off };
+        session.legacy_sftp = if legacy_sftp { Legacy::On } else { Legacy::Off };
+        let legacy_any = legacy_ssh || legacy_sftp;
         session.keepalive = self.settings.keepalive;
         if session.cipher.is_empty()
-            && !session.legacy_algorithms
+            && !legacy_any
             && !session.ssh_options.to_lowercase().contains("ciphers")
             && let Some(list) = self.settings.cipher_preference()
         {
@@ -1581,7 +1587,7 @@ impl App {
         ] {
             // A legacy host takes its own lists first: ssh keeps the first value.
             let legacy_host =
-                session.legacy_algorithms && matches!(name, "KexAlgorithms" | "HostKeyAlgorithms");
+                legacy_any && matches!(name, "KexAlgorithms" | "HostKeyAlgorithms");
             if let Some(list) = list
                 && !legacy_host
                 && !session
@@ -2655,7 +2661,7 @@ impl App {
                     .content
                     .terminal()
                     .and_then(|t| ssh::negotiation_failure(&t.connection_log()));
-                tab.session.legacy_algorithms = true;
+                tab.session.legacy_algorithms = Legacy::On;
                 if let Some((option, names)) = failure {
                     let list = ssh::usable_offer(option, &names);
                     match option {
@@ -2672,7 +2678,7 @@ impl App {
                     .iter_mut()
                     .find(|x| x.name == s.name && x.folder == s.folder)
                 {
-                    stored.legacy_algorithms = true;
+                    stored.legacy_algorithms = Legacy::On;
                     stored.legacy_kex = s.legacy_kex;
                     stored.legacy_hostkeys = s.legacy_hostkeys;
                     stored.legacy_ciphers = s.legacy_ciphers;
@@ -4696,7 +4702,7 @@ impl App {
                 ui.separator();
                 ui.label(&s.folder);
             }
-            if s.legacy_algorithms || self.settings.legacy_ssh {
+            if s.legacy_algorithms.resolve(self.settings.legacy_ssh) {
                 ui.separator();
                 ui.label(crate::lang::tr("legacy algorithms"));
             }
@@ -5319,7 +5325,7 @@ impl App {
             let (mut now, mut stop, mut again, mut log) = (false, false, false, false);
             let mut cipher_pick = None;
             let mut allow_legacy = false;
-            let legacy_hint = if tab.session.is_ssh() && !tab.session.legacy_algorithms {
+            let legacy_hint = if tab.session.is_ssh() && !tab.session.legacy_algorithms.is_on() {
                 tab.content
                     .terminal()
                     .and_then(|t| ssh::negotiation_failure(&t.connection_log()))

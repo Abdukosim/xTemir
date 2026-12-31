@@ -342,7 +342,7 @@ pub fn args(session: &Session) -> Result<Vec<String>> {
     }
     if let Some(list) = cipher_list(&session.cipher)
         && !session.ssh_options.to_lowercase().contains("ciphers")
-        && !(session.legacy_algorithms && !session.legacy_ciphers.trim().is_empty())
+        && !(session.legacy_algorithms.is_on() && !session.legacy_ciphers.trim().is_empty())
     {
         args.extend(["-o".into(), format!("Ciphers={list}")]);
     }
@@ -354,7 +354,7 @@ pub fn args(session: &Session) -> Result<Vec<String>> {
             "ServerAliveCountMax=4".into(),
         ]);
     }
-    if session.legacy_algorithms {
+    if session.legacy_algorithms.is_on() {
         // `+` appends to the defaults, modern algorithms stay preferred.
         for (option, kind, names) in LEGACY {
             let custom = legacy_override(session, option);
@@ -498,6 +498,8 @@ pub fn sftp_args(session: &Session) -> Result<Vec<String>> {
     let plain = Session {
         x11: false,
         x11_trusted: false,
+        // The file transfer has its own old-algorithms choice.
+        legacy_algorithms: session.legacy_sftp,
         ..session.clone()
     };
     let mut args = args(&plain)?;
@@ -515,7 +517,7 @@ pub fn sftp_args(session: &Session) -> Result<Vec<String>> {
     // user (it comes first in the list above) is kept.
     if session.cipher.is_empty()
         && !session.ssh_options.to_lowercase().contains("ciphers")
-        && !session.legacy_algorithms
+        && !session.legacy_sftp.is_on()
     {
         args.extend([
             "-o".into(),
@@ -571,6 +573,8 @@ pub fn sftp_sudo_args(session: &Session, server: &str) -> Result<Vec<String>> {
     let plain = Session {
         x11: false,
         x11_trusted: false,
+        // The file transfer has its own old-algorithms choice.
+        legacy_algorithms: session.legacy_sftp,
         ..session.clone()
     };
     let mut args = args(&plain)?;
