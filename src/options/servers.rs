@@ -92,14 +92,22 @@ impl App {
             }
         }
         ui.add_space(4.0);
-        let height = 400.0;
+        // Three columns that scale with the window: groups, servers, editor.
+        // Each column is laid out top-down; a plain `allocate_ui` inside a
+        // horizontal row would inherit the horizontal layout and put every
+        // label side by side.
+        let height = (ui.available_height() - 28.0).max(200.0);
+        let total = ui.available_width();
+        let groups_w = (total * 0.22).clamp(110.0, 200.0);
+        let list_w = (total * 0.33).clamp(150.0, 340.0);
+        let col = egui::Layout::top_down(egui::Align::Min);
         ui.horizontal_top(|ui| {
             // Groups.
-            ui.allocate_ui(egui::vec2(150.0, height), |ui| {
+            ui.allocate_ui_with_layout(egui::vec2(groups_w, height), col, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("servers groups")
                     .show(ui, |ui| {
-                        ui.set_width(140.0);
+                        ui.set_width(groups_w - 10.0);
                         let all = self.store.sessions.len();
                         if ui
                             .selectable_label(
@@ -136,11 +144,11 @@ impl App {
             });
             ui.separator();
             // Servers.
-            ui.allocate_ui(egui::vec2(300.0, height), |ui| {
+            ui.allocate_ui_with_layout(egui::vec2(list_w, height), col, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("servers list")
                     .show(ui, |ui| {
-                        ui.set_width(290.0);
+                        ui.set_width(list_w - 10.0);
                         let mut pick = None;
                         for (i, s) in self.store.sessions.iter().enumerate() {
                             if !in_folder(s, &st.folder) || !matches(s, &q) {
@@ -169,8 +177,10 @@ impl App {
             });
             ui.separator();
             // The chosen server.
-            ui.vertical(|ui| {
-                self.server_panel(ui, st);
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), col, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("servers editor")
+                    .show(ui, |ui| self.server_panel(ui, st));
             });
         });
         ui.add_space(4.0);
