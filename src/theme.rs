@@ -126,13 +126,13 @@ pub const SCHEMES: &[Scheme] = &[
     ),
     scheme(
         "Lime Dark",
-        0x0b0d0b,
-        0xe4e9df,
-        0xc6ff3d,
-        0x2a3a14,
+        0x0c130d,
+        0xc9d4c3,
+        0xd2ff4a,
+        0x3d4f1a,
         [
-            0x161a16, 0xff6b5e, 0xa6e22e, 0xe6d84a, 0x6ab0f3, 0xc792ea, 0x4fd6b8, 0xc9d1c3,
-            0x4a524a, 0xff8a7e, 0xc6ff3d, 0xf5ea6a, 0x8cc8ff, 0xdcaaff, 0x7ff0d4, 0xf4f8ef,
+            0x141b15, 0xff6b5e, 0xa4e22e, 0xe6d84a, 0x6ab0f3, 0xc792ea, 0x4fd6b8, 0xc6cfc0,
+            0x465046, 0xff8a7e, 0xd2ff4a, 0xf5ea6a, 0x8cc8ff, 0xdcaaff, 0x7ff0d4, 0xf6fff0,
         ],
     ),
     scheme(
@@ -497,19 +497,19 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button_hover: c(0x43, 0x4c, 0x5e),
             accent: c(0x88, 0xc0, 0xd0),
         },
-        // Near-black green-tinted cards with a bright lime accent.
+        // Mockup D: dark green-black with a bright lime accent and lime-tinted outlines.
         "lime_dark" => Palette {
             dark: true,
-            panel: c(0x12, 0x15, 0x12),
-            window: c(0x0b, 0x0d, 0x0b),
-            sunken: c(0x08, 0x0a, 0x08),
-            faint: c(0x0f, 0x12, 0x0f),
-            text: c(0xec, 0xf0, 0xe8),
-            weak_text: c(0x8a, 0x93, 0x86),
-            line: c(0x23, 0x29, 0x22),
-            button: c(0x18, 0x1c, 0x18),
-            button_hover: c(0x22, 0x28, 0x21),
-            accent: c(0xc6, 0xff, 0x3d),
+            panel: c(0x0c, 0x13, 0x0d),
+            window: c(0x08, 0x0d, 0x09),
+            sunken: c(0x06, 0x0a, 0x07),
+            faint: c(0x10, 0x19, 0x11),
+            text: c(0xe6, 0xf0, 0xdc),
+            weak_text: c(0x8f, 0x9d, 0x88),
+            line: c(0x2c, 0x42, 0x1c),
+            button: c(0x12, 0x1c, 0x13),
+            button_hover: c(0x1b, 0x2a, 0x1a),
+            accent: c(0xd2, 0xff, 0x4a),
         },
         "custom" => {
             let accent = parse_hex(&custom.accent).unwrap_or(c(0x3d, 0xae, 0xe9));
@@ -991,7 +991,7 @@ mod tests {
         assert_eq!(known_theme("lime_dark"), "lime_dark");
         let p = palette("lime_dark", &CustomColors::default());
         assert!(p.dark);
-        assert_eq!(p.accent, Color32::from_rgb(0xc6, 0xff, 0x3d));
+        assert_eq!(p.accent, Color32::from_rgb(0xd2, 0xff, 0x4a));
     }
 
     #[test]
