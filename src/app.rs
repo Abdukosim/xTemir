@@ -137,7 +137,7 @@ fn transfer_ring(ui: &egui::Ui, center: egui::Pos2, done: f32) {
     if points.len() > 1 {
         ui.painter().add(egui::Shape::line(
             points,
-            egui::Stroke::new(2.0, crate::menu::ACCENT),
+            egui::Stroke::new(2.0, crate::menu::accent()),
         ));
     }
 }
@@ -3361,7 +3361,7 @@ impl App {
             let size = icons.tool_size();
             let amber = Color32::from_rgb(0xe5, 0xa5, 0x0a);
             let green = Color32::from_rgb(0x3f, 0xb9, 0x50);
-            let sky = Color32::from_rgb(0x3d, 0xae, 0xe9);
+            let sky = crate::menu::accent();
             let gray = Color32::from_rgb(0x8b, 0x94, 0x9e);
             if tool(ui, "🖳", green, size, "New Local Terminal", true) {
                 actions.push(Action::LocalTerminal);
@@ -4075,7 +4075,7 @@ impl App {
                                         egui::RichText::new(format!("{:.0}%", done * 100.0))
                                             .small()
                                             .strong()
-                                            .color(crate::menu::ACCENT),
+                                            .color(crate::menu::accent()),
                                     );
                                 }
                                 if on {
@@ -4750,7 +4750,7 @@ impl App {
                             egui::ProgressBar::new(done)
                                 .desired_width(110.0)
                                 .desired_height(6.0)
-                                .fill(crate::menu::ACCENT),
+                                .fill(crate::menu::accent()),
                         );
                         ui.label(if upload {
                             format!("⬆ {}", crate::lang::tr("Uploading"))

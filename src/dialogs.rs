@@ -214,6 +214,11 @@ fn page_glyph(painter: &egui::Painter, r: egui::Rect, kind: u8) {
 
 /// The glyph kind and color of each page of the session dialog.
 fn page_look(page: u8) -> (u8, egui::Color32) {
+    if crate::menu::accent() != crate::menu::SKY {
+        // Lime Dark: one colour for every page.
+        let kind = match page { 0 => 0, 4 => 1, 5 => 2, 3 => 3, 1 => 4, _ => 5 };
+        return (kind, egui::Color32::from_rgb(0x4a, 0x66, 0x00));
+    }
     match page {
         0 => (0, egui::Color32::from_rgb(0x2f, 0x6f, 0xd6)),
         4 => (1, egui::Color32::from_rgb(0xd9, 0x9a, 0x2b)),
@@ -235,7 +240,7 @@ fn square(ui: &egui::Ui, center: egui::Pos2, page: u8) {
 fn page_item(ui: &mut egui::Ui, selected: bool, page: u8, text: &str) -> egui::Response {
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
-    let accent = crate::menu::ACCENT;
+    let accent = crate::menu::accent();
     if selected {
         ui.painter()
             .rect_filled(rect, 6.0, accent.gamma_multiply(0.28));

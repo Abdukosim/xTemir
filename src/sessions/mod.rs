@@ -378,7 +378,7 @@ impl App {
         labels.dedup();
         let active = self.proto_filter.is_some() || self.fav_only;
         let button = egui::Button::new(egui::RichText::new("☰").color(if active {
-            crate::menu::ACCENT
+            crate::menu::accent()
         } else {
             ui.visuals().text_color()
         }))
@@ -456,13 +456,13 @@ impl App {
                 ui.horizontal(|ui| {
                     let side = egui::vec2(height, height);
                     let room =
-                        ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0;
+                        ui.available_width() - side.x * 2.0 - ui.spacing().item_spacing.x * 2.0 - 4.0;
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
                             .hint_text(format!("🔍 {}", crate::lang::tr("Search sessions…")))
                             .margin(egui::vec2(8.0, 6.0))
                             .min_size(egui::vec2(0.0, height))
-                            .desired_width(room.max(60.0)),
+                            .desired_width((room - 16.0).max(40.0)),
                     );
                     self.filter_button(ui, side);
                     let any_open = !self.groups_folded;
@@ -484,16 +484,19 @@ impl App {
             }
             if self.settings.sessions_look.show_quick {
                 ui.horizontal(|ui| {
-                    let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                    // Two equal halves; a little spare so a frame never pokes out.
+                    let width = ((ui.available_width() - ui.spacing().item_spacing.x - 4.0) / 2.0)
+                        .max(20.0)
+                        .floor();
                     let size = egui::vec2(width, height);
                     if ui
-                        .add(egui::Button::new(crate::lang::tr("+ Session")).min_size(size))
+                        .add_sized(size, egui::Button::new(crate::lang::tr("+ Session")).truncate())
                         .clicked()
                     {
                         actions.push(Action::New(String::new()));
                     }
                     if ui
-                        .add(egui::Button::new(crate::lang::tr("+ Group")).min_size(size))
+                        .add_sized(size, egui::Button::new(crate::lang::tr("+ Group")).truncate())
                         .on_hover_text(crate::lang::tr("Selected sessions go into the new group"))
                         .clicked()
                     {
@@ -1291,7 +1294,8 @@ impl App {
                     rect,
                     rad,
                     th.row.selected_fill.unwrap_or(if lime {
-                        visuals.selection.bg_fill
+                        // Dark olive, not full neon: light text stays readable.
+                        visuals.panel_fill.lerp_to_gamma(visuals.selection.bg_fill, 0.22)
                     } else {
                         selected_fill(visuals)
                     }),
@@ -1299,9 +1303,20 @@ impl App {
                 painter.rect_stroke(
                     rect.shrink(0.5),
                     rad,
-                    Stroke::new(1.0, visuals.selection.bg_fill),
+                    Stroke::new(
+                        if lime { 1.5 } else { 1.0 },
+                        visuals.selection.bg_fill,
+                    ),
                     StrokeKind::Inside,
                 );
+                if lime {
+                    // Lime bar on the left edge.
+                    let bar = egui::Rect::from_min_size(
+                        rect.min + egui::vec2(0.0, 3.0),
+                        egui::vec2(3.0, rect.height() - 6.0),
+                    );
+                    painter.rect_filled(bar, 1.5, visuals.selection.bg_fill);
+                }
             } else if response.hovered() {
                 painter.rect_filled(rect, rad, th.row.hover_fill.unwrap_or(lift(visuals, 0.10)));
             } else if self.settings.sessions_look.row_bg_on {
@@ -1365,7 +1380,7 @@ impl App {
                 egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x - dots_w, rect.max.y));
             let text = if selected {
                 th.row.selected_text.unwrap_or(if lime {
-                    Color32::BLACK
+                    Color32::WHITE
                 } else {
                     visuals.text_color()
                 })
@@ -1373,7 +1388,7 @@ impl App {
                 th.row.name_color.unwrap_or(visuals.text_color())
             };
             let weak = if lime && selected {
-                Color32::from_rgb(0x2a, 0x36, 0x00)
+                Color32::from_rgb(0xc4, 0xd6, 0xa0)
             } else {
                 th.row.host_color.unwrap_or(
                     visuals
