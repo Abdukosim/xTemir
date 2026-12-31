@@ -481,9 +481,22 @@ pub struct OptionsState {
 /// last move ended.
 #[derive(Default)]
 struct Reloc {
-    pending: Option<(RelocKind, PathBuf, Vec<String>)>,
+    pending: Option<Pending>,
     message: String,
     failed: bool,
+}
+
+/// A move waiting for the user's confirmation.
+struct Pending {
+    kind: RelocKind,
+    /// The folder the files go to (for the configuration: the `xtemir`
+    /// folder inside the one that was picked).
+    dir: PathBuf,
+    reset: bool,
+    names: Vec<String>,
+    bytes: u64,
+    clash: Vec<String>,
+    warning: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1697,7 +1710,7 @@ impl App {
                 } else {
                     crate::lang::tr(
                         "Sessions and settings live in one folder (with plugins and themes); \
-                         Change… copies the whole folder. The old files are kept.",
+                         Change… copies only the xTemir files into a xtemir folder inside the one you pick. The old files are kept.",
                     )
                 },
             );
@@ -1725,70 +1738,161 @@ impl App {
                 rfd::FileDialog::new().pick_folder()
             };
             if let Some(dir) = target {
-                let clash = self.relocate_clashes(kind, &dir);
-                if clash.is_empty() {
-                    self.finish_relocate(kind, &dir, false, is_reset, reloc);
-                } else {
-                    reloc.pending = Some((kind, dir, clash));
+                match self.prepare_relocate(kind, &dir, is_reset) {
+                    Ok(pending) => reloc.pending = Some(pending),
+                    Err(e) => {
+                        reloc.failed = true;
+                        reloc.message = format!("{e:#}");
+                    }
                 }
             }
         }
+        let default_dir = crate::config::Store::default_dir();
+        if let Some(default_dir) = &default_dir {
+            if crate::relocate::last(default_dir).is_some() {
+                if ui
+                    .button(crate::lang::tr("Undo the last move"))
+                    .on_hover_text(crate::lang::tr(
+                        "Copies the files back to where they were. Nothing is deleted.",
+                    ))
+                    .clicked()
+                {
+                    let done = self.undo_move_config();
+                    reloc.failed = done.is_err();
+                    reloc.message = match done {
+                        Ok(text) => text,
+                        Err(e) => format!("{e:#}"),
+                    };
+                }
+            }
+            let log = crate::relocate::log_path(default_dir);
+            if log.exists() {
+                helper(
+                    ui,
+                    format!("{}: {}", crate::lang::tr("Move log"), log.display()),
+                );
+            }
+        }
         let mut decision = None;
-        if let Some((kind, dir, clash)) = &reloc.pending {
-            egui::Window::new(crate::lang::tr("Files already exist"))
+        if let Some(p) = &reloc.pending {
+            egui::Window::new(crate::lang::tr("Move to this folder?"))
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ui.ctx(), |ui| {
-                    ui.label(format!("{}:", dir.display()));
-                    for name in clash.iter().take(8) {
+                    ui.label(format!("{}:", p.dir.display()));
+                    ui.label(format!(
+                        "{} {}, {}",
+                        p.names.len(),
+                        crate::lang::tr("files"),
+                        crate::relocate::human_size(p.bytes)
+                    ));
+                    for name in p.names.iter().take(10) {
                         ui.monospace(name);
                     }
-                    if clash.len() > 8 {
-                        ui.label(format!("… +{}", clash.len() - 8));
+                    if p.names.len() > 10 {
+                        ui.label(format!("… +{}", p.names.len() - 10));
+                    }
+                    if let Some(w) = &p.warning {
+                        ui.colored_label(egui::Color32::from_rgb(235, 203, 139), w);
+                    }
+                    if !p.clash.is_empty() {
+                        ui.label(format!(
+                            "{} {}",
+                            p.clash.len(),
+                            crate::lang::tr(
+                                "files already exist there. They are saved first, in a xtemir-backup folder."
+                            )
+                        ));
                     }
                     ui.label(crate::lang::tr(
-                        "Replacing them saves the existing files first, in a xtemir-backup folder.",
+                        "Only the xTemir files listed here are copied. The old files are kept.",
                     ));
                     ui.horizontal(|ui| {
-                        if ui.button(crate::lang::tr("Replace")).clicked() {
-                            decision = Some((*kind, dir.clone(), true));
+                        if ui.button(crate::lang::tr("Move")).clicked() {
+                            decision = Some(true);
                         }
                         if ui.button(crate::lang::tr("Cancel")).clicked() {
-                            decision = Some((*kind, dir.clone(), false));
+                            decision = Some(false);
                         }
                     });
                 });
         }
-        if let Some((kind, dir, replace)) = decision {
-            reloc.pending = None;
-            if replace {
-                self.finish_relocate(kind, &dir, true, false, reloc);
-            }
+        if let Some(go) = decision
+            && let Some(p) = reloc.pending.take()
+            && go
+        {
+            self.finish_relocate(p.kind, &p.dir, true, p.reset, reloc);
         }
     }
 
-    /// Names that the move would replace in the chosen folder.
-    fn relocate_clashes(&self, kind: RelocKind, dir: &std::path::Path) -> Vec<String> {
+    /// What the move would do, for the confirmation window. For the
+    /// configuration the target is always a `xtemir` folder inside the one
+    /// that was picked, and only the known xTemir files are listed.
+    fn prepare_relocate(
+        &self,
+        kind: RelocKind,
+        picked: &std::path::Path,
+        reset: bool,
+    ) -> anyhow::Result<Pending> {
+        use crate::relocate as r;
         match kind {
-            RelocKind::Config => crate::relocate::conflicts(
-                self.path.parent().unwrap_or(std::path::Path::new("")),
-                dir,
-            )
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect(),
-            RelocKind::Passwords => {
-                let name = std::path::Path::new(&self.settings.keepass_database)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_owned();
-                let file = dir.join(&name);
-                if file.exists() {
-                    vec![file.display().to_string()]
-                } else {
-                    Vec::new()
+            RelocKind::Config => {
+                if !reset {
+                    r::check_chosen(picked)?;
                 }
+                let default_dir = crate::config::Store::default_dir();
+                let target = r::target_for(picked, default_dir.as_deref());
+                let old = self.path.parent().unwrap_or(std::path::Path::new(""));
+                let files = r::plan(old);
+                if files.is_empty() {
+                    anyhow::bail!("No xTemir files were found in {}.", old.display());
+                }
+                let mut warning = r::personal_name(picked).map(|n| {
+                    format!(
+                        "{n} is a personal folder. xTemir uses only its own \"{}\" folder inside it and does not touch other files.",
+                        r::SUBDIR
+                    )
+                });
+                if target.is_dir()
+                    && std::fs::read_dir(&target).is_ok_and(|mut d| d.next().is_some())
+                    && warning.is_none()
+                {
+                    warning = Some(
+                        "The folder is not empty. Files that are not xTemir's are left alone."
+                            .into(),
+                    );
+                }
+                Ok(Pending {
+                    kind,
+                    reset,
+                    clash: r::conflicts(&files, &target)
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect(),
+                    names: files.iter().map(|i| i.rel.display().to_string()).collect(),
+                    bytes: files.iter().map(|i| i.size).sum(),
+                    dir: target,
+                    warning,
+                })
+            }
+            RelocKind::Passwords => {
+                let from = std::path::Path::new(&self.settings.keepass_database);
+                let name = from.file_name().unwrap_or_default().to_owned();
+                let file = picked.join(&name);
+                Ok(Pending {
+                    kind,
+                    reset,
+                    clash: if file.exists() {
+                        vec![file.display().to_string()]
+                    } else {
+                        Vec::new()
+                    },
+                    names: vec![name.to_string_lossy().into_owned()],
+                    bytes: std::fs::metadata(from).map_or(0, |m| m.len()),
+                    dir: picked.to_path_buf(),
+                    warning: None,
+                })
             }
         }
     }

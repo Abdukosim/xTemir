@@ -1031,8 +1031,24 @@ impl App {
         // The files on disk must be current before they are copied.
         self.store.save(&self.path, self.vault.as_ref())?;
         self.settings.save(&self.settings_path)?;
-        let report = crate::relocate::copy_dir(&old, dir, replace)?;
+        // Only the files xTemir owns are moved, never "everything in the folder".
+        let files = crate::relocate::plan(&old);
+        if files.is_empty() {
+            bail!("No xTemir files were found in {}.", old.display());
+        }
+        let report = crate::relocate::copy_files(&old, dir, &files, replace)?;
         let default_dir = crate::config::Store::default_dir();
+        if let Some(default_dir) = &default_dir {
+            // The log and the Undo record: which file went from where to where.
+            let moved = crate::relocate::Moved {
+                time: crate::relocate::now(),
+                from: old.clone(),
+                to: dir.to_path_buf(),
+                files: files.iter().map(|i| i.rel.clone()).collect(),
+                backup: report.backup.clone(),
+            };
+            crate::relocate::record(default_dir, &moved)?;
+        }
         let back_home = reset || default_dir.as_deref() == Some(dir);
         if let Some(default_dir) = &default_dir {
             crate::relocate::write_pointer(default_dir, (!back_home).then_some(dir))?;
@@ -1055,6 +1071,45 @@ impl App {
             text.push_str(&format!(" Replaced files saved in {}.", backup.display()));
         }
         text.push_str(" Restart xTemir to load plugins and themes from the new place.");
+        Ok(text)
+    }
+
+    /// Undoes the last move of the configuration folder: the files are copied
+    /// back to the old place (files there are saved first). Nothing is deleted.
+    pub fn undo_move_config(&mut self) -> anyhow::Result<String> {
+        use anyhow::bail;
+        if !self.can_save() {
+            bail!("The sessions file could not be read.");
+        }
+        let Some(default_dir) = crate::config::Store::default_dir() else {
+            bail!("There is no default folder.");
+        };
+        self.store.save(&self.path, self.vault.as_ref())?;
+        self.settings.save(&self.settings_path)?;
+        let (moved, report) = crate::relocate::undo(&default_dir)?;
+        let back_home = default_dir == moved.from;
+        crate::relocate::write_pointer(&default_dir, (!back_home).then_some(moved.from.as_path()))?;
+        self.path = moved.from.join("sessions.json");
+        self.settings_path = crate::settings::Settings::path_for(&self.path);
+        if let Some(db) =
+            crate::relocate::rebase(&self.settings.keepass_database, &moved.to, &moved.from)
+        {
+            self.settings.keepass_database = db;
+            self.keepass = None;
+            self.master_tried = false;
+        }
+        self.save_settings();
+        self.open_keepass_with_master();
+        let mut text = format!(
+            "Back in {} ({} files). {} is kept.",
+            moved.from.display(),
+            report.copied,
+            moved.to.display()
+        );
+        if let Some(backup) = report.backup {
+            text.push_str(&format!(" Replaced files saved in {}.", backup.display()));
+        }
+        text.push_str(" Restart xTemir to load plugins and themes from this place.");
         Ok(text)
     }
 
