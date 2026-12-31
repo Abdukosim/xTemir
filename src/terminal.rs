@@ -421,6 +421,39 @@ impl Terminal {
         });
     }
 
+    /// Sends a text in pieces: a pause of `delay_ms` after each line, and no
+    /// piece longer than `chunk` bytes (0 = no limit), a short gap between pieces.
+    pub fn send_paced(&self, text: &str, delay_ms: u32, chunk: usize) {
+        *lock(&self.last_input) = std::time::Instant::now();
+        let input = self.input.clone();
+        let mut pieces: Vec<(String, u64)> = Vec::new();
+        for line in text.split_inclusive('\r') {
+            let mut rest = line;
+            while !rest.is_empty() {
+                let mut end = if chunk > 0 { chunk.min(rest.len()) } else { rest.len() };
+                while !rest.is_char_boundary(end) {
+                    end += 1;
+                }
+                let (head, tail) = rest.split_at(end);
+                let wait = if !tail.is_empty() {
+                    2
+                } else {
+                    u64::from(delay_ms).max(if chunk > 0 { 2 } else { 0 })
+                };
+                pieces.push((head.to_string(), wait));
+                rest = tail;
+            }
+        }
+        std::thread::spawn(move || {
+            for (piece, wait) in pieces {
+                if input.send(piece.into_bytes()).is_err() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+            }
+        });
+    }
+
     pub fn exit_code(&self) -> Option<u32> {
         *lock(&self.exit)
     }

@@ -79,6 +79,13 @@ pub enum Menu {
 static CONFIRM_ALL_PASTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Every paste into the terminals drawn next asks first (hosts marked as production).
+static PASTE_CHUNK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Bytes per write of a long paste (0 = automatic).
+pub fn set_paste_chunk(bytes: u32) {
+    PASTE_CHUNK.store(bytes, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn set_confirm_all_paste(on: bool) {
     CONFIRM_ALL_PASTE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
@@ -91,12 +98,13 @@ pub struct Output {
     pub clicked: bool,
 }
 
-/// `plain`: no paste markers (the shell does not highlight the text) and the
-/// last line break is left out, so one Enter runs what was pasted.
+/// A program that asked for bracketed paste (vim, nano, zsh) always gets the
+/// markers, so it does not auto-indent or run each line. `plain`: for the rest
+/// the last line break is left out, so one Enter runs what was pasted.
 pub fn paste(terminal: &Terminal, text: &str, plain: bool, delay_ms: u32) {
-    let bracketed = !plain && terminal.screen().mode().contains(TermMode::BRACKETED_PASTE);
+    let bracketed = terminal.screen().mode().contains(TermMode::BRACKETED_PASTE);
     let text = text.replace("\r\n", "\r").replace('\n', "\r");
-    let text = if plain {
+    let text = if plain && !bracketed {
         text.trim_end_matches('\r').to_string()
     } else {
         text
@@ -105,11 +113,16 @@ pub fn paste(terminal: &Terminal, text: &str, plain: bool, delay_ms: u32) {
         // An embedded end marker must not break out of the paste.
         let text = text.replace('\x1b', "");
         terminal.send(format!("\x1b[200~{text}\x1b[201~"));
-    } else if delay_ms > 0 && text.contains('\r') {
-        // One line at a time, for devices that drop what comes too fast.
-        terminal.send_slowly(&text, delay_ms);
     } else {
-        terminal.send(text);
+        let chunk = PASTE_CHUNK.load(std::sync::atomic::Ordering::Relaxed) as usize;
+        // Automatic: a long text goes in small pieces with a short gap, so a
+        // switch or router does not overflow its input buffer and lose characters.
+        let chunk = if chunk == 0 && text.len() > 2048 { 512 } else { chunk };
+        if delay_ms > 0 || chunk > 0 {
+            terminal.send_paced(&text, delay_ms, chunk);
+        } else {
+            terminal.send(text);
+        }
     }
     terminal.screen().scroll_display(Scroll::Bottom);
 }

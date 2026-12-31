@@ -2573,7 +2573,8 @@ impl App {
         .on_hover_text(crate::lang::tr(
             "Sends the text as typed and leaves out its last line break, so the shell \
                  shows it unmarked and Enter runs it. Off: \"bracketed paste\", which a \
-                 shell can show highlighted and waits for a second Enter.",
+                 shell can show highlighted and waits for a second Enter. Programs that ask for \
+                 bracketed paste (vim, nano) always get it, so nothing is auto-indented.",
         ))
         .changed();
         let delay = ui
@@ -2590,7 +2591,21 @@ impl App {
                 .drag_stopped()
             })
             .inner;
-        if plain || delay {
+        let chunk = ui
+            .horizontal(|ui| {
+                ui.label(crate::lang::tr("Bytes per paste piece"));
+                slider(
+                    ui,
+                    egui::Slider::new(&mut self.settings.paste_chunk, 0..=4096).suffix(" B"),
+                )
+                .on_hover_text(crate::lang::tr(
+                    "Long pastes are cut into pieces so a switch or router can keep up. \
+                         0: automatic (long texts in 512-byte pieces). Lower for slow devices.",
+                ))
+                .drag_stopped()
+            })
+            .inner;
+        if plain || delay || chunk {
             self.save_settings();
         }
         if changed {

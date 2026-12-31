@@ -692,6 +692,8 @@ pub struct Settings {
     pub plain_paste: bool,
     /// Pause between the lines of a pasted text, in milliseconds (0 = none).
     pub paste_delay_ms: u32,
+    /// Bytes per write of a long paste (0 = automatic: long texts go in small pieces).
+    pub paste_chunk: u32,
     pub proxies: Vec<Proxy>,
     pub gateways: Vec<Gateway>,
     /// Commands for the Snippets menu. Saved as plain text: no passwords here.
@@ -838,6 +840,7 @@ impl Default for Settings {
             right_click_paste: false,
             plain_paste: true,
             paste_delay_ms: 0,
+            paste_chunk: 0,
             proxies: Vec::new(),
             gateways: Vec::new(),
             snippets: Vec::new(),
