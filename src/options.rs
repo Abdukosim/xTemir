@@ -60,6 +60,7 @@ pub enum Page {
     About,
     Command,
     Scrolling,
+    CopyPaste,
     Keys,
 }
 
@@ -98,7 +99,8 @@ const TREE: [Group; 9] = [
         "Terminal",
         &[
             (Page::FontColors, "Font and colors"),
-            (Page::Scrolling, "Scrolling and mouse"),
+            (Page::Scrolling, "Scrolling"),
+            (Page::CopyPaste, "Copy & Paste"),
             (Page::Keys, "Keyboard"),
             (Page::Command, "Local shell"),
             (Page::Logging, "Session logging"),
@@ -1478,6 +1480,7 @@ impl App {
                                         }
                                         Page::Command => self.page_command(ui),
                                         Page::Scrolling => self.page_scrolling(ui),
+                                        Page::CopyPaste => self.page_copy_paste(ui),
                                         Page::Keys => page_keys(ui, &mut self.settings),
                                     }
                                     if let Some(card) = card {
@@ -2555,7 +2558,18 @@ impl App {
                 "A new size applies to new tabs. The scroll bar is on the right of the terminal.",
             ),
         );
-        let changed = switch(
+    }
+
+    fn page_copy_paste(&mut self, ui: &mut egui::Ui) {
+        page_title(ui, &crate::lang::tr("Copy & Paste"));
+        let mut save = false;
+        save |= switch(
+            ui,
+            &mut self.settings.copy_on_select,
+            crate::lang::tr("Copy when a selection is made"),
+        )
+        .changed();
+        save |= switch(
             ui,
             &mut self.settings.right_click_paste,
             crate::lang::tr("Right click pastes (instead of opening a menu)"),
@@ -2565,7 +2579,39 @@ impl App {
             ui,
             crate::lang::tr("Middle click always pastes. Shift+Insert pastes with either setting."),
         );
-        let plain = switch(
+        save |= switch(
+            ui,
+            &mut self.settings.paste_confirm_multiline,
+            crate::lang::tr("Ask before pasting several lines"),
+        )
+        .changed();
+        save |= switch(
+            ui,
+            &mut self.settings.paste_normalize_newlines,
+            crate::lang::tr("Convert line breaks (CRLF, LF) to Enter"),
+        )
+        .changed();
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(crate::lang::tr("Bracketed paste"));
+            for (value, name) in [(0u8, "Auto"), (1, "Always"), (2, "Never")] {
+                if ui
+                    .selectable_label(self.settings.bracketed_paste == value, crate::lang::tr(name))
+                    .clicked()
+                {
+                    self.settings.bracketed_paste = value;
+                    save = true;
+                }
+            }
+        });
+        helper(
+            ui,
+            crate::lang::tr(
+                "Auto: the text is wrapped when the program (vim, nano, zsh) asks for it, so \
+                 nothing is auto-indented. Never: for devices that print the markers as text.",
+            ),
+        );
+        save |= switch(
             ui,
             &mut self.settings.plain_paste,
             crate::lang::tr("Plain paste: no highlight, one Enter runs it"),
@@ -2573,7 +2619,8 @@ impl App {
         .on_hover_text(crate::lang::tr(
             "Sends the text as typed and leaves out its last line break, so the shell \
                  shows it unmarked and Enter runs it. Off: \"bracketed paste\", which a \
-                 shell can show highlighted and waits for a second Enter.",
+                 shell can show highlighted and waits for a second Enter. Programs that ask for \
+                 bracketed paste (vim, nano) always get it, so nothing is auto-indented.",
         ))
         .changed();
         let delay = ui
@@ -2590,10 +2637,24 @@ impl App {
                 .drag_stopped()
             })
             .inner;
-        if plain || delay {
-            self.save_settings();
+        let chunk = ui
+            .horizontal(|ui| {
+                ui.label(crate::lang::tr("Bytes per paste piece"));
+                slider(
+                    ui,
+                    egui::Slider::new(&mut self.settings.paste_chunk, 0..=4096).suffix(" B"),
+                )
+                .on_hover_text(crate::lang::tr(
+                    "Long pastes are cut into pieces so a switch or router can keep up. \
+                         0: automatic (long texts in 512-byte pieces). Lower for slow devices.",
+                ))
+                .drag_stopped()
+            })
+            .inner;
+        if delay || chunk {
+            save = true;
         }
-        if changed {
+        if save {
             self.save_settings();
         }
     }
@@ -5378,7 +5439,8 @@ fn flat_card_title(page: Page) -> Option<&'static str> {
         Page::Lock => "Lock",
         Page::Logging => "Session Logging",
         Page::Command => "Command",
-        Page::Scrolling => "Scrolling & Mouse",
+        Page::Scrolling => "Scrolling",
+        Page::CopyPaste => "Copy & Paste",
         Page::Tools => "Key Generator",
         Page::Plugins => "Plugins",
         Page::Status => "Server status",

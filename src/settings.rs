@@ -692,6 +692,16 @@ pub struct Settings {
     pub plain_paste: bool,
     /// Pause between the lines of a pasted text, in milliseconds (0 = none).
     pub paste_delay_ms: u32,
+    /// Bytes per write of a long paste (0 = automatic: long texts go in small pieces).
+    pub paste_chunk: u32,
+    /// Bracketed paste: 0 = when the program asks for it, 1 = always, 2 = never.
+    pub bracketed_paste: u8,
+    /// Line breaks of a pasted text become Enter (CR).
+    pub paste_normalize_newlines: bool,
+    /// A paste of several lines asks first.
+    pub paste_confirm_multiline: bool,
+    /// A selection is copied when the mouse is released.
+    pub copy_on_select: bool,
     pub proxies: Vec<Proxy>,
     pub gateways: Vec<Gateway>,
     /// Commands for the Snippets menu. Saved as plain text: no passwords here.
@@ -838,6 +848,11 @@ impl Default for Settings {
             right_click_paste: false,
             plain_paste: true,
             paste_delay_ms: 0,
+            paste_chunk: 0,
+            bracketed_paste: 0,
+            paste_normalize_newlines: true,
+            paste_confirm_multiline: true,
+            copy_on_select: true,
             proxies: Vec::new(),
             gateways: Vec::new(),
             snippets: Vec::new(),

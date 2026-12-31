@@ -1328,6 +1328,11 @@ impl App {
     /// The saved passwords of a session (and of its proxy), ready for the
     /// helpers of `ssh` to collect.
     pub(crate) fn offer(&mut self, session: &Session) -> Option<Offer> {
+        self.offer_with_code_tries(session, 3)
+    }
+
+    /// Like `offer`, with a limit on how often the one time code is given out.
+    pub(crate) fn offer_with_code_tries(&mut self, session: &Session, tries: u8) -> Option<Offer> {
         let proxy = proxy::find(&self.settings.proxies, session).ok().flatten();
         let proxy_entry = proxy
             .filter(|p| !p.user.is_empty())
@@ -1363,7 +1368,7 @@ impl App {
         };
         let password = get(&session.keepass_entry, &format!("\"{}\"", session.name));
         let proxy_password = get(&proxy_entry, "the proxy");
-        Offer::new(session, password, proxy_password, otp, can_save).ok()
+        Offer::with_code_tries(session, password, proxy_password, otp, can_save, tries).ok()
     }
 
     /// Types the sudo password into the active terminal, only when a
@@ -1516,7 +1521,7 @@ impl App {
     }
 
     /// The session for the file window: the gateway has its own address.
-    fn routed_files(&self, session: &Session) -> Session {
+    pub(crate) fn routed_files(&self, session: &Session) -> Session {
         let Some((gateway, _)) = self.gateway_of(session) else {
             return session.clone();
         };
@@ -4913,6 +4918,7 @@ impl App {
         let show_banner = alert.as_ref().is_some_and(|a| a.banner) && cfg.banner_on;
         let show_border = alert.as_ref().is_some_and(|a| a.border) && cfg.border_on_alert;
         let locked = cfg.confirm_typing && alert.is_some() && !tab.typing_ok;
+        crate::view::set_copy_paste(&self.settings);
         crate::view::set_confirm_all_paste(cfg.alert_paste && alert.is_some());
         let band = match &tab.content {
             Content::Shell {
