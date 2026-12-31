@@ -1270,11 +1270,31 @@ impl App {
             let visuals = ui.visuals();
             let painter = ui.painter();
             let rad = self.settings.sessions_look.row_radius;
+            let lime = crate::theme::skin(ui.ctx()).lime;
             if selected {
+                if lime {
+                    // A soft neon glow around the picked row.
+                    let a = visuals.selection.bg_fill;
+                    for &(grow, alpha) in &[(4.0f32, 14u8), (2.5, 28), (1.2, 50)] {
+                        painter.rect_stroke(
+                            rect.expand(grow),
+                            rad + grow,
+                            Stroke::new(
+                                1.5,
+                                Color32::from_rgba_unmultiplied(a.r(), a.g(), a.b(), alpha),
+                            ),
+                            StrokeKind::Outside,
+                        );
+                    }
+                }
                 painter.rect_filled(
                     rect,
                     rad,
-                    th.row.selected_fill.unwrap_or(selected_fill(visuals)),
+                    th.row.selected_fill.unwrap_or(if lime {
+                        visuals.selection.bg_fill
+                    } else {
+                        selected_fill(visuals)
+                    }),
                 );
                 painter.rect_stroke(
                     rect.shrink(0.5),
@@ -1290,7 +1310,10 @@ impl App {
             } else {
                 painter.rect_filled(rect, rad, lift(visuals, 0.035));
             }
-            if self.settings.sessions_look.prod_highlight && session.has_prod_tag() {
+            if self.settings.sessions_look.prod_highlight
+                && session.has_prod_tag()
+                && !(lime && selected)
+            {
                 let red = if self.settings.sessions_look.prod_color_on {
                     let [r, g, b] = self.settings.sessions_look.prod_color;
                     Color32::from_rgb(r, g, b)
@@ -1341,15 +1364,23 @@ impl App {
             let rect =
                 egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x - dots_w, rect.max.y));
             let text = if selected {
-                th.row.selected_text.unwrap_or(visuals.text_color())
+                th.row.selected_text.unwrap_or(if lime {
+                    Color32::BLACK
+                } else {
+                    visuals.text_color()
+                })
             } else {
                 th.row.name_color.unwrap_or(visuals.text_color())
             };
-            let weak = th.row.host_color.unwrap_or(
-                visuals
-                    .weak_text_color()
-                    .lerp_to_gamma(visuals.text_color(), 0.35),
-            );
+            let weak = if lime && selected {
+                Color32::from_rgb(0x2a, 0x36, 0x00)
+            } else {
+                th.row.host_color.unwrap_or(
+                    visuals
+                        .weak_text_color()
+                        .lerp_to_gamma(visuals.text_color(), 0.35),
+                )
+            };
             let dot = if self.settings.sessions_look.dot_right {
                 rect.right_center() - egui::vec2(12.0, 0.0)
             } else {

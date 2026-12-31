@@ -126,13 +126,13 @@ pub const SCHEMES: &[Scheme] = &[
     ),
     scheme(
         "Lime Dark",
-        0x0c130d,
+        0x000000,
         0xc9d4c3,
-        0xd2ff4a,
-        0x3d4f1a,
+        0xccff00,
+        0x3d4f00,
         [
             0x141b15, 0xff6b5e, 0xa4e22e, 0xe6d84a, 0x6ab0f3, 0xc792ea, 0x4fd6b8, 0xc6cfc0,
-            0x465046, 0xff8a7e, 0xd2ff4a, 0xf5ea6a, 0x8cc8ff, 0xdcaaff, 0x7ff0d4, 0xf6fff0,
+            0x465046, 0xff8a7e, 0xccff00, 0xf5ea6a, 0x8cc8ff, 0xdcaaff, 0x7ff0d4, 0xf6fff0,
         ],
     ),
     scheme(
@@ -497,19 +497,19 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button_hover: c(0x43, 0x4c, 0x5e),
             accent: c(0x88, 0xc0, 0xd0),
         },
-        // Mockup D: dark green-black with a bright lime accent and lime-tinted outlines.
+        // Mockup E: pure black with a neon #ccff00 accent and olive-lime outlines.
         "lime_dark" => Palette {
             dark: true,
-            panel: c(0x0c, 0x13, 0x0d),
-            window: c(0x08, 0x0d, 0x09),
-            sunken: c(0x06, 0x0a, 0x07),
-            faint: c(0x10, 0x19, 0x11),
-            text: c(0xe6, 0xf0, 0xdc),
-            weak_text: c(0x8f, 0x9d, 0x88),
-            line: c(0x2c, 0x42, 0x1c),
-            button: c(0x12, 0x1c, 0x13),
-            button_hover: c(0x1b, 0x2a, 0x1a),
-            accent: c(0xd2, 0xff, 0x4a),
+            panel: c(0x00, 0x00, 0x00),
+            window: c(0x00, 0x00, 0x00),
+            sunken: c(0x00, 0x00, 0x00),
+            faint: c(0x08, 0x0d, 0x03),
+            text: c(0xe8, 0xf2, 0xd8),
+            weak_text: c(0x93, 0xa6, 0x7a),
+            line: c(0x3a, 0x4d, 0x08),
+            button: c(0x0b, 0x12, 0x04),
+            button_hover: c(0x16, 0x22, 0x06),
+            accent: c(0xcc, 0xff, 0x00),
         },
         "custom" => {
             let accent = parse_hex(&custom.accent).unwrap_or(c(0x3d, 0xae, 0xe9));
@@ -574,6 +574,8 @@ pub struct Skin {
     /// `None`: the colour follows the session or the theme.
     pub frame_color: Option<Color32>,
     pub widget: Widget,
+    /// The neon Lime Dark theme: picked rows are filled with the accent.
+    pub lime: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -617,6 +619,7 @@ impl Default for Skin {
             radius: 10.0,
             frame_color: None,
             widget: Widget::Flat,
+            lime: false,
         }
     }
 }
@@ -947,8 +950,9 @@ pub fn style_interface(style: &mut egui::Style, p: &Palette, size: f32, widget: 
 /// Rows that are picked are tinted softly (the window colour with a little of
 /// the accent) instead of filled with the accent; the text keeps its colour.
 pub fn soft_selection(ui: &mut egui::Ui) {
+    let k = if skin(ui.ctx()).lime { 0.3 } else { 0.18 };
     let v = ui.visuals_mut();
-    v.selection.bg_fill = v.window_fill.lerp_to_gamma(v.selection.bg_fill, 0.18);
+    v.selection.bg_fill = v.window_fill.lerp_to_gamma(v.selection.bg_fill, k);
     v.selection.stroke.color = v.text_color();
 }
 
@@ -991,7 +995,7 @@ mod tests {
         assert_eq!(known_theme("lime_dark"), "lime_dark");
         let p = palette("lime_dark", &CustomColors::default());
         assert!(p.dark);
-        assert_eq!(p.accent, Color32::from_rgb(0xd2, 0xff, 0x4a));
+        assert_eq!(p.accent, Color32::from_rgb(0xcc, 0xff, 0x00));
     }
 
     #[test]
@@ -1083,6 +1087,7 @@ pub fn apply(ctx: &egui::Context, s: &crate::settings::Settings) {
             radius: look.radius.clamp(0.0, 24.0),
             frame_color: crate::tabcolor::parse(&look.color),
             widget,
+            lime: known_theme(&s.ui_theme) == "lime_dark",
         },
     );
 }
