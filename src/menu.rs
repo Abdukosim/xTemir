@@ -54,9 +54,6 @@ fn badge_color(key: &str, kind: Kind) -> Color32 {
     if kind == Kind::Danger {
         return RED;
     }
-    if lime() {
-        return Color32::from_rgb(0x8f, 0xb8, 0x00);
-    }
     let hash = key
         .bytes()
         .fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
