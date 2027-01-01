@@ -996,8 +996,30 @@ fn chip_fits(ui: &egui::Ui, text: &str) -> bool {
     galley.size().x + 44.0 <= ui.available_width()
 }
 
-/// Width of the two copy buttons on the line between the panes.
-const COPY_W: f32 = 60.0;
+/// The two copy buttons on the line between the panes: the picture, its word,
+/// the tip and the side that the files come from. The words are left out when
+/// a pane of this width has no room for them next to its own buttons.
+fn copy_buttons(ui: &egui::Ui, pane: f32) -> ([(crate::ui::Pic, String, &'static str, Side); 2], f32) {
+    use crate::ui::{BarButton, Pic};
+    let buttons = |words: [String; 2]| {
+        let [down, up] = words;
+        [
+            (Pic::Back, down, "Download the chosen files", Side::Remote),
+            (Pic::Forward, up, "Upload the chosen files to the server", Side::Local),
+        ]
+    };
+    let width = |list: &[(Pic, String, &str, Side)]| -> f32 {
+        1.0 + list.iter().map(|(pic, word, ..)| BarButton::new(*pic, word).width(ui)).sum::<f32>()
+    };
+    let named = buttons(["Download", "Upload"].map(crate::lang::tr));
+    let wide = width(&named);
+    if pane >= 270.0 + wide / 2.0 {
+        return (named, wide);
+    }
+    let bare = buttons(Default::default());
+    let narrow = width(&bare);
+    (bare, narrow)
+}
 
 /// The path as links: `/ root › upload › incoming`. Gives the folder that was
 /// clicked, and whether the path should be typed (double-click).
@@ -3312,7 +3334,13 @@ impl SftpView {
     /// One side as a card: blue for this computer (the client), amber for
     /// the server, so that the two are never mixed up.
     /// They touch in the middle. Returns where the first row starts.
-    fn show_pane(&mut self, ui: &mut egui::Ui, side: Side, out: &mut Vec<(Side, Command)>) -> f32 {
+    fn show_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        side: Side,
+        keep: f32,
+        out: &mut Vec<(Side, Command)>,
+    ) -> f32 {
         let active = self.active == side;
         let fill = ui.visuals().window_fill;
         // The active side is framed in the accent colour, the other in a line.
@@ -3331,14 +3359,21 @@ impl SftpView {
             |ui| {
                 ui.set_width(ui.available_width());
                 let top = ui.cursor().top();
-                self.show_pane_inner(ui, side, out);
+                self.show_pane_inner(ui, side, keep, out);
                 top
             },
         )
         .inner
     }
 
-    fn show_pane_inner(&mut self, ui: &mut egui::Ui, side: Side, out: &mut Vec<(Side, Command)>) {
+    /// `keep` is the room in the first row that the copy buttons take.
+    fn show_pane_inner(
+        &mut self,
+        ui: &mut egui::Ui,
+        side: Side,
+        keep: f32,
+        out: &mut Vec<(Side, Command)>,
+    ) {
         crate::theme::soft_selection(ui);
         let hidden = self.hidden;
         let ready = self.ready();
@@ -3359,9 +3394,7 @@ impl SftpView {
         let mut goto = None;
         // One line when there is room, else two: nothing may cover anything.
         let room = ui.available_width();
-        // The first row leaves the place of the copy buttons free.
-        let keep = COPY_W / 2.0 - 4.0;
-        let wide = room >= 650.0 && !phase.can_reconnect();
+        let wide = room - keep >= 625.0 && !phase.can_reconnect();
         let search_width = (room * if wide { 0.25 } else { 0.42 }).clamp(90.0, 170.0);
         let shown = pane.shown.clone();
         let nav_part = |ui: &mut egui::Ui, out: &mut Vec<(Side, Command)>| {
@@ -4055,17 +4088,20 @@ impl SftpView {
             let x = area.center().x.round();
             let (left, right) = area.split_left_right_at_x(x);
             let mut top = area.top();
+            let (buttons, copy_w) = copy_buttons(ui, x - area.left());
+            // The margin of the pane is 8, and 8 stay free next to the buttons.
+            let keep = copy_w / 2.0;
             crate::ui::in_rect(ui, left, |ui| {
-                top = self.show_pane(ui, Side::Local, &mut commands);
+                top = self.show_pane(ui, Side::Local, keep, &mut commands);
             });
             crate::ui::in_rect(ui, right, |ui| {
-                self.show_pane(ui, Side::Remote, &mut commands);
+                self.show_pane(ui, Side::Remote, keep, &mut commands);
             });
             let skin = crate::theme::skin(ui.ctx());
             let line = skin.frame_color.unwrap_or(ui.visuals().selection.bg_fill);
             ui.painter()
                 .vline(x, area.y_range(), egui::Stroke::new(1.5, line));
-            let size = egui::vec2(COPY_W, crate::ui::BAR_H);
+            let size = egui::vec2(copy_w, crate::ui::BAR_H);
             let place = egui::Rect::from_center_size(egui::pos2(x, top + size.y / 2.0), size);
             let ready = self.ready();
             let builder = egui::UiBuilder::new()
@@ -4073,16 +4109,17 @@ impl SftpView {
                 .layout(egui::Layout::left_to_right(egui::Align::Center));
             let mut copy = ui.new_child(builder);
             crate::ui::bar_group(&mut copy, |ui| {
-                use crate::ui::{BarButton, Pic};
-                for (pic, tip, from) in [
-                    (Pic::Back, "Download the chosen files", Side::Remote),
-                    (Pic::Forward, "Upload the chosen files to the server", Side::Local),
-                ] {
-                    let mut b = BarButton::new(pic, "");
+                for (pic, word, tip, from) in &buttons {
+                    if *from == Side::Local {
+                        crate::ui::bar_line(ui);
+                    }
+                    let mut b = crate::ui::BarButton::new(*pic, word);
+                    // Each arrow is at the edge that it points to.
+                    b.pic_last = *from == Side::Local;
                     b.enabled = ready;
                     b.accent = true;
                     if b.show(ui).on_hover_text(crate::lang::tr(tip)).clicked() {
-                        arrow = Some(from);
+                        arrow = Some(*from);
                     }
                 }
             });
@@ -5265,7 +5302,7 @@ fn queue_compact(
         };
         ui.weak(crate::lang::msg(&summary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Hide the panel")).clicked() {
+            if crate::ui::icon_button(ui, crate::ui::Glyph::Hide, &crate::lang::tr("Hide the panel")).clicked() {
                 cmd = Some(TransferCmd::HidePanel);
             }
             if crate::ui::triangle_text(
@@ -5425,7 +5462,7 @@ fn queue_panel(
                 .size(15.0),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Hide the panel")).clicked() {
+            if crate::ui::icon_button(ui, crate::ui::Glyph::Hide, &crate::lang::tr("Hide the panel")).clicked() {
                 cmd = Some(TransferCmd::HidePanel);
             }
             if crate::ui::triangle_text(

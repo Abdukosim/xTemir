@@ -140,6 +140,8 @@ pub enum Glyph {
     Pause,
     Play,
     Cross,
+    /// Down to the edge: hides a panel.
+    Hide,
     Skip,
 }
 
@@ -150,12 +152,15 @@ pub fn icon_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response
     if response.hovered() || response.has_focus() {
         ui.painter().rect_filled(rect, 5.0, visuals.bg_fill);
     }
-    ui.painter().rect_stroke(
-        rect,
-        5.0,
-        Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
-        egui::StrokeKind::Inside,
-    );
+    // Hiding a panel stops nothing, so it does not look like the stop button.
+    if !matches!(glyph, Glyph::Hide) {
+        ui.painter().rect_stroke(
+            rect,
+            5.0,
+            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+            egui::StrokeKind::Inside,
+        );
+    }
     let color = if matches!(glyph, Glyph::Cross) && response.hovered() {
         crate::theme::error()
     } else {
@@ -184,6 +189,14 @@ pub fn icon_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response
             let s = Stroke::new(1.8, color);
             p.line_segment([c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, 4.0)], s);
             p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, -4.0)], s);
+        }
+        Glyph::Hide => {
+            let s = Stroke::new(1.5, color);
+            p.add(egui::Shape::line(
+                vec![c + egui::vec2(-4.0, -3.5), c + egui::vec2(0.0, 0.5), c + egui::vec2(4.0, -3.5)],
+                s,
+            ));
+            p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, 4.0)], s);
         }
         Glyph::Skip => {
             p.add(egui::Shape::convex_polygon(
@@ -259,7 +272,7 @@ pub fn icon_text_button(ui: &mut egui::Ui, glyph: Glyph, text: &str, danger: boo
                 p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(3.0, 10.0)), 1.0, color);
             }
         }
-        Glyph::Skip => {}
+        Glyph::Skip | Glyph::Hide => {}
     }
     p.text(
         egui::pos2(rect.left() + 26.0, rect.center().y),
@@ -416,6 +429,8 @@ pub struct BarButton<'a> {
     pub accent: bool,
     /// It opens a menu: a small arrow at the end.
     pub menu: bool,
+    /// The picture comes after the text.
+    pub pic_last: bool,
 }
 
 impl<'a> BarButton<'a> {
@@ -427,6 +442,7 @@ impl<'a> BarButton<'a> {
             on: false,
             accent: false,
             menu: false,
+            pic_last: false,
         }
     }
 
@@ -478,10 +494,12 @@ impl<'a> BarButton<'a> {
         let p = ui.painter();
         p.rect_filled(rect.shrink(2.5), 4.0, fill);
         let y = rect.center().y;
-        pic(p, egui::pos2(rect.left() + 15.0, y), self.pic, ink);
+        let last = self.pic_last && !self.text.is_empty();
+        let x = if last { rect.right() - 15.0 } else { rect.left() + 15.0 };
+        pic(p, egui::pos2(x, y), self.pic, ink);
         if !self.text.is_empty() {
             let galley = self.galley(ui);
-            let at = egui::pos2(rect.left() + 30.0, y - galley.size().y / 2.0);
+            let at = egui::pos2(rect.left() + if last { 11.0 } else { 30.0 }, y - galley.size().y / 2.0);
             p.galley(at, galley, color);
         }
         if self.menu {
