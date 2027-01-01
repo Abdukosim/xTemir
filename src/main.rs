@@ -14,6 +14,7 @@ mod files;
 mod escalate;
 mod fonts;
 mod frames;
+mod highlight;
 mod iconb;
 mod icons;
 mod iconset;

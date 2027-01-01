@@ -4,15 +4,16 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{TermMode, viewport_to_point};
+use alacritty_terminal::term::{Term, TermMode, viewport_to_point};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Event, EventFilter, FontId, Key, Modifiers, Pos2, Rect,
     Sense, Stroke, StrokeKind, Vec2, ViewportCommand,
 };
 
+use crate::highlight::{self, Hue};
 use crate::keys;
-use crate::terminal::{Size, Terminal};
+use crate::terminal::{Listener, Size, Terminal};
 use crate::theme::Scheme;
 
 fn indexed(scheme: &Scheme, index: u8) -> Color32 {
@@ -98,6 +99,80 @@ static PASTE_CHUNK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32:
 
 pub fn set_confirm_all_paste(on: bool) {
     CONFIRM_ALL_PASTE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+static HIGHLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Plain output of the terminals drawn next gets colours of the scheme.
+pub fn set_highlight(on: bool) {
+    HIGHLIGHT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The hue of every cell on the screen, row by row. Only for rows in which
+/// the server set no colour or style, and not in full screen programs.
+fn hues(term: &Term<Listener>) -> Vec<Hue> {
+    let (rows, cols) = (term.screen_lines(), term.columns());
+    let mut all = vec![Hue::None; rows * cols];
+    let offset = term.grid().display_offset() as i32;
+    let mut text: Vec<char> = Vec::with_capacity(cols);
+    let mut out = Vec::with_capacity(cols);
+    for r in 0..rows {
+        let line = Line(r as i32 - offset);
+        let row = &term.grid()[line];
+        text.clear();
+        for c in 0..cols {
+            let cell = &row[Column(c)];
+            let styled = Flags::BOLD
+                | Flags::INVERSE
+                | Flags::DIM
+                | Flags::ITALIC
+                | Flags::HIDDEN
+                | Flags::ALL_UNDERLINES;
+            if cell.fg != Color::Named(NamedColor::Foreground)
+                || cell.bg != Color::Named(NamedColor::Background)
+                || cell.flags.intersects(styled)
+            {
+                text.clear();
+                break;
+            }
+            text.push(match cell.c {
+                '\t' => ' ',
+                c => c,
+            });
+        }
+        if text.is_empty() {
+            continue;
+        }
+        // The rest of a wrapped line is not the start of a prompt or listing.
+        let first = line <= term.topmost_line()
+            || !term.grid()[Line(line.0 - 1)][Column(cols - 1)]
+                .flags
+                .contains(Flags::WRAPLINE);
+        highlight::row(&text, first, &mut out);
+        all[r * cols..][..cols].copy_from_slice(&out);
+    }
+    all
+}
+
+/// A hue in the colours of the scheme; the bright variant when the normal one
+/// is hard to read on this background.
+fn hue_color(scheme: &Scheme, hue: Hue) -> Color32 {
+    let index = match hue {
+        Hue::None => return scheme.foreground,
+        Hue::Dim => return scheme.foreground.lerp_to_gamma(scheme.background, 0.35),
+        Hue::Red => 1,
+        Hue::Green => 2,
+        Hue::Yellow => 3,
+        Hue::Blue => 4,
+        Hue::Cyan => 6,
+    };
+    let (normal, bright) = (scheme.ansi(index), scheme.ansi(index + 8));
+    let clear = |c| crate::theme::contrast(c, scheme.background);
+    if clear(normal) >= 3.0 || clear(normal) >= clear(bright) {
+        normal
+    } else {
+        bright
+    }
 }
 
 pub struct Output {
@@ -612,6 +687,14 @@ fn draw(
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
     let rows = term.screen_lines() as i32;
+    let cols = term.columns();
+    let hues = if HIGHLIGHT.load(std::sync::atomic::Ordering::Relaxed)
+        && !term.mode().contains(TermMode::ALT_SCREEN)
+    {
+        hues(&term)
+    } else {
+        Vec::new()
+    };
     let at = |line: Line, column: Column| -> Option<Pos2> {
         let row = line.0 + offset;
         (0..rows)
@@ -659,6 +742,12 @@ fn draw(
             };
         }
         let mut fg = color(scheme, fg_source);
+        let cell_index = (point.line.0 + offset) as usize * cols + point.column.0;
+        if let Some(&hue) = hues.get(cell_index)
+            && hue != Hue::None
+        {
+            fg = hue_color(scheme, hue);
+        }
         let mut bg = color(scheme, data.bg);
         if data.flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);

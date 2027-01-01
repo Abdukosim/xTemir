@@ -3778,6 +3778,7 @@ impl App {
         for tab in &mut self.tabs {
             if tab.session.name == old.name && tab.session.host == old.host {
                 tab.session.style = new.style.clone();
+                tab.session.highlight = new.highlight;
                 tab.session.folder = new.folder.clone();
             }
         }
@@ -5197,6 +5198,7 @@ impl App {
         let locked = cfg.confirm_typing && alert.is_some() && !tab.typing_ok;
         crate::view::set_copy_paste(&self.settings);
         crate::view::set_confirm_all_paste(cfg.alert_paste && alert.is_some());
+        crate::view::set_highlight(tab.session.highlight.resolve(self.settings.highlight));
         let band = match &tab.content {
             Content::Shell {
                 terminal: Ok(_), ..
