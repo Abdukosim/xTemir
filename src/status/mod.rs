@@ -1035,7 +1035,7 @@ pub fn page(ui: &mut egui::Ui, cfg: &mut StatusSettings, live: &mut theme::Live)
     ui.weak(tr("Metrics, their order, your own commands, colours and warning levels are in status_theme.toml. Edit and save: the banner follows."));
     ui.horizontal(|ui| {
         if ui.button(tr("Open theme file")).clicked() {
-            let _ = crate::sftp_view::open_default(live.path());
+            let _ = crate::files::view::open_default(live.path());
         }
         if ui.button(tr("Reset theme")).clicked() {
             live.reset();

@@ -415,7 +415,7 @@ impl<'a> Reader<'a> {
 
 /// Text mode applies to this file: always in `ascii`, by its ending in `auto`.
 fn ascii_for(path: &Path) -> bool {
-    let options = crate::transfer::options();
+    let options = crate::files::session::options();
     match options.mode.as_str() {
         "ascii" => true,
         "auto" => {
@@ -911,7 +911,7 @@ impl<R: Read, W: Write> Client<R, W> {
             return result;
         }
         self.close(&handle)?;
-        let options = crate::transfer::options();
+        let options = crate::files::session::options();
         let text = cfg!(windows) && ascii_for(local);
         if text {
             let mut done = part.clone().into_os_string();
@@ -1120,7 +1120,7 @@ impl<R: Read, W: Write> Client<R, W> {
         if via_part {
             self.replace(&part, remote)?;
         }
-        let options = crate::transfer::options();
+        let options = crate::files::session::options();
         if options.mtime
             && let Ok(modified) = std::fs::metadata(local).and_then(|m| m.modified())
             && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
@@ -1331,7 +1331,7 @@ impl<R: Read, W: Write> Client<R, W> {
         let mut entries = self.list(remote)?;
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in entries {
-            if entry.attributes.is_link() || crate::transfer::excluded(&entry.name) {
+            if entry.attributes.is_link() || crate::files::session::excluded(&entry.name) {
                 continue;
             }
             let inner = format!("{name}/{}", entry.name);
@@ -1424,7 +1424,7 @@ impl<R: Read, W: Write> Client<R, W> {
         let mut entries = self.list(remote)?;
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in entries {
-            if crate::transfer::excluded(&entry.name) {
+            if crate::files::session::excluded(&entry.name) {
                 continue;
             }
             // Links inside a folder could loop or lead anywhere.
@@ -1458,7 +1458,7 @@ impl<R: Read, W: Write> Client<R, W> {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if kind.is_symlink() || crate::transfer::excluded(&name) {
+            if kind.is_symlink() || crate::files::session::excluded(&name) {
                 continue;
             }
             let inner = if rel.is_empty() {
@@ -1492,7 +1492,7 @@ impl<R: Read, W: Write> Client<R, W> {
         for entry in self.list(dir)? {
             if entry.attributes.is_link()
                 || !safe_local_name(&entry.name)
-                || crate::transfer::excluded(&entry.name)
+                || crate::files::session::excluded(&entry.name)
             {
                 continue;
             }
@@ -1647,7 +1647,7 @@ impl<R: Read, W: Write> Client<R, W> {
             .flatten()
             .filter(|e| e.file_type().is_ok_and(|t| !t.is_symlink()))
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|n| !crate::transfer::excluded(n))
+            .filter(|n| !crate::files::session::excluded(n))
             .collect();
         names.sort();
         for entry in names {
@@ -1750,7 +1750,7 @@ impl<R: Read, W: Write> Client<R, W> {
         for entry in std::fs::read_dir(local)? {
             let entry = entry?;
             match entry.file_name().into_string() {
-                Ok(name) if crate::transfer::excluded(&name) => {}
+                Ok(name) if crate::files::session::excluded(&name) => {}
                 Ok(name) if !entry.file_type()?.is_symlink() => names.push(name),
                 _ => skipped += 1,
             }

@@ -2862,7 +2862,7 @@ impl App {
             ui.label(format!(
                 "{}: {}",
                 crate::lang::tr("Size now"),
-                crate::sftp_view::size_text(used)
+                crate::files::view::size_text(used)
             ));
             if ui.button(crate::lang::tr("Open folder")).clicked() {
                 let _ = std::fs::create_dir_all(&audit_dir);
@@ -3129,7 +3129,7 @@ impl App {
             );
             ui.horizontal(|ui| {
                 if ui.button(tr("Open theme file")).clicked() {
-                    let _ = crate::sftp_view::open_default(&theme);
+                    let _ = crate::files::view::open_default(&theme);
                 }
                 if ui.button(tr("Reset theme")).clicked() {
                     let _ = std::fs::write(&theme, include_str!("sessions/default_theme.toml"));
@@ -3173,7 +3173,7 @@ impl App {
             );
             ui.horizontal(|ui| {
                 if ui.button(tr("Open theme file")).clicked() {
-                    let _ = crate::sftp_view::open_default(self.status.live.path());
+                    let _ = crate::files::view::open_default(self.status.live.path());
                 }
                 helper(ui, &self.status.live.path().display().to_string());
             });
@@ -3228,7 +3228,7 @@ impl App {
             });
             ui.horizontal(|ui| {
                 if ui.button(tr("Open theme file")).clicked() {
-                    let _ = crate::sftp_view::open_default(&theme);
+                    let _ = crate::files::view::open_default(&theme);
                 }
                 helper(ui, tr("[hub] part: sizes, radius, colours"));
             });
@@ -4523,7 +4523,7 @@ impl App {
                 if !file.exists() {
                     let _ = std::fs::write(&file, template());
                 }
-                let _ = crate::sftp_view::open_default(&file);
+                let _ = crate::files::view::open_default(&file);
             }
             if ui.button(crate::lang::tr("Reset the colours")).clicked() {
                 let _ = std::fs::write(&file, template());

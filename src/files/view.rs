@@ -10,10 +10,10 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::config::Session;
 use crate::offer::Offer;
-use crate::sftp::{self, Entry};
-use crate::sftp::{Diff, SyncKind, SyncOp};
-use crate::transfer::{Answer, Choice, Conflict, Connection, Reply, Request, Rule, Rules};
-use crate::transfers::{Row, Saved, State, Store, Transfer};
+use crate::files::protocol::{self as sftp, Entry};
+use crate::files::protocol::{Diff, SyncKind, SyncOp};
+use crate::files::session::{Answer, Choice, Conflict, Connection, Reply, Request, Rule, Rules};
+use crate::files::queue::{Row, Saved, State, Store, Transfer};
 use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -595,9 +595,9 @@ pub struct SftpView {
     show_log: bool,
     log_filter: u8,
     /// Files that ended, not written to disk yet.
-    log_pending: Vec<crate::transfers::Entry>,
+    log_pending: Vec<crate::files::queue::Entry>,
     /// What is on disk, read when the window opens.
-    log_view: Vec<crate::transfers::Entry>,
+    log_view: Vec<crate::files::queue::Entry>,
     file_started: Option<std::time::Instant>,
     /// What happened, newest last, for the small log.
     history: Vec<String>,
@@ -1370,7 +1370,7 @@ impl SftpView {
             self.log_view.extend(self.log_pending.iter().cloned());
         }
         if let Some(path) = self.log_path() {
-            crate::transfers::Log::append(&path, &mut self.log_pending);
+            crate::files::queue::Log::append(&path, &mut self.log_pending);
         }
     }
 
@@ -1380,7 +1380,7 @@ impl SftpView {
             self.flush_log();
             self.log_view = self
                 .log_path()
-                .map(|p| crate::transfers::Log::load(&p).entries)
+                .map(|p| crate::files::queue::Log::load(&p).entries)
                 .unwrap_or_default();
             let host = self.audit_host.clone();
             self.log_view.retain(|e| e.host == host);
@@ -1396,7 +1396,7 @@ impl SftpView {
         let mut open = true;
         let mut clear = false;
         let mut filter = self.log_filter;
-        let rows: Vec<&crate::transfers::Entry> = self
+        let rows: Vec<&crate::files::queue::Entry> = self
             .log_view
             .iter()
             .chain(self.log_pending.iter())
@@ -1483,7 +1483,7 @@ impl SftpView {
             self.log_pending.clear();
             self.log_view.clear();
             if let Some(path) = self.log_path() {
-                crate::transfers::Log::clear(&path, &self.audit_host);
+                crate::files::queue::Log::clear(&path, &self.audit_host);
             }
         }
         if !open {
@@ -1975,7 +1975,7 @@ impl SftpView {
                             .take()
                             .map_or_else(Default::default, |s| s.elapsed());
                         let entry =
-                            crate::transfers::Entry::new(&self.audit_host, &job, &outcome, 0, took);
+                            crate::files::queue::Entry::new(&self.audit_host, &job, &outcome, 0, took);
                         self.log_pending.push(entry);
                     }
                     if let Some((job, state, done)) = t.event(event) {
@@ -2887,7 +2887,7 @@ impl SftpView {
                 }
                 crate::menu::separator(ui);
                 crate::iconset::submenu(ui, "Sort", "Speed limit", |ui| {
-                    let now = (crate::transfer::limit() / 1024) as u32;
+                    let now = (crate::files::session::limit() / 1024) as u32;
                     for (kbps, label) in [
                         (0u32, "No limit"),
                         (256, "256 KB/s"),
@@ -3562,7 +3562,7 @@ impl SftpView {
                     c.skip.store(true, Ordering::Relaxed);
                 }
             }
-            TransferCmd::Graph => crate::transfer::toggle_graph(),
+            TransferCmd::Graph => crate::files::session::toggle_graph(),
             TransferCmd::Fold => {
                 if let Some(t) = &mut self.transfer {
                     t.folded = !t.folded;
@@ -4718,7 +4718,7 @@ fn card<R>(
 /// The speed of the chosen time window as an area under a line. Returns a
 /// new window (minutes) when one is picked.
 fn speed_graph(ui: &mut egui::Ui, t: &Transfer) -> Option<u32> {
-    let minutes = crate::transfer::graph_minutes();
+    let minutes = crate::files::session::graph_minutes();
     let window = minutes as f32 * 60.0;
     let mut picked = None;
     ui.horizontal(|ui| {
@@ -5021,7 +5021,7 @@ fn queue_panel(
         old(&[State::Failed, State::Interrupted, State::Skipped]),
     ];
     let names = ["Queued", "In Progress", "Completed", "Failed"];
-    let limit_kbps = (crate::transfer::limit() / 1024) as u32;
+    let limit_kbps = (crate::files::session::limit() / 1024) as u32;
     let limit_text = |kbps: u32| -> String {
         if kbps == 0 {
             crate::lang::tr("Unlimited")
@@ -5625,7 +5625,7 @@ fn transfer_panel(ui: &mut egui::Ui, t: &Transfer) -> Option<TransferCmd> {
         ui.add_space(4.0);
 
         let mut picked_minutes = None;
-        let graph = crate::transfer::graph_open() && !t.folded;
+        let graph = crate::files::session::graph_open() && !t.folded;
         ui.columns(if graph { 2 } else { 1 }, |cols| {
             if let Some(side) = cols.get_mut(1) {
                 picked_minutes = speed_graph(side, t);
@@ -5665,7 +5665,7 @@ fn transfer_panel(ui: &mut egui::Ui, t: &Transfer) -> Option<TransferCmd> {
                 };
                 ui.label(bytes);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let graph_label = if crate::transfer::graph_open() {
+                    let graph_label = if crate::files::session::graph_open() {
                         "📈 Hide graph"
                     } else {
                         "📈 Speed graph"
@@ -5732,7 +5732,7 @@ fn transfer_panel(ui: &mut egui::Ui, t: &Transfer) -> Option<TransferCmd> {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.weak(egui::RichText::new(format!("{:.0}%", t.fraction() * 100.0)).small());
-                    let now = crate::transfer::limit() / 1024;
+                    let now = crate::files::session::limit() / 1024;
                     let label = |kbps: u64| {
                         if kbps == 0 {
                             crate::lang::tr("Unlimited")

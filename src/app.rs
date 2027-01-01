@@ -16,7 +16,7 @@ use crate::options::{OptionsState, Page};
 use crate::panes::{Dir, Pane, Panes};
 use crate::sessionlog::LogConfig;
 use crate::settings::{Gateway, Settings, Side};
-use crate::sftp_view::{SftpView, ViewEvent};
+use crate::files::{SftpView, ViewEvent};
 use crate::terminal::Terminal;
 use crate::theme;
 use crate::update::Release;
@@ -654,7 +654,7 @@ pub enum Action {
     /// send the request that was refused.
     SftpSudo(
         Option<zeroize::Zeroizing<String>>,
-        Option<crate::transfer::Request>,
+        Option<crate::files::session::Request>,
     ),
     New(String),
     Edit(usize),
@@ -2953,7 +2953,7 @@ impl App {
             }
             Action::GraphMinutes(m) => {
                 self.settings.sftp_graph_minutes = m.clamp(1, 720);
-                crate::transfer::set_graph_minutes(self.settings.sftp_graph_minutes);
+                crate::files::session::set_graph_minutes(self.settings.sftp_graph_minutes);
                 self.save_settings();
             }
             Action::StartAt(time) => {
@@ -5423,9 +5423,9 @@ impl App {
                         .cloned()
                         .unwrap_or_default();
                 }
-                crate::transfer::set_limit(u64::from(self.settings.sftp_limit_kbps) * 1024);
-                crate::transfer::set_graph_minutes(self.settings.sftp_graph_minutes);
-                crate::transfer::set_options(crate::transfer::Options {
+                crate::files::session::set_limit(u64::from(self.settings.sftp_limit_kbps) * 1024);
+                crate::files::session::set_graph_minutes(self.settings.sftp_graph_minutes);
+                crate::files::session::set_options(crate::files::session::Options {
                     mtime: self.settings.sftp_mtime,
                     verify: self.settings.sftp_verify,
                     mode: self.settings.sftp_mode.clone(),
