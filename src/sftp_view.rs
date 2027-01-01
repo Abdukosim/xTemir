@@ -4765,11 +4765,7 @@ fn queue_panel(
                 .size(15.0),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .button("×")
-                .on_hover_text(crate::lang::tr("Hide the panel"))
-                .clicked()
-            {
+            if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Hide the panel")).clicked() {
                 cmd = Some(TransferCmd::HidePanel);
             }
             let mut mb = if limit_kbps > 0 { limit_kbps } else { last_limit } as f64 / 1024.0;
@@ -4883,23 +4879,27 @@ fn queue_panel(
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
-                                                    if ui.small_button("×").on_hover_text(crate::lang::tr("Cancel")).clicked() {
+                                                    if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Cancel")).clicked() {
                                                         cmd = Some(TransferCmd::Cancel);
                                                     }
                                                     let paused = t.is_some_and(|t| t.paused);
-                                                    if ui
-                                                        .small_button(crate::lang::tr(if paused { "Resume" } else { "Pause" }))
-                                                        .clicked()
-                                                    {
+                                                    let (glyph, tip) = if paused {
+                                                        (crate::ui::Glyph::Play, "Resume")
+                                                    } else {
+                                                        (crate::ui::Glyph::Pause, "Pause")
+                                                    };
+                                                    if crate::ui::icon_button(ui, glyph, &crate::lang::tr(tip)).clicked() {
                                                         cmd = Some(TransferCmd::Pause);
                                                     }
                                                     if !row.folder
-                                                        && ui
-                                                            .small_button(crate::lang::tr("Skip"))
-                                                            .on_hover_text(crate::lang::tr(
+                                                        && crate::ui::icon_button(
+                                                            ui,
+                                                            crate::ui::Glyph::Skip,
+                                                            &crate::lang::tr(
                                                                 "Leave this file for now and go on with the next one; it can be resumed later",
-                                                            ))
-                                                            .clicked()
+                                                            ),
+                                                        )
+                                                        .clicked()
                                                     {
                                                         cmd = Some(TransferCmd::SkipFile);
                                                     }
@@ -5107,10 +5107,7 @@ fn queue_panel(
                 }
                     }
                     let mut on = limit_kbps > 0;
-                    if ui
-                        .checkbox(&mut on, crate::lang::tr("Limit Active"))
-                        .changed()
-                    {
+                    if crate::ui::switch(ui, &mut on, &crate::lang::tr("Limit Active")).changed() {
                         cmd = Some(TransferCmd::Limit(if on { last_limit.max(1) } else { 0 }));
                     }
                 });
