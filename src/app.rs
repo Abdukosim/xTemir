@@ -688,8 +688,10 @@ pub enum Action {
     MoveTab(u64, Option<u64>),
     /// Moves the tab bar to a side of the window.
     TabBar(Side),
-    /// Puts the Session Manager on the right (or the left) side.
-    ManagerRight(bool),
+    /// Opens the "Run on hosts" window with these sessions ticked.
+    ScriptOnHosts(Vec<Session>),
+    /// Starts the script of that window on these sessions.
+    RunOnHosts(Vec<Session>),
     Disconnect,
     /// Closes the connection of one tab.
     DisconnectTab(u64),
@@ -796,6 +798,8 @@ pub struct App {
     pub groups_folded: bool,
     pub dialog: Option<Dialog>,
     pub snip: crate::snippets_panel::PanelState,
+    /// The "Run on hosts" window, while it is open or still working.
+    pub host_run: Option<crate::hostrun::HostRun>,
     /// A running check for a newer version.
     update_rx: Option<std::sync::mpsc::Receiver<Result<Option<Release>, String>>>,
     /// The key being put on a server: the session and the result.
@@ -895,6 +899,7 @@ impl App {
             groups_folded: false,
             dialog: None,
             snip: Default::default(),
+            host_run: None,
             update_rx: None,
             update_last: std::time::Instant::now(),
             update_note: String::new(),
@@ -2470,6 +2475,7 @@ impl App {
         let locked = match &action {
             Action::Connect(sessions) => self.needs_unlock(sessions.iter()),
             Action::Files(session) => self.needs_unlock(std::iter::once(session)),
+            Action::RunOnHosts(sessions) => self.needs_unlock(sessions.iter()),
             Action::SendSudo => {
                 self.keepass.is_none() && !self.settings.keepass_database.is_empty()
             }
@@ -2974,10 +2980,8 @@ impl App {
                 self.settings.tab_bar = side;
                 self.save_settings();
             }
-            Action::ManagerRight(right) => {
-                self.settings.manager_right = right;
-                self.save_settings();
-            }
+            Action::ScriptOnHosts(sessions) => self.open_host_run(&sessions),
+            Action::RunOnHosts(sessions) => self.start_host_run(sessions),
             Action::ShowLog(id) => {
                 let found = self.tabs.iter().find(|t| t.id == id).map(|t| {
                     let text = match t.content.terminal() {
@@ -3108,6 +3112,8 @@ impl App {
 
     fn menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::MenuBar::new().ui(ui, |ui| {
+            // Room around each title, so the menus are easy to tell apart.
+            ui.spacing_mut().button_padding.x = 7.0;
             crate::menu::bar(ui, &crate::lang::tr("File"), |ui| {
                 crate::menu::section(ui, "New");
                 if crate::menu::Item::new(
@@ -3389,6 +3395,10 @@ impl App {
                 };
                 if crate::iconset::button(ui, "Snippets Panel", label, true).clicked() {
                     actions.push(Action::ToggleSnippets);
+                    ui.close();
+                }
+                if crate::iconset::button(ui, "Snippet", "Run on Hosts…", true).clicked() {
+                    actions.push(Action::ScriptOnHosts(Vec::new()));
                     ui.close();
                 }
                 if crate::iconset::button(ui, "Edit Snippets…", "Edit Snippets…", true).clicked()
@@ -3906,8 +3916,6 @@ impl App {
                         ui.close();
                     }
                 }
-                ui.separator();
-                this.manager_side_menu(ui, actions);
             });
         };
         if vertical {
@@ -3926,7 +3934,7 @@ impl App {
         }
     }
 
-    /// Where the tab bar and the Session Manager are.
+    /// Where the tab bar is.
     fn tab_bar_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         crate::iconset::submenu(ui, "Tab Bar Position", "Tab Bar Position", |ui| {
             crate::menu::section(ui, "Tab bar");
@@ -3938,25 +3946,6 @@ impl App {
                     .clicked()
                 {
                     actions.push(Action::TabBar(side));
-                    ui.close();
-                }
-            }
-        });
-        self.manager_side_menu(ui, actions);
-    }
-
-    /// "Session Manager Side" and its two choices.
-    fn manager_side_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        crate::iconset::submenu(ui, "Session Manager Side", "Session Manager Side", |ui| {
-            crate::menu::section(ui, "Session Manager");
-            for (right, name) in [(false, "Left"), (true, "Right")] {
-                let on = self.settings.manager_right == right;
-                if crate::menu::Item::new("", crate::lang::tr(name))
-                    .radio(on)
-                    .show(ui)
-                    .clicked()
-                {
-                    actions.push(Action::ManagerRight(right));
                     ui.close();
                 }
             }
@@ -6025,6 +6014,7 @@ impl eframe::App for App {
             // The connections go on behind the lock.
             self.anti_idle(&ctx);
             self.poll_files();
+            self.host_run_tick(&ctx);
             self.lock_screen_ui(ui);
             crate::embed::finish();
             return;
@@ -6061,6 +6051,7 @@ impl eframe::App for App {
         );
         self.tray_tick(&ctx);
         self.status_tick(&ctx);
+        self.host_run_tick(&ctx);
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quit_confirmed
             && self.tabs.iter().any(Tab::is_running)
@@ -6147,6 +6138,7 @@ impl eframe::App for App {
             panel.show(ui, |ui| self.tab_bar(ui, &mut actions));
         }
         egui::CentralPanel::no_frame().show(ui, |ui| self.central(ui, &mut actions));
+        self.host_run_window(&ctx, &mut actions);
         crate::embed::finish();
 
         for action in actions {

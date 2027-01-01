@@ -15,6 +15,7 @@ mod escalate;
 mod fonts;
 mod frames;
 mod highlight;
+mod hostrun;
 mod iconb;
 mod icons;
 mod iconset;

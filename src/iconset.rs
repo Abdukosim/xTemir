@@ -713,15 +713,6 @@ const ENTRIES: &[Entry] = &[
             r##"<rect x="2.5" y="3" width="4" height="2.6" rx=".5" fill="url(#blue)"/><rect x="7" y="3" width="4" height="2.6" rx=".5" fill="#c9d6e4"/><rect x="2.5" y="6" width="11" height="7" rx=".6" fill="#1d2733"/>"##
         ),
     },
-    Entry {
-        key: "Session Manager Side",
-        line: r##"<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11M3 5.5h1.5M3 8h1.5M3 10.5h1.5"/>"##,
-        tango: tango!("view-fullscreen"),
-        glossy: concat!(
-            g_window!(),
-            r##"<rect x="2.5" y="3" width="4" height="10" rx=".6" fill="#fff"/><path d="M3.4 5h2.2M3.4 7.2h2.2M3.4 9.4h2.2" stroke="#2f78cf" stroke-width="1.1" stroke-linecap="round"/><rect x="7.3" y="3" width="6.2" height="10" rx=".6" fill="#1d2733"/>"##
-        ),
-    },
     // The menus of the file window.
     Entry {
         key: "Parent Folder",
