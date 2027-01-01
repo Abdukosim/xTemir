@@ -258,6 +258,25 @@ fn square(ui: &egui::Ui, center: egui::Pos2, page: u8, color: egui::Color32) {
     page_glyph(ui.painter(), r, page_look(page), color);
 }
 
+/// A choice of on, off, or what the global option says.
+fn on_off_combo(ui: &mut egui::Ui, salt: &str, value: &mut crate::config::Legacy) {
+    use crate::config::Legacy;
+    let name = |v: Legacy| {
+        crate::lang::tr(match v {
+            Legacy::Default => "Default (Options)",
+            Legacy::On => "On",
+            Legacy::Off => "Off",
+        })
+    };
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(name(*value))
+        .show_ui(ui, |ui| {
+            for v in [Legacy::Default, Legacy::On, Legacy::Off] {
+                ui.selectable_value(value, v, name(v));
+            }
+        });
+}
+
 /// One row of the page list of the session dialog: a line icon and the name.
 fn page_item(ui: &mut egui::Ui, selected: bool, page: u8, text: &str) -> egui::Response {
     let (rect, resp) =
@@ -671,6 +690,13 @@ let (ssh, serial, local) =
                             if crate::ui::secondary(ui, crate::lang::tr("Reset")).clicked() {
                                 draft.style = crate::config::TabStyle::default();
                             }
+                            if ssh || serial || draft.is_local() || draft.protocol == "telnet" {
+                                ui.add_space(8.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(crate::lang::tr("Color plain output"));
+                                    on_off_combo(ui, "session highlight", &mut draft.highlight);
+                                });
+                            }
                         } else if matches!(tab_now, 0 | 5) {
                         if tab_now == 0 {
                         section_head(ui, 0, "Connection");
@@ -881,21 +907,7 @@ let (ssh, serial, local) =
                             ] {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.add_sized([110.0, 18.0], egui::Label::new(crate::lang::tr(label)));
-                                    egui::ComboBox::from_id_salt(salt)
-                                        .selected_text(crate::lang::tr(match field {
-                                            crate::config::Legacy::Default => "Default (Options)",
-                                            crate::config::Legacy::On => "On",
-                                            crate::config::Legacy::Off => "Off",
-                                        }))
-                                        .show_ui(ui, |ui| {
-                                            for (v, n) in [
-                                                (crate::config::Legacy::Default, "Default (Options)"),
-                                                (crate::config::Legacy::On, "On"),
-                                                (crate::config::Legacy::Off, "Off"),
-                                            ] {
-                                                ui.selectable_value(field, v, crate::lang::tr(n));
-                                            }
-                                        });
+                                    on_off_combo(ui, salt, field);
                                 });
                             }
                             if draft.legacy_algorithms.is_on() || draft.legacy_sftp.is_on() {

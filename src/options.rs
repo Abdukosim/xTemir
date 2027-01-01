@@ -4123,6 +4123,18 @@ impl App {
             card_end(frame_card, outer);
             return self.appearance_applied(outer.ctx(), &before);
         }
+        ui.add_space(4.0);
+        crate::options::widgets::switch(
+            ui,
+            &mut self.settings.highlight,
+            crate::lang::tr("Color plain output with the colors above"),
+        );
+        helper(
+            ui,
+            crate::lang::tr(
+                "For servers whose shell sends no colors: prompt, ls -l, errors, warnings, IP addresses and paths. Rows that the server colors itself and programs like vim stay as they are. One host can have its own choice in Session Properties > Appearance.",
+            ),
+        );
         self.term_type_card(ui);
         let scheme = theme::find(&self.settings.scheme);
         let size = self.settings.font_size;

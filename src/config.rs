@@ -76,6 +76,8 @@ pub struct Session {
     pub user: String,
     pub identity_file: String,
     pub jump_host: String,
+    /// Colours for plain terminal output: on, off, or the global option.
+    pub highlight: Legacy,
     /// Allow old algorithms for old switches and appliances.
     pub legacy_algorithms: Legacy,
     /// The same for the file transfer (SFTP) of this host.
@@ -313,6 +315,7 @@ impl Default for Session {
             user: String::new(),
             identity_file: String::new(),
             jump_host: String::new(),
+            highlight: Legacy::Default,
             legacy_algorithms: Legacy::Default,
             legacy_sftp: Legacy::Default,
             legacy_kex: String::new(),

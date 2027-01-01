@@ -704,6 +704,8 @@ pub struct Settings {
     pub keyboard: crate::keys::Layout,
     /// TERM sent to remote and local shells.
     pub term_type: String,
+    /// Output without colours of its own is shown in the colours of the scheme.
+    pub highlight: bool,
     /// Connect again when an SSH connection is lost.
     pub auto_reconnect: bool,
     /// Seconds of quiet before an anti-idle character is sent.
@@ -879,6 +881,7 @@ impl Default for Settings {
             quick_history_group: true,
             keyboard: crate::keys::Layout::default(),
             term_type: "xterm-256color".into(),
+            highlight: true,
             auto_reconnect: true,
             anti_idle_secs: 120,
             anti_idle_text: "\\0".into(),
