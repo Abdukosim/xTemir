@@ -152,7 +152,11 @@ pub fn editor(
                 .width(240.0)
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut style.theme, String::new(), default_label);
+                    ui.selectable_value(
+                        &mut style.theme,
+                        String::new(),
+                        crate::lang::msg(&default_label),
+                    );
                     for scheme in theme::all() {
                         ui.selectable_value(&mut style.theme, scheme.name.to_string(), scheme.name);
                     }

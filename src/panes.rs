@@ -159,6 +159,30 @@ impl Panes {
         count(&self.root)
     }
 
+    /// Calls `f` for every pane.
+    pub fn each(&self, mut f: impl FnMut(&Pane)) {
+        each(&self.root, &mut |p| f(p));
+    }
+
+    /// Ends the program of every pane.
+    pub fn kill(&mut self) {
+        fn walk(node: &mut Node) {
+            match node {
+                Node::Leaf(p) => {
+                    if let Ok(t) = &mut p.terminal {
+                        t.kill();
+                    }
+                }
+                Node::Split { a, b, .. } => {
+                    walk(a);
+                    walk(b);
+                }
+                Node::Empty => {}
+            }
+        }
+        walk(&mut self.root);
+    }
+
     pub fn any_running(&self) -> bool {
         let mut running = false;
         each(&self.root, &mut |p| {

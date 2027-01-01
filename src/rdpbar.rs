@@ -15,17 +15,44 @@ use eframe::egui::{
 };
 use serde::{Deserialize, Serialize};
 
-// Nord palette.
-const BAR: Color32 = Color32::from_rgb(0x2e, 0x34, 0x40);
-const HOVER: Color32 = Color32::from_rgb(0x3b, 0x42, 0x52);
-const BORDER: Color32 = Color32::from_rgb(0x43, 0x4c, 0x5e);
-const TEXT: Color32 = Color32::from_rgb(0xec, 0xef, 0xf4);
-const TEXT2: Color32 = Color32::from_rgb(0xd8, 0xde, 0xe9);
-const MUTED: Color32 = Color32::from_rgb(0x81, 0xa1, 0xc1);
-const ACCENT: Color32 = Color32::from_rgb(0x88, 0xc0, 0xd0);
-const RED: Color32 = Color32::from_rgb(0xbf, 0x61, 0x6a);
-const YELLOW: Color32 = Color32::from_rgb(0xeb, 0xcb, 0x8b);
-const GREEN: Color32 = Color32::from_rgb(0xa3, 0xbe, 0x8c);
+/// The colours of the bar: those of the theme.
+mod pal {
+    use eframe::egui::Color32;
+
+    fn p() -> crate::theme::Palette {
+        crate::theme::current()
+    }
+    pub fn bar_fill() -> Color32 {
+        p().panel
+    }
+    pub fn hover_fill() -> Color32 {
+        p().button_hover
+    }
+    pub fn border() -> Color32 {
+        p().line
+    }
+    pub fn text_color() -> Color32 {
+        p().text
+    }
+    pub fn text2() -> Color32 {
+        p().text.lerp_to_gamma(p().weak_text, 0.2)
+    }
+    pub fn muted() -> Color32 {
+        p().weak_text
+    }
+    pub fn accent() -> Color32 {
+        p().accent
+    }
+    pub fn red() -> Color32 {
+        p().error
+    }
+    pub fn yellow() -> Color32 {
+        p().warn
+    }
+    pub fn green() -> Color32 {
+        p().ok
+    }
+}
 
 const ICON: f32 = 16.0;
 const STROKE: f32 = 1.6;
@@ -253,16 +280,16 @@ impl Env {
 
     fn fill(self) -> Color32 {
         match self {
-            Env::Prod => RED,
-            Env::Test => YELLOW,
-            Env::Dev => GREEN,
+            Env::Prod => pal::red(),
+            Env::Test => pal::yellow(),
+            Env::Dev => pal::green(),
         }
     }
 
     fn ink(self) -> Color32 {
         match self {
-            Env::Prod => TEXT,
-            _ => BAR,
+            Env::Prod => pal::text_color(),
+            _ => pal::bar_fill(),
         }
     }
 
@@ -508,8 +535,8 @@ impl RdpBar {
                 // and must not cover the tab strip above it.
                 ui.set_clip_rect(ui.clip_rect().intersect(view));
                 let framed = egui::Frame::new()
-                    .fill(BAR)
-                    .stroke(Stroke::new(1.0, BORDER))
+                    .fill(pal::bar_fill())
+                    .stroke(Stroke::new(1.0, pal::border()))
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(egui::Margin::symmetric(6, 3))
                     .show(ui, |ui| {
@@ -525,7 +552,8 @@ impl RdpBar {
                         pos2(rect.center().x, rect.bottom() - HANDLE_H / 2.0),
                         vec2(36.0, 3.0),
                     );
-                    ui.painter().rect_filled(h, CornerRadius::same(2), MUTED);
+                    ui.painter()
+                        .rect_filled(h, CornerRadius::same(2), pal::muted());
                 }
                 rect
             });
@@ -593,8 +621,12 @@ impl RdpBar {
             r
         } else {
             let r = ui.add(
-                egui::Label::new(egui::RichText::new(&self.host).size(12.5).color(TEXT))
-                    .sense(Sense::hover()),
+                egui::Label::new(
+                    egui::RichText::new(&self.host)
+                        .size(12.5)
+                        .color(pal::text_color()),
+                )
+                .sense(Sense::hover()),
             );
             anchors.env = r.rect;
             r
@@ -700,7 +732,7 @@ impl RdpBar {
                     ui.label(
                         egui::RichText::new(crate::lang::tr("Environment tags"))
                             .size(11.5)
-                            .color(MUTED),
+                            .color(pal::muted()),
                     );
                     ui.add_space(4.0);
                     for e in Env::ALL {
@@ -708,9 +740,9 @@ impl RdpBar {
                             badge(ui, e);
                             let mut text = egui::RichText::new(crate::lang::tr(e.info()))
                                 .size(12.0)
-                                .color(TEXT2);
+                                .color(pal::text2());
                             if env == Some(e) {
-                                text = text.strong().color(TEXT);
+                                text = text.strong().color(pal::text_color());
                             }
                             ui.label(text);
                         });
@@ -976,7 +1008,7 @@ impl RdpBar {
                 crate::lang::tr(bandwidth)
             );
             ui.add_space(2.0);
-            ui.label(egui::RichText::new(line).size(11.5).color(MUTED));
+            ui.label(egui::RichText::new(line).size(11.5).color(pal::muted()));
 
             section_icon(ui, Icon::Share, "Sharing & Redirection");
             switch_row(ui, "Clipboard (text and images)", &mut profile.clipboard);
@@ -1006,11 +1038,18 @@ impl RdpBar {
                 let apply_btn = egui::Button::new(
                     egui::RichText::new(crate::lang::tr("Apply"))
                         .size(12.5)
-                        .color(if dirty { BAR } else { MUTED })
+                        .color(if dirty { pal::bar_fill() } else { pal::muted() })
                         .strong(),
                 )
-                .fill(if dirty { ACCENT } else { BAR })
-                .stroke(Stroke::new(1.0, if dirty { ACCENT } else { BORDER }))
+                .fill(if dirty {
+                    pal::accent()
+                } else {
+                    pal::bar_fill()
+                })
+                .stroke(Stroke::new(
+                    1.0,
+                    if dirty { pal::accent() } else { pal::border() },
+                ))
                 .corner_radius(CornerRadius::same(6))
                 .min_size(vec2(w, 30.0));
                 if ui
@@ -1023,11 +1062,11 @@ impl RdpBar {
                 let save_btn = egui::Button::new(
                     egui::RichText::new(crate::lang::tr("Save to Host Settings"))
                         .size(12.5)
-                        .color(TEXT)
+                        .color(pal::text_color())
                         .strong(),
                 )
-                .fill(HOVER)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(pal::hover_fill())
+                .stroke(Stroke::new(1.0, pal::border()))
                 .corner_radius(CornerRadius::same(6))
                 .min_size(vec2(w, 30.0));
                 if ui.add(save_btn).clicked() {
@@ -1098,7 +1137,7 @@ impl RdpBar {
                 for text in ["Send Local Clipboard to Remote", "Fetch Remote Clipboard"] {
                     let b =
                         egui::Button::new(egui::RichText::new(crate::lang::tr(text)).size(11.5))
-                            .stroke(Stroke::new(1.0, BORDER))
+                            .stroke(Stroke::new(1.0, pal::border()))
                             .corner_radius(CornerRadius::same(6))
                             .min_size(vec2(w, 26.0));
                     ui.add_enabled(false, b)
@@ -1111,17 +1150,17 @@ impl RdpBar {
                 ui.label(
                     egui::RichText::new(crate::lang::tr("Status:"))
                         .size(12.5)
-                        .color(TEXT2),
+                        .color(pal::text2()),
                 );
                 let (text, color) = if active {
-                    ("Connected & Synchronized", GREEN)
+                    ("Connected & Synchronized", pal::green())
                 } else {
-                    ("Off in this connection", MUTED)
+                    ("Off in this connection", pal::muted())
                 };
                 ui.label(
                     egui::RichText::new(crate::lang::tr(text))
                         .size(12.5)
-                        .color(TEXT2),
+                        .color(pal::text2()),
                 );
                 let (r, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
                 ui.painter().circle_filled(r.center(), 3.5, color);
@@ -1132,7 +1171,7 @@ impl RdpBar {
                         "Press Apply to connect again with this change.",
                     ))
                     .size(11.0)
-                    .color(YELLOW),
+                    .color(pal::yellow()),
                 );
             }
 
@@ -1142,11 +1181,18 @@ impl RdpBar {
                 let apply_btn = egui::Button::new(
                     egui::RichText::new(crate::lang::tr("Apply"))
                         .size(12.5)
-                        .color(if dirty { BAR } else { MUTED })
+                        .color(if dirty { pal::bar_fill() } else { pal::muted() })
                         .strong(),
                 )
-                .fill(if dirty { ACCENT } else { BAR })
-                .stroke(Stroke::new(1.0, if dirty { ACCENT } else { BORDER }))
+                .fill(if dirty {
+                    pal::accent()
+                } else {
+                    pal::bar_fill()
+                })
+                .stroke(Stroke::new(
+                    1.0,
+                    if dirty { pal::accent() } else { pal::border() },
+                ))
                 .corner_radius(CornerRadius::same(6))
                 .min_size(vec2(w, 30.0));
                 if ui
@@ -1159,11 +1205,11 @@ impl RdpBar {
                 let save_btn = egui::Button::new(
                     egui::RichText::new(crate::lang::tr("Save as Default"))
                         .size(12.5)
-                        .color(TEXT)
+                        .color(pal::text_color())
                         .strong(),
                 )
-                .fill(HOVER)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(pal::hover_fill())
+                .stroke(Stroke::new(1.0, pal::border()))
                 .corner_radius(CornerRadius::same(6))
                 .min_size(vec2(w, 30.0));
                 if ui.add(save_btn).clicked() {
@@ -1233,13 +1279,13 @@ impl RdpBar {
                 small_title(ui, "Shared folders list");
                 let mut stop = false;
                 egui::Frame::new()
-                    .stroke(Stroke::new(1.0, BORDER))
+                    .stroke(Stroke::new(1.0, pal::border()))
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
                         if let Some(path) = &shared {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(path).size(11.5).color(TEXT2));
+                                ui.label(egui::RichText::new(path).size(11.5).color(pal::text2()));
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -1251,9 +1297,9 @@ impl RdpBar {
                                             stop = true;
                                         }
                                         ui.label(
-                                            egui::RichText::new("Read-Write")
+                                            egui::RichText::new(crate::lang::tr("Read-Write"))
                                                 .size(10.5)
-                                                .color(GREEN),
+                                                .color(pal::green()),
                                         );
                                     },
                                 );
@@ -1272,7 +1318,7 @@ impl RdpBar {
             if dirty {
                 ui.add_space(8.0);
                 egui::Frame::new()
-                    .fill(HOVER)
+                    .fill(pal::hover_fill())
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
@@ -1281,16 +1327,16 @@ impl RdpBar {
                                 "Requires reconnection to apply changes",
                             ))
                             .size(11.5)
-                            .color(YELLOW),
+                            .color(pal::yellow()),
                         );
                         ui.add_space(4.0);
                         let btn = egui::Button::new(
                             egui::RichText::new(crate::lang::tr("Apply & Reconnect"))
                                 .size(12.5)
-                                .color(BAR)
+                                .color(pal::bar_fill())
                                 .strong(),
                         )
-                        .fill(ACCENT)
+                        .fill(pal::accent())
                         .stroke(Stroke::NONE)
                         .corner_radius(CornerRadius::same(6))
                         .min_size(vec2(ui.available_width(), 28.0));
@@ -1305,7 +1351,7 @@ impl RdpBar {
                     "Progress of transfers will be shown here (soon).",
                 ))
                 .size(11.5)
-                .color(MUTED),
+                .color(pal::muted()),
             );
             if profile.drive {
                 ui.label(
@@ -1313,7 +1359,7 @@ impl RdpBar {
                         "The folder is the drive \"xTemir\" (This PC) on the remote side.",
                     ))
                     .size(11.0)
-                    .color(MUTED),
+                    .color(pal::muted()),
                 );
             }
         });
@@ -1346,14 +1392,14 @@ impl RdpBar {
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(BAR.gamma_multiply(alpha))
-                    .stroke(Stroke::new(1.0, BORDER.gamma_multiply(alpha)))
+                    .fill(pal::bar_fill().gamma_multiply(alpha))
+                    .stroke(Stroke::new(1.0, pal::border().gamma_multiply(alpha)))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                            let c = GREEN.gamma_multiply(alpha);
+                            let c = pal::green().gamma_multiply(alpha);
                             ui.painter().line_segment(
                                 [
                                     r.left_center() + vec2(1.0, 1.0),
@@ -1368,7 +1414,7 @@ impl RdpBar {
                             ui.label(
                                 egui::RichText::new(text)
                                     .size(12.0)
-                                    .color(TEXT.gamma_multiply(alpha)),
+                                    .color(pal::text_color().gamma_multiply(alpha)),
                             );
                         });
                     });
@@ -1418,8 +1464,8 @@ fn popup(
         .sense(Sense::click_and_drag())
         .show(ctx, |ui| {
             let frame = egui::Frame::new()
-                .fill(BAR)
-                .stroke(Stroke::new(1.0, BORDER))
+                .fill(pal::bar_fill())
+                .stroke(Stroke::new(1.0, pal::border()))
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(egui::Margin::same(12));
             let r = frame.show(ui, |ui| {
@@ -1435,12 +1481,12 @@ fn popup(
 fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(8.0);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, BORDER);
+    ui.painter().rect_filled(r, 0.0, pal::border());
     ui.add_space(6.0);
     ui.label(
         egui::RichText::new(crate::lang::tr(title))
             .size(11.5)
-            .color(MUTED),
+            .color(pal::muted()),
     );
     ui.add_space(2.0);
 }
@@ -1449,15 +1495,15 @@ fn section(ui: &mut egui::Ui, title: &str) {
 fn section_icon(ui: &mut egui::Ui, icon: Icon, title: &str) {
     ui.add_space(8.0);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, BORDER);
+    ui.painter().rect_filled(r, 0.0, pal::border());
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let (ir, _) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
-        paint_icon(ui.painter(), icon, ir, MUTED);
+        paint_icon(ui.painter(), icon, ir, pal::muted());
         ui.label(
             egui::RichText::new(crate::lang::tr(title))
                 .size(11.5)
-                .color(MUTED),
+                .color(pal::muted()),
         );
     });
     ui.add_space(2.0);
@@ -1467,12 +1513,12 @@ fn section_icon(ui: &mut egui::Ui, icon: Icon, title: &str) {
 fn box_title(ui: &mut egui::Ui, icon: Icon, title: &str) {
     ui.horizontal(|ui| {
         let (ir, _) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
-        paint_icon(ui.painter(), icon, ir, ACCENT);
+        paint_icon(ui.painter(), icon, ir, pal::accent());
         ui.label(
             egui::RichText::new(crate::lang::tr(title))
                 .size(14.0)
                 .strong()
-                .color(TEXT),
+                .color(pal::text_color()),
         );
     });
 }
@@ -1480,14 +1526,19 @@ fn box_title(ui: &mut egui::Ui, icon: Icon, title: &str) {
 fn menu_row(ui: &mut egui::Ui, icon: Icon, text: &str, current: bool) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
     if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), pal::hover_fill());
     }
-    let color = if current { ACCENT } else { TEXT };
+    let color = if current {
+        pal::accent()
+    } else {
+        pal::text_color()
+    };
     paint_icon(
         ui.painter(),
         icon,
         Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(ICON)),
-        ACCENT,
+        pal::accent(),
     );
     ui.painter().text(
         rect.left_center() + vec2(36.0, 0.0),
@@ -1498,7 +1549,7 @@ fn menu_row(ui: &mut egui::Ui, icon: Icon, text: &str, current: bool) -> egui::R
     );
     if current {
         let c = pos2(rect.right() - 12.0, rect.center().y);
-        ui.painter().circle_filled(c, 3.0, ACCENT);
+        ui.painter().circle_filled(c, 3.0, pal::accent());
     }
     r
 }
@@ -1506,20 +1557,24 @@ fn menu_row(ui: &mut egui::Ui, icon: Icon, text: &str, current: bool) -> egui::R
 fn radio_row(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
     if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), pal::hover_fill());
     }
     let c = pos2(rect.left() + 12.0, rect.center().y);
-    ui.painter()
-        .circle_stroke(c, 6.0, Stroke::new(1.5, if on { ACCENT } else { MUTED }));
+    ui.painter().circle_stroke(
+        c,
+        6.0,
+        Stroke::new(1.5, if on { pal::accent() } else { pal::muted() }),
+    );
     if on {
-        ui.painter().circle_filled(c, 3.0, ACCENT);
+        ui.painter().circle_filled(c, 3.0, pal::accent());
     }
     ui.painter().text(
         pos2(rect.left() + 28.0, rect.center().y),
         Align2::LEFT_CENTER,
         crate::lang::tr(text),
         FontId::proportional(12.5),
-        if on { TEXT } else { TEXT2 },
+        if on { pal::text_color() } else { pal::text2() },
     );
     r
 }
@@ -1529,7 +1584,8 @@ fn switch_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
     let enabled = ui.is_enabled();
     if enabled && (r.hovered() || r.has_focus()) {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), pal::hover_fill());
     }
     let dim = if enabled { 1.0 } else { 0.5 };
     ui.painter().text(
@@ -1537,11 +1593,11 @@ fn switch_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
         Align2::LEFT_CENTER,
         crate::lang::tr(text),
         FontId::proportional(12.5),
-        TEXT2.gamma_multiply(dim),
+        pal::text2().gamma_multiply(dim),
     );
     let track =
         Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
-    let fill = if *on { ACCENT } else { BORDER };
+    let fill = if *on { pal::accent() } else { pal::border() };
     ui.painter()
         .rect_filled(track, CornerRadius::same(8), fill.gamma_multiply(dim));
     let knob_x = if *on {
@@ -1552,7 +1608,7 @@ fn switch_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
     ui.painter().circle_filled(
         pos2(knob_x, track.center().y),
         6.0,
-        TEXT.gamma_multiply(dim),
+        pal::text_color().gamma_multiply(dim),
     );
     if r.clicked() {
         *on = !*on;
@@ -1565,7 +1621,7 @@ fn separator(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(vec2(9.0, 18.0), Sense::hover());
     ui.painter().line_segment(
         [r.center_top(), r.center_bottom()],
-        Stroke::new(1.0, BORDER),
+        Stroke::new(1.0, pal::border()),
     );
 }
 
@@ -1585,7 +1641,9 @@ fn badge(ui: &mut egui::Ui, env: Env) -> egui::Response {
 
 fn badge_button(ui: &mut egui::Ui, env: Env, host: &str) -> egui::Response {
     let font = FontId::proportional(12.5);
-    let galley = ui.painter().layout_no_wrap(host.into(), font, TEXT);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(host.into(), font, pal::text_color());
     let tag =
         ui.painter()
             .layout_no_wrap(env.label().into(), FontId::proportional(10.5), env.ink());
@@ -1595,7 +1653,8 @@ fn badge_button(ui: &mut egui::Ui, env: Env, host: &str) -> egui::Response {
     );
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), HOVER);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), pal::hover_fill());
     }
     let badge_rect = Rect::from_min_size(
         pos2(rect.left() + 6.0, rect.center().y - 9.0),
@@ -1611,7 +1670,7 @@ fn badge_button(ui: &mut egui::Ui, env: Env, host: &str) -> egui::Response {
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        TEXT,
+        pal::text_color(),
     );
     r
 }
@@ -1620,12 +1679,13 @@ fn profile_button(ui: &mut egui::Ui, speed: Speed, open: bool) -> egui::Response
     let galley = ui.painter().layout_no_wrap(
         crate::lang::tr(speed.label()).to_string(),
         FontId::proportional(12.5),
-        TEXT,
+        pal::text_color(),
     );
     let size = vec2(6.0 + ICON + 6.0 + galley.size().x + 8.0, 26.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
     if open || r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), HOVER);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), pal::hover_fill());
     }
     let icon = Rect::from_center_size(
         pos2(rect.left() + 6.0 + ICON / 2.0, rect.center().y),
@@ -1644,13 +1704,17 @@ fn profile_button(ui: &mut egui::Ui, speed: Speed, open: bool) -> egui::Response
             pos2(x, icon.bottom() - 1.0 - h),
             pos2(x + 3.0, icon.bottom() - 1.0),
         );
-        let c = if i < lit { ACCENT } else { BORDER };
+        let c = if i < lit {
+            pal::accent()
+        } else {
+            pal::border()
+        };
         ui.painter().rect_filled(bar, CornerRadius::same(1), c);
     }
     ui.painter().galley(
         pos2(icon.right() + 6.0, rect.center().y - galley.size().y / 2.0),
         galley,
-        TEXT,
+        pal::text_color(),
     );
     r
 }
@@ -1680,9 +1744,10 @@ enum Icon {
 fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool, tip: &str) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
     if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), HOVER);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), pal::hover_fill());
     }
-    let color = if active { ACCENT } else { MUTED };
+    let color = if active { pal::accent() } else { pal::muted() };
     paint_icon(
         ui.painter(),
         icon,
@@ -1697,13 +1762,14 @@ fn danger_button(ui: &mut egui::Ui, icon: Icon, tip: &str) -> egui::Response {
     let (rect, r) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
     let hot = r.hovered() || r.has_focus();
     if hot {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), RED);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), pal::red());
     }
     paint_icon(
         ui.painter(),
         icon,
         Rect::from_center_size(rect.center(), Vec2::splat(ICON)),
-        if hot { TEXT } else { MUTED },
+        if hot { pal::text_color() } else { pal::muted() },
     );
     r.on_hover_text(crate::lang::tr(tip))
 }
@@ -1887,7 +1953,7 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
             line(a, b);
             line(a, d);
             for c in [a, b, d] {
-                p.circle_filled(c, 2.2, BAR);
+                p.circle_filled(c, 2.2, pal::bar_fill());
                 p.circle_stroke(c, 2.2, s);
             }
         }
@@ -1955,12 +2021,12 @@ pub fn advanced_ui(ui: &mut egui::Ui, p: &mut RdpProfile) {
     if p.speed == Speed::Custom {
         ui.add_space(4.0);
         ui.indent("rdp custom", |ui| {
-            crate::menu::check(ui, &mut p.wallpaper, &tr("Desktop wallpaper"));
-            crate::menu::check(ui, &mut p.animations, &tr("Menu & window animations"));
-            crate::menu::check(ui, &mut p.shadows, &tr("Shadows & cursor effects"));
-            crate::menu::check(ui, &mut p.smoothing, &tr("Font smoothing & composition"));
-            crate::menu::check(ui, &mut p.depth32, &tr("32-bit colour"));
-            crate::menu::check(ui, &mut p.themes, &tr("Visual themes"));
+            crate::menu::check(ui, &mut p.wallpaper, tr("Desktop wallpaper"));
+            crate::menu::check(ui, &mut p.animations, tr("Menu & window animations"));
+            crate::menu::check(ui, &mut p.shadows, tr("Shadows & cursor effects"));
+            crate::menu::check(ui, &mut p.smoothing, tr("Font smoothing & composition"));
+            crate::menu::check(ui, &mut p.depth32, tr("32-bit colour"));
+            crate::menu::check(ui, &mut p.themes, tr("Visual themes"));
         });
     }
     ui.add_space(8.0);
@@ -1969,12 +2035,12 @@ pub fn advanced_ui(ui: &mut egui::Ui, p: &mut RdpProfile) {
     crate::menu::check(
         ui,
         &mut p.clipboard,
-        &tr("Clipboard (copy and paste of text and files)"),
+        tr("Clipboard (copy and paste of text and files)"),
     );
     crate::menu::check(
         ui,
         &mut p.drive,
-        &tr("File transfer (share a local folder as a drive)"),
+        tr("File transfer (share a local folder as a drive)"),
     );
     if p.drive {
         ui.horizontal(|ui| {
@@ -2022,7 +2088,8 @@ fn menu_item(
         },
     );
     if enabled && (r.hovered() || r.has_focus() || mark == Mark::Dot) {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), pal::hover_fill());
     }
     let dim = if enabled { 1.0 } else { 0.45 };
     let ty = if sub.is_some() {
@@ -2034,14 +2101,14 @@ fn menu_item(
         ui.painter(),
         icon,
         Rect::from_center_size(pos2(rect.left() + 20.0, ty), Vec2::splat(ICON)),
-        ACCENT.gamma_multiply(dim),
+        pal::accent().gamma_multiply(dim),
     );
     ui.painter().text(
         pos2(rect.left() + 38.0, ty),
         Align2::LEFT_CENTER,
         crate::lang::tr(text),
         FontId::proportional(12.5),
-        TEXT.gamma_multiply(dim),
+        pal::text_color().gamma_multiply(dim),
     );
     if let Some(sub) = sub {
         ui.painter().text(
@@ -2049,17 +2116,17 @@ fn menu_item(
             Align2::LEFT_CENTER,
             crate::lang::tr(sub),
             FontId::proportional(10.5),
-            MUTED.gamma_multiply(dim),
+            pal::muted().gamma_multiply(dim),
         );
     }
     let edge = rect.right() - 10.0;
     match mark {
         Mark::Dot => {
             ui.painter()
-                .circle_filled(pos2(edge - 2.0, ty), 3.5, ACCENT);
+                .circle_filled(pos2(edge - 2.0, ty), 3.5, pal::accent());
         }
         Mark::Check => {
-            let s = Stroke::new(1.6, TEXT);
+            let s = Stroke::new(1.6, pal::text_color());
             ui.painter()
                 .line_segment([pos2(edge - 10.0, ty), pos2(edge - 6.0, ty + 4.0)], s);
             ui.painter()
@@ -2083,7 +2150,7 @@ fn menu_item(
             Align2::RIGHT_CENTER,
             hint,
             FontId::proportional(11.0),
-            MUTED.gamma_multiply(if enabled { 1.0 } else { 0.8 }),
+            pal::muted().gamma_multiply(if enabled { 1.0 } else { 0.8 }),
         );
     }
     r
@@ -2092,7 +2159,7 @@ fn menu_item(
 fn menu_separator(ui: &mut egui::Ui) {
     ui.add_space(3.0);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, BORDER);
+    ui.painter().rect_filled(r, 0.0, pal::border());
     ui.add_space(3.0);
 }
 
@@ -2102,7 +2169,7 @@ fn small_title(ui: &mut egui::Ui, text: &str) {
     ui.label(
         egui::RichText::new(crate::lang::tr(text))
             .size(11.5)
-            .color(MUTED),
+            .color(pal::muted()),
     );
 }
 
@@ -2111,7 +2178,7 @@ fn check_box(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
     let galley = ui.painter().layout_no_wrap(
         crate::lang::tr(text).to_string(),
         FontId::proportional(12.5),
-        TEXT2,
+        pal::text2(),
     );
     let (rect, r) = ui.allocate_exact_size(vec2(20.0 + galley.size().x, 22.0), Sense::click());
     paint_tick(
@@ -2123,7 +2190,7 @@ fn check_box(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
     ui.painter().galley(
         pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0),
         galley,
-        TEXT2,
+        pal::text2(),
     );
     if r.clicked() {
         *on = !*on;
@@ -2146,7 +2213,7 @@ fn check_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
         Align2::LEFT_CENTER,
         text,
         FontId::proportional(11.5),
-        MUTED,
+        pal::muted(),
     );
     if r.clicked() {
         *on = !*on;
@@ -2159,8 +2226,8 @@ fn paint_tick(ui: &egui::Ui, b: Rect, on: bool, enabled: bool) {
     let dim = if enabled { 1.0 } else { 0.5 };
     if on {
         ui.painter()
-            .rect_filled(b, CornerRadius::same(3), ACCENT.gamma_multiply(dim));
-        let s = Stroke::new(1.7, BAR);
+            .rect_filled(b, CornerRadius::same(3), pal::accent().gamma_multiply(dim));
+        let s = Stroke::new(1.7, pal::bar_fill());
         let c = b.center();
         ui.painter()
             .line_segment([c + vec2(-3.5, 0.0), c + vec2(-1.0, 3.0)], s);
@@ -2170,7 +2237,7 @@ fn paint_tick(ui: &egui::Ui, b: Rect, on: bool, enabled: bool) {
         ui.painter().rect_stroke(
             b,
             CornerRadius::same(3),
-            Stroke::new(1.3, MUTED.gamma_multiply(dim)),
+            Stroke::new(1.3, pal::muted().gamma_multiply(dim)),
             StrokeKind::Inside,
         );
     }
@@ -2190,14 +2257,14 @@ fn disabled_check(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
         Align2::LEFT_CENTER,
         crate::lang::tr(text),
         FontId::proportional(12.5),
-        TEXT2.gamma_multiply(0.6),
+        pal::text2().gamma_multiply(0.6),
     );
     ui.painter().text(
         pos2(rect.right() - 8.0, rect.center().y),
         Align2::RIGHT_CENTER,
         crate::lang::tr(note),
         FontId::proportional(11.0),
-        MUTED,
+        pal::muted(),
     );
 }
 
@@ -2206,20 +2273,20 @@ fn disabled_radio(ui: &mut egui::Ui, text: &str, note: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
     let c = pos2(rect.left() + 12.0, rect.center().y);
     ui.painter()
-        .circle_stroke(c, 6.0, Stroke::new(1.5, MUTED.gamma_multiply(0.5)));
+        .circle_stroke(c, 6.0, Stroke::new(1.5, pal::muted().gamma_multiply(0.5)));
     ui.painter().text(
         pos2(rect.left() + 28.0, rect.center().y),
         Align2::LEFT_CENTER,
         crate::lang::tr(text),
         FontId::proportional(12.5),
-        TEXT2.gamma_multiply(0.6),
+        pal::text2().gamma_multiply(0.6),
     );
     ui.painter().text(
         pos2(rect.right() - 8.0, rect.center().y),
         Align2::RIGHT_CENTER,
         crate::lang::tr(note),
         FontId::proportional(11.0),
-        MUTED,
+        pal::muted(),
     );
 }
 
@@ -2231,14 +2298,14 @@ fn disabled_switch(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
         Align2::LEFT_CENTER,
         crate::lang::tr(text),
         FontId::proportional(12.5),
-        TEXT2.gamma_multiply(0.55),
+        pal::text2().gamma_multiply(0.55),
     );
     let track =
         Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
     ui.painter().rect_filled(
         track,
         CornerRadius::same(8),
-        (if on { ACCENT } else { BORDER }).gamma_multiply(0.5),
+        (if on { pal::accent() } else { pal::border() }).gamma_multiply(0.5),
     );
     let knob_x = if on {
         track.right() - 8.0
@@ -2248,14 +2315,14 @@ fn disabled_switch(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
     ui.painter().circle_filled(
         pos2(knob_x, track.center().y),
         6.0,
-        TEXT.gamma_multiply(0.5),
+        pal::text_color().gamma_multiply(0.5),
     );
     ui.painter().text(
         pos2(track.left() - 8.0, rect.center().y),
         Align2::RIGHT_CENTER,
         crate::lang::tr(note),
         FontId::proportional(11.0),
-        MUTED,
+        pal::muted(),
     );
 }
 
@@ -2263,21 +2330,22 @@ fn disabled_switch(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
 fn switch_link_row(ui: &mut egui::Ui, text: &str, on: &mut bool, link: &str) -> bool {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
     if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), pal::hover_fill());
     }
     ui.painter().text(
         rect.left_center() + vec2(8.0, 0.0),
         Align2::LEFT_CENTER,
         crate::lang::tr(text),
         FontId::proportional(12.5),
-        TEXT2,
+        pal::text2(),
     );
     let track =
         Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(30.0, 16.0));
     ui.painter().rect_filled(
         track,
         CornerRadius::same(8),
-        if *on { ACCENT } else { BORDER },
+        if *on { pal::accent() } else { pal::border() },
     );
     let knob_x = if *on {
         track.right() - 8.0
@@ -2285,11 +2353,11 @@ fn switch_link_row(ui: &mut egui::Ui, text: &str, on: &mut bool, link: &str) -> 
         track.left() + 8.0
     };
     ui.painter()
-        .circle_filled(pos2(knob_x, track.center().y), 6.0, TEXT);
+        .circle_filled(pos2(knob_x, track.center().y), 6.0, pal::text_color());
     let galley = ui.painter().layout_no_wrap(
         crate::lang::tr(link).to_string(),
         FontId::proportional(12.0),
-        ACCENT,
+        pal::accent(),
     );
     let lr = Rect::from_min_size(
         pos2(
@@ -2302,7 +2370,11 @@ fn switch_link_row(ui: &mut egui::Ui, text: &str, on: &mut bool, link: &str) -> 
     ui.painter().galley(
         pos2(lr.left() + 2.0, rect.center().y - galley.size().y / 2.0),
         galley,
-        if lresp.hovered() { TEXT } else { ACCENT },
+        if lresp.hovered() {
+            pal::text_color()
+        } else {
+            pal::accent()
+        },
     );
     if lresp.clicked() {
         return true;
@@ -2452,7 +2524,7 @@ mod click_tests {
     fn explore_connection_box_clicks() {
         let ctx = egui::Context::default();
         let mut bar = RdpBar::new(
-            Id::new("t"),
+            Id::unique("t"),
             "srv (1.2.3.4)",
             None,
             RdpProfile {

@@ -14,8 +14,8 @@
 
 use eframe::egui::{self, Align, Layout, RichText};
 
-use crate::lang::tr;
 use crate::files::view::size_text;
+use crate::lang::tr;
 
 struct Entry {
     dir: bool,
@@ -278,7 +278,7 @@ impl Files {
                     }
                 });
                 if let Some(e) = &self.error {
-                    ui.colored_label(egui::Color32::from_rgb(230, 90, 90), e);
+                    ui.colored_label(crate::theme::error(), e);
                 }
                 let mut enter: Option<String> = None;
                 egui::ScrollArea::vertical()
@@ -414,16 +414,10 @@ impl Files {
                                             }
                                         }
                                         State::Done => {
-                                            ui.colored_label(
-                                                egui::Color32::from_rgb(90, 190, 110),
-                                                tr("Done"),
-                                            );
+                                            ui.colored_label(crate::theme::ok(), tr("Done"));
                                         }
                                         State::Failed(e) => {
-                                            ui.colored_label(
-                                                egui::Color32::from_rgb(230, 90, 90),
-                                                e,
-                                            );
+                                            ui.colored_label(crate::theme::error(), e);
                                         }
                                     }
                                 });

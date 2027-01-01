@@ -63,24 +63,12 @@ fn address(s: &Session) -> String {
 }
 
 fn badge_color(ui: &egui::Ui, label: &str) -> Color32 {
-    // Light themes: the darker badge colours of the mockup.
-    if !ui.visuals().dark_mode {
-        return match label {
-            "SSH" | "SFTP" => ui
-                .visuals()
-                .selection
-                .bg_fill
-                .lerp_to_gamma(Color32::BLACK, 0.2),
-            "RDP" => Color32::from_rgb(0x1e, 0x40, 0xaf),
-            "VNC" => Color32::from_rgb(0x5b, 0x21, 0xb6),
-            _ => ui.visuals().weak_text_color(),
-        };
-    }
+    let p = crate::theme::current();
     match label {
-        "SSH" | "SFTP" => Color32::from_rgb(0x1f, 0xb5, 0x9f),
-        "RDP" => Color32::from_rgb(0x42, 0x85, 0xf4),
-        "VNC" => Color32::from_rgb(0x9b, 0x6b, 0xe0),
-        _ => Color32::from_rgb(0x8d, 0x99, 0xb0),
+        "SSH" | "SFTP" => p.accent,
+        "RDP" => p.ok,
+        "VNC" => p.info,
+        _ => ui.visuals().weak_text_color(),
     }
 }
 
@@ -170,7 +158,7 @@ fn del_btn_at(ui: &mut egui::Ui, pos: Pos2) -> egui::Response {
     let r = ui
         .put(rect, egui::Button::new("").frame(false))
         .on_hover_text(tr("Delete…"));
-    let red = Color32::from_rgb(0xbf, 0x61, 0x6a);
+    let red = crate::theme::error();
     let color = if r.hovered() {
         red
     } else {
@@ -255,7 +243,7 @@ impl App {
                 p.rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
             }
             let text = if on {
-                Color32::WHITE
+                crate::theme::on(sel_fill)
             } else {
                 ui.visuals().text_color()
             };
@@ -267,7 +255,7 @@ impl App {
                     egui::vec2(16.0, h),
                 );
                 let ar = ui.interact(a, resp.id.with("arrow"), Sense::click());
-                let c = if on { Color32::WHITE } else { weak };
+                let c = if on { crate::theme::on(sel_fill) } else { weak };
                 p.text(
                     a.center(),
                     egui::Align2::CENTER_CENTER,
@@ -294,7 +282,7 @@ impl App {
                 egui::Align2::RIGHT_CENTER,
                 count.to_string(),
                 egui::FontId::proportional(12.0),
-                if on { Color32::WHITE } else { weak },
+                if on { crate::theme::on(sel_fill) } else { weak },
             );
             (resp, toggled)
         };
@@ -401,7 +389,7 @@ impl App {
             egui::Button::new(
                 RichText::new(format!("    {}", tr("New Session")))
                     .strong()
-                    .color(Color32::WHITE),
+                    .color(crate::theme::on(accent)),
             )
             .fill(accent)
             .min_size(egui::vec2(0.0, 30.0))
@@ -411,7 +399,7 @@ impl App {
             // A drawn plus: no font is sure to have the glyph.
             let r = new_button.rect;
             let c = egui::pos2(r.left() + 17.0, r.center().y);
-            let stroke = egui::Stroke::new(2.0, Color32::WHITE);
+            let stroke = egui::Stroke::new(2.0, crate::theme::on(accent));
             right
                 .painter()
                 .line_segment([c - egui::vec2(5.0, 0.0), c + egui::vec2(5.0, 0.0)], stroke);
@@ -729,11 +717,11 @@ impl App {
         let host_font = egui::FontId::monospace(th.host_size);
         let small = egui::FontId::proportional(th.host_size);
         let dot_color = if it.open {
-            Color32::from_rgb(0x3f, 0xb9, 0x50)
+            crate::theme::ok()
         } else {
             weak.gamma_multiply(0.7)
         };
-        let star = Color32::from_rgb(0xe8, 0xa3, 0x17);
+        let star = crate::theme::warn();
         let br = th.button_radius;
         let (l, t) = (rect.left(), rect.top());
         let pad = th.card_padding.max(10.0);

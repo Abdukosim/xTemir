@@ -547,7 +547,7 @@ impl Frames {
         if ended.is_some() || !connected || need_password {
             ui.horizontal(|ui| {
                 if lock(&self.cfg).as_ref().is_none_or(|c| c.rdp) {
-                    ui.colored_label(Color32::from_rgb(90, 200, 120), "TLS+NLA");
+                    ui.colored_label(crate::theme::ok(), "TLS+NLA");
                 }
                 ui.label(if let Some(e) = &ended { e } else { &status });
             });
@@ -560,9 +560,9 @@ impl Frames {
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut view.password)
                         .password(true)
-                        .hint_text("Password"),
+                        .hint_text(crate::lang::tr("Password")),
                 );
-                let go = ui.button("Connect").clicked()
+                let go = ui.button(crate::lang::tr("Connect")).clicked()
                     || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 if go && !view.password.is_empty() {
                     let pw = std::mem::take(&mut view.password);
@@ -624,7 +624,7 @@ impl Frames {
             });
         }
         let Some(tex) = view.texture.clone() else {
-            ui.label("Waiting for the first picture...");
+            ui.label(crate::lang::tr("Waiting for the first picture..."));
             return None;
         };
         let avail = ui.available_rect_before_wrap();

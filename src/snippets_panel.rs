@@ -34,7 +34,7 @@ fn badge(ui: &mut egui::Ui, origin: Origin) {
     } else {
         ui.visuals().weak_text_color()
     };
-    ui.label(RichText::new(origin.label()).small().strong().color(c));
+    ui.label(RichText::new(crate::lang::tr(origin.label())).small().strong().color(c));
 }
 
 /// `key=value` lines of a host's variables.
@@ -113,7 +113,7 @@ impl App {
                         let mut t = s.name.clone();
                         let tags = s.tag_list();
                         if !tags.is_empty() {
-                            t.push_str(&format!(" · tag {}", tags.join(", ")));
+                            t.push_str(&format!(" · {} {}", crate::lang::tr("tag"), tags.join(", ")));
                         }
                         ui.label(RichText::new(t).weak().small());
                     }
@@ -207,7 +207,7 @@ impl App {
                                         .is_some_and(|(g, _)| !g.is_empty());
                                     if !grouped {
                                         let l = if r.snippet.name.trim().is_empty() {
-                                            "(no name)"
+                                            &*crate::lang::tr("(no name)")
                                         } else {
                                             r.snippet.name.as_str()
                                         };

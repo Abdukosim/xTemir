@@ -135,6 +135,7 @@ pub struct Offer {
 
 impl Offer {
     /// `password` is for the server, `proxy_password` for the proxy.
+    #[cfg(test)]
     pub fn new(
         session: &Session,
         password: Option<Zeroizing<String>>,

@@ -419,8 +419,8 @@ impl App {
             th.controls.heights[usize::from(self.settings.sessions_look.controls_size.min(2))];
         if let Some(error) = &self.sessions_theme.error {
             ui.colored_label(
-                Color32::from_rgb(0xe5, 0x6b, 0x6b),
-                format!("{}: {error}", theme::FILE),
+                crate::theme::error(),
+                crate::lang::msg(&format!("{}: {error}", theme::FILE)),
             );
         }
         ui.add_space(2.0);
@@ -512,7 +512,10 @@ impl App {
         });
         // Below the buttons, so that selecting never shifts the tree.
         if self.selected.len() > 1 {
-            ui.weak(format!("{} selected", self.selected.len()));
+            ui.weak(crate::lang::msg(&format!(
+                "{} selected",
+                self.selected.len()
+            )));
         }
         ui.add_space(6.0);
 
@@ -661,9 +664,7 @@ impl App {
                     let c = crate::config::tag_color(tag);
                     let on = self.tag_filter.as_deref() == Some(tag.as_str());
                     let text = egui::RichText::new(tag).strong().color(if on {
-                        th.tags
-                            .text_on
-                            .unwrap_or(Color32::from_rgb(0x14, 0x16, 0x1c))
+                        th.tags.text_on.unwrap_or(crate::theme::on(c))
                     } else {
                         c.gamma_multiply(1.15)
                     });
@@ -1089,7 +1090,7 @@ impl App {
                 crate::iconset::submenu(ui, "Name and Icon", &crate::lang::tr("Icon"), |ui| {
                     let tint = chosen
                         .as_ref()
-                        .map_or(Color32::from_rgb(0x8b, 0x94, 0x9e), |l| l.color);
+                        .map_or(ui.visuals().weak_text_color(), |l| l.color);
                     if ui.button(crate::lang::tr("Automatic (by name)")).clicked() {
                         new_icon = Some(None);
                         ui.close();
@@ -1253,7 +1254,7 @@ impl App {
         let hit = rect;
         let rect = rect.shrink2(egui::vec2(look_now.row_margin + 3.0, 0.0));
         let _ = hit;
-        let status = if open { "connected" } else { "disconnected" };
+        let status = crate::lang::tr(if open { "Connected" } else { "Disconnected" });
         let who = if session.user.is_empty() {
             format!("{}:{}", session.host, session.port)
         } else {
@@ -1400,7 +1401,9 @@ impl App {
                 th.row.name_color.unwrap_or(visuals.text_color())
             };
             let weak = if lime && selected {
-                Color32::from_rgb(0xc4, 0xd6, 0xa0)
+                visuals
+                    .weak_text_color()
+                    .lerp_to_gamma(visuals.text_color(), 0.6)
             } else {
                 th.row.host_color.unwrap_or(
                     visuals
@@ -1419,9 +1422,7 @@ impl App {
                 painter.circle_filled(
                     dot,
                     th.row.dot_size,
-                    th.row
-                        .dot_open
-                        .unwrap_or(Color32::from_rgb(0x3f, 0xb9, 0x50)),
+                    th.row.dot_open.unwrap_or(crate::theme::ok()),
                 );
             } else {
                 painter.circle_stroke(dot, th.row.dot_closed_size, Stroke::new(1.3, weak));
@@ -1500,9 +1501,7 @@ impl App {
                     egui::Align2::LEFT_CENTER,
                     "★",
                     egui::FontId::proportional(size),
-                    th.row
-                        .star_color
-                        .unwrap_or(Color32::from_rgb(0xf2, 0xb7, 0x2c)),
+                    th.row.star_color.unwrap_or(crate::theme::warn()),
                 );
                 chip_x += size + 4.0;
             }
@@ -1752,7 +1751,7 @@ impl App {
                 actions.push(Action::InstallKey(clicked));
             }
             let fav = s_favorite(&self.store.sessions, clicked);
-            if crate::menu::Item::new("", crate::lang::tr("Favorite"))
+            if crate::menu::Item::new("Favorite", crate::lang::tr("Favorite"))
                 .radio(fav)
                 .show(ui)
                 .clicked()
@@ -1784,11 +1783,17 @@ impl App {
             actions.push(Action::NewFolder(String::new(), selected.clone()));
         }
         crate::iconset::submenu(ui, "Move to", &crate::lang::tr("Move to"), |ui| {
-            if ui.button(crate::lang::tr("(no group)")).clicked() {
+            if crate::menu::Item::new("Group", crate::lang::tr("(no group)"))
+                .show(ui)
+                .clicked()
+            {
                 actions.push(Action::Move(selected.clone(), String::new()));
             }
             for folder in folders {
-                if crate::iconset::button(ui, "Group", folder, true).clicked() {
+                if crate::menu::Item::new("Group", folder.as_str())
+                    .show(ui)
+                    .clicked()
+                {
                     actions.push(Action::Move(selected.clone(), folder.clone()));
                 }
             }

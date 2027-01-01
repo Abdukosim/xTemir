@@ -11,9 +11,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use eframe::egui;
 
 use crate::config::Session;
-use crate::offer::{self, Offer};
 use crate::files::protocol::{self as sftp, Client, Entry, FileEvent, Outcome, Progress};
 pub use crate::files::protocol::{Choice, Conflict};
+use crate::offer::{self, Offer};
 use crate::ssh;
 
 #[derive(Clone)]
@@ -219,17 +219,6 @@ pub fn excluded(name: &str) -> bool {
 }
 
 static GRAPH_MINUTES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(5);
-
-static GRAPH_OPEN: AtomicBool = AtomicBool::new(false);
-
-/// The speed graph is hidden until the user opens it.
-pub fn graph_open() -> bool {
-    GRAPH_OPEN.load(Ordering::Relaxed)
-}
-
-pub fn toggle_graph() {
-    GRAPH_OPEN.fetch_xor(true, Ordering::Relaxed);
-}
 
 /// The time window of the speed graph, in minutes.
 pub fn graph_minutes() -> u32 {

@@ -1,5 +1,5 @@
 //! The About window: logo, name and version in the middle, the text under
-//! them, a language switch (Oʻz / En) and the links.
+//! them, a language switch (Oʻz / En / Ру) and the links.
 
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, vec2};
 
@@ -7,7 +7,6 @@ use crate::app::App;
 
 const SIZE: egui::Vec2 = egui::Vec2::new(520.0, 560.0);
 const GITHUB: &str = "https://github.com/Abdukosim/xTemir";
-const ON_ACCENT: Color32 = Color32::from_rgb(0x1f, 0x1c, 0x19);
 
 /// The logo as a texture, made once.
 pub(crate) fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
@@ -42,8 +41,8 @@ impl App {
 
         // Language switch, top right.
         let switch = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 20.0 - 92.0, rect.top() + 18.0),
-            vec2(92.0, 28.0),
+            egui::pos2(rect.right() - 20.0 - 134.0, rect.top() + 18.0),
+            vec2(134.0, 28.0),
         );
         let mut sw = ui.new_child(
             egui::UiBuilder::new()
@@ -60,13 +59,13 @@ impl App {
         sw.spacing_mut().item_spacing.x = 2.0;
         sw.add_space(4.0);
         let mut chosen = None;
-        for (code, label) in [("uz", "Oʻz"), ("en", "En")] {
+        for (code, label) in [("uz", "Oʻz"), ("en", "En"), ("ru", "Ру")] {
             let on = self.settings.language == code;
-            let text =
-                RichText::new(label)
-                    .size(12.5)
-                    .strong()
-                    .color(if on { ON_ACCENT } else { weak });
+            let text = RichText::new(label).size(12.5).strong().color(if on {
+                crate::theme::on(accent)
+            } else {
+                weak
+            });
             let button = egui::Button::new(text)
                 .fill(if on { accent } else { Color32::TRANSPARENT })
                 .stroke(Stroke::NONE)
@@ -97,7 +96,11 @@ impl App {
         name.append("x", 0.0, egui::TextFormat::simple(font.clone(), accent));
         name.append("Temir", 0.0, egui::TextFormat::simple(font, strong));
         c.label(name);
-        c.label(RichText::new("SESSIONS & TERMINAL").size(11.0).color(weak));
+        c.label(
+            RichText::new(crate::lang::tr("SESSIONS & TERMINAL"))
+                .size(11.0)
+                .color(weak),
+        );
         c.add_space(8.0);
         c.label(
             RichText::new(format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION")))
@@ -202,10 +205,14 @@ impl App {
         {
             license = !license;
         }
-        let close = egui::Button::new(RichText::new(tr("Close")).strong().color(ON_ACCENT))
-            .fill(accent)
-            .corner_radius(8.0)
-            .min_size(vec2(100.0, h));
+        let close = egui::Button::new(
+            RichText::new(tr("Close"))
+                .strong()
+                .color(crate::theme::on(accent)),
+        )
+        .fill(accent)
+        .corner_radius(8.0)
+        .min_size(vec2(100.0, h));
         if b.add(close).clicked() {
             keep = false;
         }

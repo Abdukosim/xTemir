@@ -10,13 +10,7 @@ pub fn accent(ui: &Ui) -> Color32 {
 
 /// Text on top of the accent colour: white on a dark accent, dark on a light one.
 pub fn on_accent(ui: &Ui) -> Color32 {
-    let a = accent(ui);
-    let l = 0.299 * f32::from(a.r()) + 0.587 * f32::from(a.g()) + 0.114 * f32::from(a.b());
-    if l > 150.0 {
-        Color32::from_rgb(0x0f, 0x17, 0x2a)
-    } else {
-        Color32::WHITE
-    }
+    crate::theme::on(accent(ui))
 }
 
 /// The darker field colour (inputs, switch tracks, the segmented rail).
@@ -87,9 +81,9 @@ pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Respons
         egui::pos2(track.left() + 3.0 + 32.0 * t, track.top() + 3.0),
         vec2(18.0, 16.0),
     );
-    // White on the accent; a soft tone of the text when off, so it does not glare.
+    // The text colour of the accent when on; a soft tone of the text when off, so it does not glare.
     let thumb_fill = if *value {
-        Color32::WHITE
+        on_accent(ui)
     } else {
         ui.visuals()
             .weak_text_color()
@@ -192,13 +186,15 @@ pub fn seg<T: PartialEq>(
 /// A label of the fixed width of the mockup (190 px), then the control.
 pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(190.0, 24.0), Sense::hover());
         let galley = ui.painter().layout(
             label.to_string(),
             egui::TextStyle::Body.resolve(ui.style()),
             ui.visuals().text_color(),
             190.0,
         );
+        // A long label takes a second line and needs the height for it.
+        let size = vec2(190.0, galley.size().y.max(24.0));
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         ui.painter().galley(
             egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
             galley,
@@ -262,7 +258,7 @@ pub fn style_window(ui: &mut Ui) {
 pub fn helper(ui: &mut Ui, text: impl Into<String>) {
     ui.add(
         egui::Label::new(
-            RichText::new(text.into())
+            RichText::new(crate::lang::msg(&text.into()))
                 .size(12.0)
                 .color(ui.visuals().weak_text_color()),
         )
@@ -270,11 +266,28 @@ pub fn helper(ui: &mut Ui, text: impl Into<String>) {
     );
 }
 
+/// The room some buttons take in a row: their words are longer in some languages.
+fn buttons_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let space = ui.spacing();
+    labels
+        .iter()
+        .map(|label| {
+            let text = ui.painter().layout_no_wrap(
+                crate::lang::msg(label),
+                font.clone(),
+                egui::Color32::WHITE,
+            );
+            text.size().x + 2.0 * space.button_padding.x + space.item_spacing.x + 2.0
+        })
+        .sum()
+}
+
 /// A label, a read-only monospace field that fills the row, and a copy button.
 pub fn path_field(ui: &mut Ui, label: &str, value: &str, button: &str) {
     row(ui, label, |ui| {
         let mut text = value.to_string();
-        let w = (ui.available_width() - 96.0).max(120.0);
+        let w = (ui.available_width() - buttons_width(ui, &[button]) - 36.0).max(120.0);
         ui.add(
             egui::TextEdit::singleline(&mut text)
                 .font(egui::TextStyle::Monospace)
@@ -282,7 +295,7 @@ pub fn path_field(ui: &mut Ui, label: &str, value: &str, button: &str) {
                 .margin(egui::Margin::symmetric(10, 6)),
         );
         ui.add_space(8.0);
-        if ui.button(button).clicked() {
+        if ui.button(crate::lang::msg(button)).clicked() {
             ui.ctx().copy_text(value.to_string());
         }
     });
@@ -301,7 +314,7 @@ pub fn path_field_move(
     let mut clicked = (false, false);
     row(ui, label, |ui| {
         let mut text = value.to_string();
-        let w = (ui.available_width() - 290.0).max(120.0);
+        let w = (ui.available_width() - buttons_width(ui, &buttons) - 36.0).max(120.0);
         ui.add(
             egui::TextEdit::singleline(&mut text)
                 .font(egui::TextStyle::Monospace)
@@ -310,7 +323,7 @@ pub fn path_field_move(
         )
         .on_hover_text(value);
         ui.add_space(8.0);
-        if ui.button(buttons[0]).clicked() {
+        if ui.button(crate::lang::msg(buttons[0])).clicked() {
             ui.ctx().copy_text(value.to_string());
         }
         clicked.0 = ui

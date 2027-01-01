@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 
 use crate::config::{Legacy, Loaded, Session, Store, TabStyle};
 use crate::dialogs::Dialog;
+use crate::files::{SftpView, ViewEvent};
 use crate::fonts::SystemFonts;
 use crate::keybind;
 use crate::keystore::KeePass;
@@ -16,7 +17,6 @@ use crate::options::{OptionsState, Page};
 use crate::panes::{Dir, Pane, Panes};
 use crate::sessionlog::LogConfig;
 use crate::settings::{Gateway, Settings, Side};
-use crate::files::{SftpView, ViewEvent};
 use crate::terminal::Terminal;
 use crate::theme;
 use crate::update::Release;
@@ -51,15 +51,15 @@ impl Content {
     }
 }
 
-fn terminal_status(terminal: &Result<Terminal, String>) -> (Color32, String) {
+fn terminal_color(terminal: &Result<Terminal, String>) -> Color32 {
     match terminal {
         Ok(t) => match t.exit_code() {
             // `ssh` is running; it may still be asking for a password.
-            None => (GREEN, "Running".into()),
-            Some(0) => (Color32::GRAY, "Disconnected".into()),
-            Some(code) => (RED, format!("Disconnected (exit code {code})")),
+            None => theme::ok(),
+            Some(0) => theme::current().weak_text,
+            Some(_) => theme::error(),
         },
-        Err(_) => (RED, "Failed".into()),
+        Err(_) => theme::error(),
     }
 }
 
@@ -85,8 +85,8 @@ pub struct Tab {
 fn tab_title(session: &Session, content: &Content) -> String {
     match content {
         Content::Shell { .. } | Content::Split(_) => session.name.clone(),
-        Content::Dashboard => "Dashboard".into(),
-        Content::Hub => "Sessions Hub".into(),
+        Content::Dashboard => crate::lang::tr("Dashboard"),
+        Content::Hub => crate::lang::tr("Sessions Hub"),
         Content::Files(_) if session.is_ftp() => format!("FTP: {}", session.name),
         Content::Files(_) => format!("SFTP: {}", session.name),
     }
@@ -95,7 +95,7 @@ fn tab_title(session: &Session, content: &Content) -> String {
 /// What a tab is connected to, for its tooltip.
 fn session_detail(s: &Session) -> String {
     if s.is_local() {
-        "Local terminal".into()
+        crate::lang::tr("Local terminal")
     } else if s.is_serial() {
         format!("{} {} baud", s.serial_port, s.baud)
     } else if s.user.is_empty() {
@@ -152,9 +152,6 @@ fn shorten(text: &str, max: usize) -> String {
     }
 }
 
-const GREEN: Color32 = Color32::from_rgb(0x3f, 0xb9, 0x50);
-const RED: Color32 = Color32::from_rgb(0xe0, 0x4b, 0x4b);
-
 /// The program of a local terminal when none is set.
 fn default_shell() -> String {
     if cfg!(windows) {
@@ -187,20 +184,20 @@ pub enum Phase {
 impl Phase {
     pub fn color(self) -> Color32 {
         match self {
-            Phase::Connected => GREEN,
-            Phase::Connecting => Color32::from_rgb(0xa0, 0x7c, 0xf0),
-            Phase::Aborted => RED,
-            Phase::Disconnected => Color32::from_rgb(0x8b, 0x94, 0x9e),
-            Phase::Reconnecting => Color32::from_rgb(0xe6, 0xaa, 0x28),
+            Phase::Connected => theme::ok(),
+            Phase::Connecting => theme::info(),
+            Phase::Aborted => theme::error(),
+            Phase::Disconnected => theme::current().weak_text,
+            Phase::Reconnecting => theme::warn(),
         }
     }
 
     /// The dot of a tab: green connected, yellow while connecting, red when not.
     pub fn dot_color(self) -> Color32 {
         match self {
-            Phase::Connected => GREEN,
-            Phase::Connecting | Phase::Reconnecting => Color32::from_rgb(0xe6, 0xc2, 0x28),
-            Phase::Aborted | Phase::Disconnected => RED,
+            Phase::Connected => theme::ok(),
+            Phase::Connecting | Phase::Reconnecting => theme::warn(),
+            Phase::Aborted | Phase::Disconnected => theme::error(),
         }
     }
 
@@ -297,36 +294,19 @@ impl Tab {
             .unwrap_or_else(|| tab_title(&self.session, &self.content))
     }
 
-    fn status(&self) -> (Color32, String) {
-        if let Some(at) = self.retry_at {
-            let secs = at
-                .saturating_duration_since(std::time::Instant::now())
-                .as_secs()
-                + 1;
-            return (
-                Color32::from_rgb(230, 170, 40),
-                format!(
-                    "Connection lost, trying again in {secs} s ({}/{AUTO_TRIES})",
-                    self.retries + 1
-                ),
-            );
+    /// The colour of its status dot.
+    fn status_color(&self) -> Color32 {
+        if self.retry_at.is_some() {
+            return theme::warn();
         }
         match &self.content {
-            Content::Shell { terminal, .. } => terminal_status(terminal),
+            Content::Shell { terminal, .. } => terminal_color(terminal),
             Content::Split(p) => p
                 .focused()
-                .map_or((RED, "Failed".into()), |p| terminal_status(&p.terminal)),
-            Content::Files(files) => {
-                if !files.is_alive() {
-                    (RED, "Disconnected".into())
-                } else if files.is_connected() {
-                    (GREEN, "SFTP connected".into())
-                } else {
-                    (Color32::GRAY, "SFTP connecting…".into())
-                }
-            }
-            Content::Dashboard => (Color32::GRAY, "Dashboard".into()),
-            Content::Hub => (Color32::GRAY, "Sessions Hub".into()),
+                .map_or(theme::error(), |p| terminal_color(&p.terminal)),
+            Content::Files(files) if !files.is_alive() => theme::error(),
+            Content::Files(files) if files.is_connected() => theme::ok(),
+            Content::Files(_) | Content::Dashboard | Content::Hub => theme::current().weak_text,
         }
     }
 }
@@ -521,7 +501,7 @@ fn lock_card(
                     |ui| {
                         if bad {
                             ui.label(
-                                egui::RichText::new(error)
+                                egui::RichText::new(crate::lang::msg(error))
                                     .size(12.5)
                                     .color(v.error_fg_color),
                             );
@@ -654,7 +634,7 @@ pub enum Action {
     /// send the request that was refused.
     SftpSudo(
         Option<zeroize::Zeroizing<String>>,
-        Option<crate::files::session::Request>,
+        Vec<crate::files::session::Request>,
     ),
     New(String),
     Edit(usize),
@@ -783,7 +763,7 @@ pub struct App {
     pub sessions_theme: crate::sessions::theme::Live,
     pub plugins: Vec<crate::plugin::Plugin>,
     /// Colours of the tab bar (tabs_theme.toml) and a problem reading them.
-    pub tab_theme: crate::tabstyle::TabTheme,
+    pub tab_theme: crate::tabstyle::TabColors,
     pub tab_theme_problem: Option<String>,
     pub plugin_problems: Vec<String>,
     /// The login script for the tab that is about to be opened.
@@ -1219,6 +1199,15 @@ impl App {
         }
     }
 
+    /// Background tabs must keep receiving transfer results.
+    fn poll_files(&mut self) {
+        for tab in &mut self.tabs {
+            if let Content::Files(files) = &mut tab.content {
+                files.poll();
+            }
+        }
+    }
+
     /// Sends the anti-idle character to the tabs that ask for it.
     fn anti_idle(&mut self, ctx: &egui::Context) {
         let wait = std::time::Duration::from_secs(u64::from(self.settings.anti_idle_secs.max(5)));
@@ -1228,17 +1217,24 @@ impl App {
             if !tab.session.anti_idle {
                 continue;
             }
-            let Content::Shell {
-                terminal: Ok(t), ..
-            } = &tab.content
-            else {
-                continue;
-            };
-            if t.is_running() {
-                any = true;
-                if t.quiet_for() >= wait && !bytes.is_empty() {
-                    t.send(bytes.clone());
+            let mut keep = |t: &Terminal| {
+                if t.is_running() {
+                    any = true;
+                    if t.quiet_for() >= wait && !bytes.is_empty() {
+                        t.send(bytes.clone());
+                    }
                 }
+            };
+            match &tab.content {
+                Content::Shell {
+                    terminal: Ok(t), ..
+                } => keep(t),
+                Content::Split(panes) => panes.each(|pane| {
+                    if let Ok(t) = &pane.terminal {
+                        keep(t);
+                    }
+                }),
+                _ => {}
             }
         }
         if any {
@@ -1487,12 +1483,12 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(format!(
+                    ui.label(crate::lang::msg(&format!(
                         "A new version of xTemir is available: {} (you have {}).",
                         release.version,
                         env!("CARGO_PKG_VERSION")
-                    ));
-                    if ui.link("Open download page").clicked() {
+                    )));
+                    if ui.link(crate::lang::tr("Open download page")).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(release.url));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2721,7 +2717,8 @@ impl App {
             }
             Action::ImportSshConfig => {
                 // Start at the default ~/.ssh/config, but let the user browse for another file.
-                let mut dialog = rfd::FileDialog::new().set_title("Choose an OpenSSH config file");
+                let mut dialog = rfd::FileDialog::new()
+                    .set_title(crate::lang::tr("Choose an OpenSSH config file"));
                 if let Some(default) = crate::sshconfig::default_path() {
                     if let Some(dir) = default.parent().filter(|d| d.is_dir()) {
                         dialog = dialog.set_directory(dir);
@@ -3019,7 +3016,7 @@ impl App {
                                 && let Content::Files(files) = &mut tab.content
                             {
                                 ssh::probe_cipher(&effective, true, ctx.clone());
-                                files.restart(&effective, offer, ctx, None, None);
+                                files.restart(&effective, offer, ctx, None, Vec::new());
                             }
                         }
                         Err(e) => self.dialog = Some(Dialog::Message(e)),
@@ -3177,9 +3174,13 @@ impl App {
                 {
                     actions.push(Action::ImportSshConfig);
                 }
-                if ui
-                    .button(crate::lang::tr("Import from old tabterm…"))
-                    .clicked()
+                if crate::iconset::button(
+                    ui,
+                    "Import from ~/.ssh/config",
+                    "Import from old tabterm…",
+                    true,
+                )
+                .clicked()
                 {
                     actions.push(Action::ImportOld);
                     ui.close();
@@ -3190,7 +3191,7 @@ impl App {
                 }
             });
             crate::menu::bar(ui, &crate::lang::tr("View"), |ui| {
-                if ui.button(crate::lang::tr("Dashboard")).clicked() {
+                if crate::iconset::button(ui, "View", "Dashboard", true).clicked() {
                     actions.push(Action::Dashboard);
                     ui.close();
                 }
@@ -3335,19 +3336,22 @@ impl App {
                         groups.push(group);
                     }
                 }
-                let mut send = |ui: &mut egui::Ui, snippet: &crate::settings::Snippet, label: &str| {
-                    let mut tip = snippet.text.clone();
-                    if tip.chars().count() > 300 {
-                        tip = tip.chars().take(300).collect::<String>() + "…";
-                    }
-                    if crate::iconset::button(ui, "Snippet", label, can_send)
-                        .on_hover_text(tip)
-                        .clicked()
-                    {
-                        actions.push(Action::SendSnippet(snippet.clone()));
-                        ui.close();
-                    }
-                };
+                let mut send =
+                    |ui: &mut egui::Ui, snippet: &crate::settings::Snippet, label: &str| {
+                        let mut tip = snippet.text.clone();
+                        if tip.chars().count() > 300 {
+                            tip = tip.chars().take(300).collect::<String>() + "…";
+                        }
+                        if crate::menu::Item::new("Snippet", label)
+                            .enabled(can_send)
+                            .show(ui)
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            actions.push(Action::SendSnippet(snippet.clone()));
+                            ui.close();
+                        }
+                    };
                 for group in groups {
                     crate::iconset::submenu(ui, "Snippet Group", group, |ui| {
                         for r in &resolved {
@@ -3581,12 +3585,26 @@ impl App {
             let _ = (icon, color, size);
             response.on_hover_text(crate::lang::tr(tip)).clicked()
         }
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(
-                egui::Id::NULL.with("toolbar labels"),
-                self.settings.toolbar_labels,
-            )
-        });
+        // In a narrow window the labels would run under the icons at the right
+        // end, so only the icons are shown there.
+        let labels = self.settings.toolbar_labels && {
+            let font = egui::FontId::proportional(13.0);
+            let words: f32 = [
+                "Terminal", "Quick", "Play", "Refresh", "Stop", "Folder", "Key", "Settings",
+            ]
+            .iter()
+            .map(|word| {
+                let word = crate::lang::tr(word).to_string();
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(word, font.clone(), Color32::WHITE);
+                galley.size().x + 45.0
+            })
+            .sum();
+            words + 140.0 <= ui.available_width()
+        };
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::NULL.with("toolbar labels"), labels));
         ui.ctx().data_mut(|d| {
             d.insert_temp(
                 egui::Id::NULL.with("toolbar own icons"),
@@ -3611,10 +3629,10 @@ impl App {
 
             let icons = crate::iconset::current(ui);
             let size = icons.tool_size();
-            let amber = Color32::from_rgb(0xe5, 0xa5, 0x0a);
-            let green = Color32::from_rgb(0x3f, 0xb9, 0x50);
+            let amber = theme::warn();
+            let green = theme::ok();
             let sky = crate::menu::accent();
-            let gray = Color32::from_rgb(0x8b, 0x94, 0x9e);
+            let gray = theme::current().weak_text;
             if tool(ui, "🖳", green, size, "New Local Terminal", true) {
                 actions.push(Action::LocalTerminal);
             }
@@ -3634,7 +3652,7 @@ impl App {
             if tool(ui, "⟳", sky, size, "Reconnect", dropped) {
                 actions.push(Action::Reconnect);
             }
-            if tool(ui, "⏹", RED, size, "Disconnect", alive) {
+            if tool(ui, "⏹", theme::error(), size, "Disconnect", alive) {
                 actions.push(Action::Disconnect);
             }
             ui.separator();
@@ -3802,17 +3820,20 @@ impl App {
             if !this.show_manager {
                 // The session list is hidden: a small menu connects quickly.
                 let folders = this.store.all_folders();
-                ui.menu_button(egui::RichText::new("Sessions").size(12.0), |ui| {
-                    ui.set_min_width(180.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(420.0)
-                        .show(ui, |ui| {
-                            if this.store.sessions.is_empty() {
-                                ui.weak(crate::lang::tr("No sessions yet"));
-                            }
-                            this.quick_menu(ui, "", &folders, actions);
-                        });
-                })
+                ui.menu_button(
+                    egui::RichText::new(crate::lang::tr("Sessions")).size(12.0),
+                    |ui| {
+                        ui.set_min_width(180.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(420.0)
+                            .show(ui, |ui| {
+                                if this.store.sessions.is_empty() {
+                                    ui.weak(crate::lang::tr("No sessions yet"));
+                                }
+                                this.quick_menu(ui, "", &folders, actions);
+                            });
+                    },
+                )
                 .response
                 .on_hover_text(crate::lang::tr("Connect to a session"));
             }
@@ -3822,7 +3843,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_max_width(320.0);
                         for (i, label) in labels.iter().enumerate() {
-                            let color = this.tabs.get(i).map_or(GREEN, |t| t.phase().color());
+                            let color = this.tabs.get(i).map_or(theme::ok(), |t| t.phase().color());
                             let row = ui.horizontal(|ui| {
                                 let (dot, _) =
                                     ui.allocate_exact_size(egui::vec2(10.0, 16.0), Sense::hover());
@@ -3984,7 +4005,7 @@ impl App {
         let size = self.settings.tab_size.clamp(0.7, 1.8);
         let tb = self.settings.tabbar.clone();
         let on = tb.enabled;
-        let tt = self.tab_theme.clone();
+        let tt = self.tab_theme.on(&theme::current());
         let accent = crate::tabcolor::parse(&tb.accent).unwrap_or(tt.accent);
         let protos: Vec<String> = self
             .tabs
@@ -4011,10 +4032,10 @@ impl App {
             .tabs
             .iter()
             .map(|t| {
-                t.session.alert_tag().filter(|a| a.banner).map(|a| {
-                    crate::config::parse_hex(&a.color)
-                        .unwrap_or(Color32::from_rgb(0xe5, 0x48, 0x4d))
-                })
+                t.session
+                    .alert_tag()
+                    .filter(|a| a.banner)
+                    .map(|a| crate::config::def_color(&a))
             })
             .collect();
         let dragging = egui::DragAndDrop::payload::<DraggedTab>(ui.ctx()).map(|d| d.0);
@@ -4256,8 +4277,7 @@ impl App {
                                 // The tags come before the name: a thin outline.
                                 if self.settings.tag_cfg.tab_show {
                                     for tag in tab.session.tag_list() {
-                                        if !crate::config::tag_def(&tag).map_or(true, |d| d.on_tab)
-                                        {
+                                        if !crate::config::tag_def(&tag).is_none_or(|d| d.on_tab) {
                                             continue;
                                         }
                                         // With the tab bar module on, the alert tag
@@ -4335,11 +4355,7 @@ impl App {
                                         |ui: &mut egui::Ui, text: &str, c: Color32, solid: bool| {
                                             let fill =
                                                 if solid { c } else { c.gamma_multiply(0.22) };
-                                            let ink = if solid {
-                                                Color32::from_rgb(0xff, 0xf3, 0xee)
-                                            } else {
-                                                c
-                                            };
+                                            let ink = if solid { theme::on(c) } else { c };
                                             egui::Frame::new()
                                                 .fill(fill)
                                                 .corner_radius(4.0)
@@ -4575,7 +4591,7 @@ impl App {
                         labels[i],
                         session_detail(&tab.session)
                     ));
-                    let dot = color.unwrap_or(tab.status().0);
+                    let dot = color.unwrap_or(tab.status_color());
                     title.context_menu(|ui| {
                         self.tab_menu(ui, actions, tab, &labels[i], dot, i, &ids);
                     });
@@ -4896,7 +4912,7 @@ impl App {
             if self.prefix_until.is_some_and(|t| t > std::time::Instant::now()) {
                 ui.colored_label(
                     ui.visuals().selection.bg_fill,
-                    "prefix:  %  split | \"  split -  arrows/o  move | x  close | z  zoom | c  new | n p  tabs",
+                    crate::lang::tr("prefix:  %  split | \"  split -  arrows/o  move | x  close | z  zoom | c  new | n p  tabs"),
                 );
                 return;
             }
@@ -4964,8 +4980,7 @@ impl App {
             }
             if let Some(alert) = s.alert_tag() {
                 ui.separator();
-                let c = crate::config::parse_hex(&alert.color)
-                    .unwrap_or(Color32::from_rgb(0xe5, 0x48, 0x4d));
+                let c = crate::config::def_color(&alert);
                 ui.label(egui::RichText::new(alert.name.clone()).strong().color(c));
             }
             // A file transfer, of this tab or another one.
@@ -4991,13 +5006,13 @@ impl App {
                             "Terminal type (TERM); applies on the next connect or Reconnect",
                         ));
                         ui.separator();
-                        ui.label(format!("{} Rows, {} Cols", size.rows, size.cols));
+                        ui.label(crate::lang::msg(&format!("{} Rows, {} Cols", size.rows, size.cols)));
                     }
                     if let Some((upload, done, text)) = transfer {
                         if terminal.is_some() {
                             ui.separator();
                         }
-                        ui.label(text);
+                        ui.label(crate::lang::msg(&text));
                         ui.add(
                             egui::ProgressBar::new(done)
                                 .desired_width(110.0)
@@ -5061,7 +5076,11 @@ impl App {
             ui,
             top,
             self.settings.manager_right,
-            if hovered { Color32::WHITE } else { color },
+            if hovered {
+                visuals.selection.stroke.color
+            } else {
+                color
+            },
         );
         let galley = ui.painter().layout_no_wrap(
             crate::lang::tr("Sessions"),
@@ -5110,7 +5129,7 @@ impl App {
             let labels = self.tab_labels();
             let tab = &self.tabs[i];
             let dot = crate::tabcolor::tab_color(&self.store.style_of(&tab.session))
-                .unwrap_or(tab.status().0);
+                .unwrap_or(tab.status_color());
             let header = crate::view::MenuHeader {
                 dot,
                 name: labels.get(i).cloned().unwrap_or_default(),
@@ -5187,10 +5206,9 @@ impl App {
                     && (show_banner || locked || crate::tabcolor::tab_color(&style).is_some()) =>
             {
                 let color = if let Some(a) = alert.as_ref().filter(|_| show_banner || locked) {
-                    crate::config::parse_hex(&a.color)
-                        .unwrap_or(Color32::from_rgb(0xe5, 0x48, 0x4d))
+                    crate::config::def_color(a)
                 } else {
-                    crate::tabcolor::tab_color(&style).unwrap_or(Color32::GRAY)
+                    crate::tabcolor::tab_color(&style).unwrap_or(theme::current().weak_text)
                 };
                 Some((
                     color,
@@ -5241,13 +5259,13 @@ impl App {
                                         crate::lang::tr(&banner_text)
                                     ))
                                     .strong()
-                                    .color(Color32::WHITE),
+                                    .color(theme::on(color)),
                                 );
                             }
                             if locked {
                                 ui.label(
                                     egui::RichText::new(crate::lang::tr("Typing is locked"))
-                                        .color(Color32::WHITE),
+                                        .color(theme::on(color)),
                                 );
                                 if crate::ui::secondary(ui, crate::lang::tr("Unlock")).clicked() {
                                     unlock = true;
@@ -5357,11 +5375,7 @@ impl App {
                     ui.painter().rect_stroke(
                         r.shrink(1.0),
                         4.0,
-                        egui::Stroke::new(
-                            2.0,
-                            crate::config::parse_hex(&a.color)
-                                .unwrap_or(Color32::from_rgb(0xe5, 0x48, 0x4d)),
-                        ),
+                        egui::Stroke::new(2.0, crate::config::def_color(a)),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -5387,11 +5401,7 @@ impl App {
                     ui.painter().rect_stroke(
                         r.shrink(1.0),
                         4.0,
-                        egui::Stroke::new(
-                            2.0,
-                            crate::config::parse_hex(&a.color)
-                                .unwrap_or(Color32::from_rgb(0xe5, 0x48, 0x4d)),
-                        ),
+                        egui::Stroke::new(2.0, crate::config::def_color(a)),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -5498,7 +5508,7 @@ impl App {
                         let full = (area.width() - 28.0 - 26.0).max(200.0);
                         theme::card(
                             ui,
-                            Some(egui::Color32::from_rgb(0xe0, 0xa4, 0x58)),
+                            Some(theme::warn()),
                             fill,
                             true,
                             egui::Margin::symmetric(12, 8),
@@ -5544,11 +5554,12 @@ impl App {
         };
         if let Some(secs) = connecting {
             let area = ui.max_rect();
-            let color = egui::Color32::from_rgb(0xa0, 0x7c, 0xf0);
+            let color = theme::info();
             let mut cancel = false;
             egui::Area::new(ui.make_persistent_id(("connecting banner", id)))
                 .order(egui::Order::Foreground)
-                .fixed_pos(egui::pos2(area.left() + 14.0, area.bottom() - 54.0))
+                .pivot(egui::Align2::LEFT_BOTTOM)
+                .fixed_pos(egui::pos2(area.left() + 14.0, area.bottom() - 10.0))
                 .show(ui.ctx(), |ui| {
                     let fill = ui.visuals().window_fill;
                     let full = (area.width() - 28.0 - 26.0).max(200.0);
@@ -5592,10 +5603,11 @@ impl App {
             } else {
                 None
             };
-            let warn = egui::Color32::from_rgb(0xf5, 0xa6, 0x23);
+            let warn = theme::warn();
             egui::Area::new(ui.make_persistent_id(("connection banner", id)))
                 .order(egui::Order::Foreground)
-                .fixed_pos(egui::pos2(area.left() + 14.0, area.bottom() - 54.0))
+                .pivot(egui::Align2::LEFT_BOTTOM)
+                .fixed_pos(egui::pos2(area.left() + 14.0, area.bottom() - 10.0))
                 .show(ui.ctx(), |ui| {
                     let fill = ui.visuals().window_fill;
                     let full = (area.width() - 28.0 - 26.0).max(200.0);
@@ -6008,7 +6020,11 @@ impl eframe::App for App {
         ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, menu_icons));
         self.watch_idle(&ctx);
         if self.screen_lock.is_some() {
+            // The connections go on behind the lock.
+            self.anti_idle(&ctx);
+            self.poll_files();
             self.lock_screen_ui(ui);
+            crate::embed::finish();
             return;
         }
         let mut actions = Vec::new();
@@ -6026,12 +6042,7 @@ impl eframe::App for App {
             self.start_update_check(&ctx);
         }
 
-        // Background tabs must keep receiving transfer results.
-        for tab in &mut self.tabs {
-            if let Content::Files(files) = &mut tab.content {
-                files.poll();
-            }
-        }
+        self.poll_files();
         let layout = match self.tabs.get(self.active) {
             Some(t) => self.settings.keyboard.with_session(
                 &t.session.key_backspace,
@@ -6105,7 +6116,7 @@ impl eframe::App for App {
         if !self.tabs.is_empty() && !rdp_full {
             let side = self.settings.tab_bar;
             let fill = if self.settings.tabbar.enabled {
-                self.tab_theme.bar
+                self.tab_theme.on(&theme::current()).bar
             } else {
                 ui.visuals().extreme_bg_color
             };
@@ -6149,14 +6160,7 @@ fn kill_content(content: &mut Content) {
         Content::Shell {
             terminal: Ok(t), ..
         } => t.kill(),
-        Content::Split(p) => {
-            if let Some(Pane {
-                terminal: Ok(t), ..
-            }) = p.focused_mut()
-            {
-                t.kill();
-            }
-        }
+        Content::Split(p) => p.kill(),
         Content::Files(files) => files.disconnect(),
         _ => {}
     }

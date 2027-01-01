@@ -12,39 +12,20 @@ use eframe::egui::{
     Vec2, pos2, vec2,
 };
 
-/// Blue of the accent line, at its left end.
-pub const SKY: Color32 = Color32::from_rgb(0x3d, 0xae, 0xe9);
-static LIME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Set by the theme: Lime Dark recolours the blue/teal/badge accents.
-pub fn set_lime(on: bool) {
-    LIME.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-fn lime() -> bool {
-    LIME.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// The accent of menus, bars and highlights: sky blue, neon lime in Lime Dark.
+/// The accent of menus, bars and highlights: the one of the theme.
 pub fn accent() -> Color32 {
-    if lime() {
-        Color32::from_rgb(0xcc, 0xff, 0x00)
-    } else {
-        SKY
-    }
+    crate::theme::current().accent
 }
-/// Teal of the accent line, at its right end.
-/// The second colour of the accent line and of progress bars.
+
+/// The second colour of the accent line and of progress bars: the accent,
+/// deeper.
 pub fn teal() -> Color32 {
-    if lime() {
-        Color32::from_rgb(0x7a, 0xa6, 0x00)
-    } else {
-        Color32::from_rgb(0x2e, 0xd3, 0xb7)
-    }
+    let p = crate::theme::current();
+    p.accent.lerp_to_gamma(p.panel, 0.35)
 }
-const RED: Color32 = Color32::from_rgb(0xe5, 0x48, 0x4d);
+
 /// The widest a menu entry or header grows; longer names end in `…`.
-pub const MAX_WIDTH: f32 = 300.0;
+pub const MAX_WIDTH: f32 = 320.0;
 
 /// Colours of the icon badges.
 const BADGES: [Color32; 6] = [
@@ -60,7 +41,7 @@ const BADGES: [Color32; 6] = [
 /// few, always the same for the same icon.
 fn badge_color(key: &str, kind: Kind) -> Color32 {
     if kind == Kind::Danger {
-        return RED;
+        return crate::theme::error();
     }
     let hash = key
         .bytes()
@@ -231,7 +212,12 @@ impl Item {
         let text_color = self.text_color(ui, false);
         let right_reserve = match &self.right {
             Right::None => 0.0,
-            Right::Keys(_) => 110.0,
+            Right::Keys(keys) => {
+                14.0 + keys
+                    .iter()
+                    .map(|key| keycap_width(ui, key, &small) + 3.0)
+                    .sum::<f32>()
+            }
             _ => 48.0,
         };
         let label = ellipsize(ui, &self.label, &font, MAX_WIDTH - 60.0 - right_reserve);
@@ -283,7 +269,10 @@ impl Item {
         let dark = ui.visuals().dark_mode;
         if lit {
             let (fill, bar) = match self.kind {
-                Kind::Danger => (RED.gamma_multiply(if dark { 0.32 } else { 0.18 }), RED),
+                Kind::Danger => (
+                    crate::theme::error().gamma_multiply(if dark { 0.32 } else { 0.18 }),
+                    crate::theme::error(),
+                ),
                 _ => (
                     accent().gamma_multiply(if dark { 0.26 } else { 0.2 }),
                     accent(),
@@ -314,7 +303,9 @@ impl Item {
                 );
             }
             let icon_rect = Rect::from_center_size(badge_rect.center(), Vec2::splat(icon_size));
-            let image = if self.enabled {
+            // The plain icons already have the weak text color when disabled; white
+            // would make them vanish on a light theme.
+            let image = if self.enabled || crate::iconset::is_plain(&icons.style) {
                 image
             } else {
                 image.tint(Color32::from_white_alpha(120))
@@ -377,13 +368,7 @@ impl Item {
             return v.weak_text_color().gamma_multiply(0.75);
         }
         match self.kind {
-            Kind::Danger => {
-                if v.dark_mode {
-                    Color32::from_rgb(0xff, 0x8f, 0x8f)
-                } else {
-                    Color32::from_rgb(0xc6, 0x28, 0x28)
-                }
-            }
+            Kind::Danger => crate::theme::error(),
             Kind::Main => accent(),
             _ if lit => v.strong_text_color(),
             _ => v.text_color(),
@@ -474,26 +459,30 @@ fn paint_switch(painter: &egui::Painter, track: Rect, on: bool, v: &egui::Visual
     } else {
         track.left() + r + 2.5
     };
-    painter.circle_filled(pos2(x, track.center().y), r, Color32::WHITE);
+    painter.circle_filled(
+        pos2(x, track.center().y),
+        r,
+        if on {
+            crate::theme::on(accent())
+        } else {
+            v.weak_text_color()
+        },
+    );
 }
 
 /// A button of a tool bar: icon and text with no frame, a rounded hover;
 /// `danger` gives it a red tint.
 pub fn tool_button(ui: &mut Ui, icon: &str, label: &str, enabled: bool, danger: bool) -> Response {
-    let mut text = egui::RichText::new(label);
+    let mut text = egui::RichText::new(crate::lang::tr(label));
     if danger && enabled {
-        text = text.color(if ui.visuals().dark_mode {
-            Color32::from_rgb(0xff, 0x8f, 0x8f)
-        } else {
-            Color32::from_rgb(0xc6, 0x28, 0x28)
-        });
+        text = text.color(crate::theme::error());
     }
     let mut button = match crate::iconset::menu_icon(ui, icon, enabled) {
         Some(image) => egui::Button::image_and_text(image, text),
         None => egui::Button::new(text),
     };
     button = if danger && enabled {
-        button.fill(RED.gamma_multiply(0.14))
+        button.fill(crate::theme::error().gamma_multiply(0.14))
     } else {
         button.frame_when_inactive(false)
     };
@@ -864,8 +853,7 @@ pub fn segmented(ui: &mut Ui, cells: &[Cell], selected: Option<usize>) -> Option
             se: if i + 1 == cells.len() { 6 } else { 0 },
         };
         if on {
-            ui.painter()
-                .rect_filled(rect, cell_radius, accent().gamma_multiply(0.85));
+            ui.painter().rect_filled(rect, cell_radius, accent());
         } else if cell.click && response.hovered() {
             ui.painter()
                 .rect_filled(rect, cell_radius, accent().gamma_multiply(0.22));
@@ -880,7 +868,7 @@ pub fn segmented(ui: &mut Ui, cells: &[Cell], selected: Option<usize>) -> Option
             );
         }
         let color = if on {
-            Color32::WHITE
+            crate::theme::on(accent())
         } else if cell.click {
             v.text_color()
         } else {
@@ -991,11 +979,21 @@ pub fn chip_detail(ui: &mut Ui, color: Color32, text: &str, detail: &str) -> Res
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let (dot, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.0, color);
+                let dot = |ui: &mut Ui| {
+                    let (dot, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 4.0, color);
+                };
+                // At the right end of a bar the parts are placed backwards.
+                let backwards = ui.layout().prefer_right_to_left();
+                if !backwards {
+                    dot(ui);
+                }
                 ui.label(egui::RichText::new(text).strong());
                 if !detail.is_empty() {
                     ui.add(egui::Label::new(egui::RichText::new(detail).weak()).truncate());
+                }
+                if backwards {
+                    dot(ui);
                 }
             });
         })
@@ -1051,11 +1049,11 @@ pub fn check(ui: &mut Ui, value: &mut bool, text: impl Into<egui::WidgetText>) -
         let c = boxr.center();
         painter.line_segment(
             [pos2(c.x - 4.0, c.y + 0.5), pos2(c.x - 1.0, c.y + 3.5)],
-            Stroke::new(2.0, fade(Color32::WHITE)),
+            Stroke::new(2.0, fade(crate::theme::on(accent()))),
         );
         painter.line_segment(
             [pos2(c.x - 1.0, c.y + 3.5), pos2(c.x + 4.5, c.y - 3.5)],
-            Stroke::new(2.0, fade(Color32::WHITE)),
+            Stroke::new(2.0, fade(crate::theme::on(accent()))),
         );
     }
     let color = if enabled {
