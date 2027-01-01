@@ -10,10 +10,12 @@
 //!   [`session::Request`]s and [`session::Reply`]s.
 //! - `queue`: the bookkeeping of one transfer (rows, states, speed, counts),
 //!   fed by file events. No drawing, no connection.
+//! - `check`: the look at the other side after a transfer (names and sizes).
 //! - `view`: the window. It draws the panes and the Transfers panel, and turns
 //!   clicks into requests; the application sees it as [`SftpView`] and
 //!   [`ViewEvent`] only.
 
+pub mod check;
 pub mod ftp;
 pub mod protocol;
 pub mod queue;
