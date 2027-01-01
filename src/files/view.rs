@@ -996,17 +996,8 @@ fn chip_fits(ui: &egui::Ui, text: &str) -> bool {
     galley.size().x + 44.0 <= ui.available_width()
 }
 
-/// A large button between the panes.
-fn copy_button(ui: &mut egui::Ui, pic: crate::ui::Pic, on: bool, size: egui::Vec2) -> egui::Response {
-    let response = ui.add_enabled(on, egui::Button::new("").min_size(size).corner_radius(6));
-    let color = if on {
-        crate::menu::accent()
-    } else {
-        ui.visuals().weak_text_color().gamma_multiply(0.55)
-    };
-    crate::ui::pic(ui.painter(), response.rect.center(), pic, color);
-    response
-}
+/// Width of the two copy buttons on the line between the panes.
+const COPY_W: f32 = 60.0;
 
 /// The path as links: `/ root › upload › incoming`. Gives the folder that was
 /// clicked, and whether the path should be typed (double-click).
@@ -1554,9 +1545,15 @@ impl SftpView {
         } else {
             Vec::new()
         };
+        // Which way a file went, in a word.
+        let way = |ui: &mut egui::Ui, upload: bool| {
+            let (arrow, word) = if upload { ("▲", "Upload") } else { ("▼", "Download") };
+            ui.label(format!("{arrow} {}", crate::lang::tr(word)));
+        };
         egui::Window::new(crate::lang::tr("Transfer log"))
             .open(&mut open)
-            .default_size([860.0, 460.0])
+            .default_size([940.0, 460.0])
+            .default_pos(ctx.content_rect().center() - egui::vec2(470.0, 250.0))
             .resizable(true)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1567,6 +1564,7 @@ impl SftpView {
                         egui::Id::unique("sftp log search"),
                         220.0,
                     );
+                    ui.add_space(6.0);
                     for (i, name) in ["All", "Moved", "Left alone", "Not moved"]
                         .iter()
                         .enumerate()
@@ -1626,6 +1624,13 @@ impl SftpView {
                 egui::ScrollArea::both()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        // The columns are as wide as their words.
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                        if rows.is_empty() {
+                            ui.add_space(12.0);
+                            ui.weak(crate::lang::tr("No transfers"));
+                            return;
+                        }
                         if grouped {
                             egui::Grid::new("transfer log groups")
                                 .num_columns(7)
@@ -1644,7 +1649,7 @@ impl SftpView {
                                         };
                                         ui.weak(&g.when);
                                         ui.weak(&g.host);
-                                        ui.label(if g.upload { "▲" } else { "▼" });
+                                        way(ui, g.upload);
                                         ui.label(&g.name);
                                         ui.label(if g.folder {
                                             g.files.to_string()
@@ -1683,7 +1688,7 @@ impl SftpView {
                                     };
                                     ui.weak(&e.when);
                                     ui.weak(&e.host);
-                                    ui.label(if e.upload { "▲" } else { "▼" });
+                                    way(ui, e.upload);
                                     ui.label(e.name()).on_hover_text(format!(
                                         "{}\n{}",
                                         e.local.display(),
@@ -1694,12 +1699,14 @@ impl SftpView {
                                     } else {
                                         format!("{} / {}", size_text(e.done), size_text(e.size))
                                     });
-                                    ui.vertical(|ui| {
+                                    if e.reason.is_empty() {
                                         ui.colored_label(color, crate::lang::tr(text));
-                                        if !e.reason.is_empty() {
+                                    } else {
+                                        ui.vertical(|ui| {
+                                            ui.colored_label(color, crate::lang::tr(text));
                                             ui.weak(crate::lang::msg(&e.reason));
-                                        }
-                                    });
+                                        });
+                                    }
                                     ui.weak(duration_text(e.secs as u64));
                                     ui.end_row();
                                 }
@@ -3075,11 +3082,11 @@ impl SftpView {
             // Queue switch keeps the right edge to itself.
             ui.set_min_height(34.0);
             ui.spacing_mut().item_spacing.x = 8.0;
-            let words = ["Upload", "Download", "View", "Tools", "Transfers & Queue"].map(crate::lang::tr);
+            let words = ["Upload", "Download", "View", "Tools", "Log", "Transfers & Queue"].map(crate::lang::tr);
             let wide: f32 = words.iter().map(|w| BarButton::new(Pic::Up, w).width(ui)).sum();
             // Without room for the words only the pictures are left.
-            let labels = wide + 3.0 * 14.0 + 4.0 * 8.0 <= ui.available_width();
-            let [up, down, view, tools, queue] = &words;
+            let labels = wide + 3.0 * 14.0 + 5.0 * 8.0 <= ui.available_width();
+            let [up, down, view, tools, log, queue] = &words;
             let text = |word: &'_ String| if labels { word.clone() } else { String::new() };
             let (up_on, down_on) = (
                 ready && !self.local.selected.is_empty(),
@@ -3278,16 +3285,25 @@ impl SftpView {
                 self.menu(command);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let text = text(queue);
-                let mut b = BarButton::new(Pic::Queue, &text);
-                b.on = self.queue_panel;
-                if bar_group(ui, |ui| b.show(ui))
-                    .on_hover_text(crate::lang::tr("Show or hide the Transfers & Queue panel"))
-                    .clicked()
-                {
-                    self.queue_panel = !self.queue_panel;
-                    event = Some(ViewEvent::QueuePanel(self.queue_panel));
-                }
+                let (queue, log) = (text(queue), text(log));
+                // Right to left: the panel switch at the edge, the log before it.
+                bar_group(ui, |ui| {
+                    let mut b = BarButton::new(Pic::Queue, &queue);
+                    b.on = self.queue_panel;
+                    if b.show(ui)
+                        .on_hover_text(crate::lang::tr("Show or hide the Transfers & Queue panel"))
+                        .clicked()
+                    {
+                        self.queue_panel = !self.queue_panel;
+                        event = Some(ViewEvent::QueuePanel(self.queue_panel));
+                    }
+                    bar_line(ui);
+                    let mut b = BarButton::new(Pic::Log, &log);
+                    b.on = self.show_log;
+                    if b.show(ui).on_hover_text(crate::lang::tr("Transfer log")).clicked() {
+                        self.toggle_log();
+                    }
+                });
             });
         });
         event
@@ -3295,22 +3311,31 @@ impl SftpView {
 
     /// One side as a card: blue for this computer (the client), amber for
     /// the server, so that the two are never mixed up.
-    fn show_pane(&mut self, ui: &mut egui::Ui, side: Side, out: &mut Vec<(Side, Command)>) {
+    /// They touch in the middle. Returns where the first row starts.
+    fn show_pane(&mut self, ui: &mut egui::Ui, side: Side, out: &mut Vec<(Side, Command)>) -> f32 {
         let active = self.active == side;
         let fill = ui.visuals().window_fill;
         // The active side is framed in the accent colour, the other in a line.
         let tint = active.then(|| ui.visuals().selection.bg_fill);
-        crate::theme::card(
+        let square = match side {
+            Side::Local => [false, true],
+            Side::Remote => [true, false],
+        };
+        crate::theme::card_joined(
             ui,
             tint,
             fill,
             active,
             egui::Margin::symmetric(8, 6),
+            square,
             |ui| {
                 ui.set_width(ui.available_width());
+                let top = ui.cursor().top();
                 self.show_pane_inner(ui, side, out);
+                top
             },
-        );
+        )
+        .inner
     }
 
     fn show_pane_inner(&mut self, ui: &mut egui::Ui, side: Side, out: &mut Vec<(Side, Command)>) {
@@ -3334,7 +3359,9 @@ impl SftpView {
         let mut goto = None;
         // One line when there is room, else two: nothing may cover anything.
         let room = ui.available_width();
-        let wide = room >= 620.0 && !phase.can_reconnect();
+        // The first row leaves the place of the copy buttons free.
+        let keep = COPY_W / 2.0 - 4.0;
+        let wide = room >= 650.0 && !phase.can_reconnect();
         let search_width = (room * if wide { 0.25 } else { 0.42 }).clamp(90.0, 170.0);
         let shown = pane.shown.clone();
         let nav_part = |ui: &mut egui::Ui, out: &mut Vec<(Side, Command)>| {
@@ -3438,15 +3465,31 @@ impl SftpView {
         if wide {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
+                if side == Side::Remote {
+                    ui.add_space(keep);
+                }
                 nav_part(ui, out);
                 ui.add_space(4.0);
-                ui.with_layout(end, |ui| path_part(ui, Some(&mut state_part), out));
+                ui.with_layout(end, |ui| {
+                    if side == Side::Local {
+                        ui.add_space(keep);
+                    }
+                    path_part(ui, Some(&mut state_part), out);
+                });
             });
         } else {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
+                if side == Side::Remote {
+                    ui.add_space(keep);
+                }
                 nav_part(ui, out);
-                ui.with_layout(end, &mut state_part);
+                ui.with_layout(end, |ui| {
+                    if side == Side::Local {
+                        ui.add_space(keep);
+                    }
+                    state_part(ui);
+                });
             });
             ui.allocate_ui_with_layout(egui::vec2(room, 28.0), end, |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -4006,45 +4049,43 @@ impl SftpView {
         }
         let mut arrow = None;
         egui::CentralPanel::default().show(ui, |ui| {
-            // Two panes with the copy buttons between them.
-            let gap = ui.spacing().item_spacing.x;
-            let middle = 52.0;
-            let width = ((ui.available_width() - middle - 2.0 * gap) / 2.0).max(100.0);
-            let height = ui.available_height();
+            // Two panes side by side with one line between them; the copy
+            // buttons lie on that line, in the first row of the panes.
             let area = ui.available_rect_before_wrap();
-            let cell = |x: f32, w: f32| {
-                egui::Rect::from_min_size(egui::pos2(x, area.top()), egui::vec2(w, height))
-            };
-            let left = cell(area.left(), width);
-            let mid = cell(left.right() + gap, middle);
-            let right = cell(mid.right() + gap, width);
-            {
-                crate::ui::in_rect(ui, left, |ui| {
-                    self.show_pane(ui, Side::Local, &mut commands);
-                });
-                crate::ui::in_rect(ui, mid, |ui| {
-                    ui.set_width(middle);
-                    ui.vertical_centered(|ui| {
-                        ui.add_space((height / 2.0 - 50.0).max(0.0));
-                        let size = egui::vec2(40.0, 34.0);
-                        let ready = self.ready();
-                        let go = copy_button(ui, crate::ui::Pic::Forward, ready, size)
-                            .on_hover_text(crate::lang::tr("Upload the chosen files to the server"));
-                        if go.clicked() {
-                            arrow = Some(Side::Local);
-                        }
-                        ui.add_space(8.0);
-                        let back = copy_button(ui, crate::ui::Pic::Back, ready, size)
-                            .on_hover_text(crate::lang::tr("Download the chosen files"));
-                        if back.clicked() {
-                            arrow = Some(Side::Remote);
-                        }
-                    });
-                });
-                crate::ui::in_rect(ui, right, |ui| {
-                    self.show_pane(ui, Side::Remote, &mut commands);
-                });
-            }
+            let x = area.center().x.round();
+            let (left, right) = area.split_left_right_at_x(x);
+            let mut top = area.top();
+            crate::ui::in_rect(ui, left, |ui| {
+                top = self.show_pane(ui, Side::Local, &mut commands);
+            });
+            crate::ui::in_rect(ui, right, |ui| {
+                self.show_pane(ui, Side::Remote, &mut commands);
+            });
+            let skin = crate::theme::skin(ui.ctx());
+            let line = skin.frame_color.unwrap_or(ui.visuals().selection.bg_fill);
+            ui.painter()
+                .vline(x, area.y_range(), egui::Stroke::new(1.5, line));
+            let size = egui::vec2(COPY_W, crate::ui::BAR_H);
+            let place = egui::Rect::from_center_size(egui::pos2(x, top + size.y / 2.0), size);
+            let ready = self.ready();
+            let builder = egui::UiBuilder::new()
+                .max_rect(place)
+                .layout(egui::Layout::left_to_right(egui::Align::Center));
+            let mut copy = ui.new_child(builder);
+            crate::ui::bar_group(&mut copy, |ui| {
+                use crate::ui::{BarButton, Pic};
+                for (pic, tip, from) in [
+                    (Pic::Back, "Download the chosen files", Side::Remote),
+                    (Pic::Forward, "Upload the chosen files to the server", Side::Local),
+                ] {
+                    let mut b = BarButton::new(pic, "");
+                    b.enabled = ready;
+                    b.accent = true;
+                    if b.show(ui).on_hover_text(crate::lang::tr(tip)).clicked() {
+                        arrow = Some(from);
+                    }
+                }
+            });
         });
         if let Some(side) = arrow
             && self.prompt.is_none()

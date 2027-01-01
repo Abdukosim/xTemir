@@ -289,6 +289,7 @@ pub enum Pic {
     Chevron,
     Play,
     Gear,
+    Log,
 }
 
 /// Height of the tool bar groups and of the fields next to them.
@@ -391,6 +392,13 @@ pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: 
                 .collect();
             p.add(egui::Shape::closed_line(points, st));
             p.circle_stroke(c, 2.1 * k, st);
+        }
+        Pic::Log => {
+            let page = egui::Rect::from_center_size(c, k * egui::vec2(11.0, 13.0));
+            p.rect_stroke(page, 2.0, st, egui::StrokeKind::Middle);
+            line(&[(-2.8, -3.0), (2.8, -3.0)]);
+            line(&[(-2.8, 0.0), (2.8, 0.0)]);
+            line(&[(-2.8, 3.0), (1.0, 3.0)]);
         }
         Pic::Chevron => line(&[(-3.5, -1.7), (0.0, 1.8), (3.5, -1.7)]),
     }

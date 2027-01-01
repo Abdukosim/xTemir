@@ -788,11 +788,31 @@ pub fn card<R>(
     margin: egui::Margin,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
+    card_joined(ui, tint, fill, active, margin, [false, false], add)
+}
+
+/// A card that touches another one: `square` says whether the corners at the
+/// left and at the right side are square.
+pub fn card_joined<R>(
+    ui: &mut egui::Ui,
+    tint: Option<Color32>,
+    fill: Color32,
+    active: bool,
+    margin: egui::Margin,
+    square: [bool; 2],
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
     use egui::{CornerRadius, Frame, Shadow, Stroke};
     let skin = skin(ui.ctx());
     let color = skin.frame_color.or(tint).unwrap_or(skin.line);
     let accent = skin.frame_color.or(tint).unwrap_or(skin.accent);
-    let radius = CornerRadius::same(skin.radius.round().clamp(0.0, 30.0) as u8);
+    let mut radius = CornerRadius::same(skin.radius.round().clamp(0.0, 30.0) as u8);
+    if square[0] {
+        (radius.nw, radius.sw) = (0, 0);
+    }
+    if square[1] {
+        (radius.ne, radius.se) = (0, 0);
+    }
     let t = skin.thickness.max(0.0);
     let soft = |c: Color32, k: f32| c.gamma_multiply(k);
     match skin.frame_style {
@@ -1094,11 +1114,10 @@ pub fn soft_selection(ui: &mut egui::Ui) {
     let lime = skin(ui.ctx()).lime;
     let k = if lime { 0.3 } else { 0.18 };
     let v = ui.visuals_mut();
-    if lime {
-        // Table rows paint the hover with the accent itself: bright lime under
-        // light text. Keep it a dark tint, a notch below the picked row.
-        v.widgets.hovered.bg_fill = v.window_fill.lerp_to_gamma(v.selection.bg_fill, 0.16);
-    }
+    // Table rows paint the hover with the accent itself: bright yellow or lime
+    // under light text. Keep it a soft tint, a notch below the picked row.
+    let hover = if lime { 0.16 } else { 0.1 };
+    v.widgets.hovered.bg_fill = v.window_fill.lerp_to_gamma(v.selection.bg_fill, hover);
     v.selection.bg_fill = v.window_fill.lerp_to_gamma(v.selection.bg_fill, k);
     v.selection.stroke.color = v.text_color();
 }
