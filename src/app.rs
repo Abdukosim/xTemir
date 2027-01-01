@@ -719,6 +719,7 @@ pub enum Action {
     AddTag(usize),
     Options(Page),
     SkipIdentical(bool),
+    QueuePanel(bool),
     /// Make a key and put it on the server of this session.
     InstallKey(usize),
     SpeedLimit(u32),
@@ -2956,6 +2957,10 @@ impl App {
             }
             Action::StartAt(time) => {
                 self.settings.sftp_start_at = time;
+                self.save_settings();
+            }
+            Action::QueuePanel(on) => {
+                self.settings.sftp_queue_panel = on;
                 self.save_settings();
             }
             Action::SkipIdentical(on) => {
@@ -5392,6 +5397,7 @@ impl App {
                 );
                 files.set_resume_file(self.path.with_file_name("interrupted.json"));
                 files.skip_identical = self.settings.sftp_skip_identical;
+                files.queue_panel = self.settings.sftp_queue_panel;
                 files.start_text = self.settings.sftp_start_at.clone();
                 files.exists_rule = self.settings.sftp_exists.clone();
                 files.temp_dir = self.settings.sftp_temp_dir.clone();
@@ -5442,6 +5448,7 @@ impl App {
                     Some(ViewEvent::Cipher(key)) => actions.push(Action::SetCipher(key)),
                     Some(ViewEvent::StartAt(time)) => actions.push(Action::StartAt(time)),
                     Some(ViewEvent::SkipIdentical(on)) => actions.push(Action::SkipIdentical(on)),
+                    Some(ViewEvent::QueuePanel(on)) => actions.push(Action::QueuePanel(on)),
                     Some(ViewEvent::Sudo { password, retry }) => {
                         actions.push(Action::SftpSudo(password, retry));
                     }

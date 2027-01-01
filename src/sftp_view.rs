@@ -244,6 +244,8 @@ pub enum ViewEvent {
     StartAt(String),
     /// "Skip identical files" was switched.
     SkipIdentical(bool),
+    /// The Transfers & Queue panel was shown or hidden.
+    QueuePanel(bool),
     /// Connect again with the files served by `sudo` (`Some` password), or
     /// without it (`None`); then send `retry`.
     Sudo {
@@ -513,6 +515,14 @@ pub struct SftpView {
     show_bookmarks: bool,
     /// From the SFTP menu: identical files are skipped without asking.
     pub skip_identical: bool,
+    /// The Transfers & Queue panel is shown (kept in the settings).
+    pub queue_panel: bool,
+    /// The tab of that panel: queued, in progress, completed, failed.
+    queue_tab: u8,
+    /// Files of earlier transfers, for the Completed and Failed tabs.
+    archive: Vec<(bool, Row)>,
+    /// The last speed limit that was on, for the switch of the panel (KB/s).
+    last_limit_kbps: u32,
     /// The "start transfers at" time as typed (`HH:MM`, empty = at once).
     pub start_text: String,
     /// The answer to a file that is there already, from the options.
@@ -891,6 +901,10 @@ impl SftpView {
             bookmarks_changed: false,
             show_bookmarks: false,
             skip_identical: false,
+            queue_panel: true,
+            queue_tab: 0,
+            archive: Vec::new(),
+            last_limit_kbps: 5 * 1024,
             start_text: String::new(),
             exists_rule: String::new(),
             confirm_delete: true,
@@ -1136,6 +1150,17 @@ impl SftpView {
         }
         let upload = t.upload;
         let left = t.finish(cut);
+        let rows: Vec<(bool, Row)> = t
+            .rows
+            .iter()
+            .filter(|r| !r.child)
+            .map(|r| (upload, r.clone()))
+            .collect();
+        self.archive.extend(rows);
+        if self.archive.len() > 300 {
+            let extra = self.archive.len() - 300;
+            self.archive.drain(..extra);
+        }
         for row in left {
             self.save_row(upload, &row);
         }
@@ -1933,12 +1958,14 @@ impl SftpView {
         } else {
             let mut rules = match self.exists_rule.as_str() {
                 "skip" => Rules {
+                    same: Rule::Skip,
                     differ: Rule::Skip,
                     ..Rules::ask()
                 },
                 "overwrite" => Rules::overwrite(),
                 "resume" => Rules::resume(),
                 "newer" => Rules {
+                    same: Rule::Overwrite,
                     differ: Rule::Overwrite,
                     update: true,
                     ..Rules::ask()
@@ -2731,6 +2758,13 @@ impl SftpView {
                     });
                 });
                 crate::menu::separator(ui);
+                let mut panel = self.queue_panel;
+                if crate::menu::check(ui, &mut panel, crate::lang::tr("Transfers & Queue panel"))
+                    .changed()
+                {
+                    self.queue_panel = panel;
+                    event = Some(ViewEvent::QueuePanel(panel));
+                }
                 let mut skip = self.skip_identical;
                 if crate::menu::check(
                     ui,
@@ -2795,6 +2829,17 @@ impl SftpView {
             {
                 event = Some(ViewEvent::Terminal);
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = format!("⇅ {}", crate::lang::tr("Transfers & Queue"));
+                if ui
+                    .selectable_label(self.queue_panel, label)
+                    .on_hover_text(crate::lang::tr("Show or hide the Transfers & Queue panel"))
+                    .clicked()
+                {
+                    self.queue_panel = !self.queue_panel;
+                    event = Some(ViewEvent::QueuePanel(self.queue_panel));
+                }
+            });
         });
         event
     }
@@ -3277,7 +3322,9 @@ impl SftpView {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs(20));
         }
-        if let Some(t) = &self.transfer {
+        if self.queue_panel && self.transfer.is_some() {
+            // The Transfers & Queue panel shows it.
+        } else if let Some(t) = &self.transfer {
             cmd = if t.is_running() {
                 transfer_panel(ui, t)
             } else {
@@ -3335,7 +3382,12 @@ impl SftpView {
     /// Carries out a click of the Transfers panel.
     fn transfer_cmd(&mut self, cmd: TransferCmd) {
         match cmd {
-            TransferCmd::Limit(kbps) => self.event = Some(ViewEvent::SpeedLimit(kbps)),
+            TransferCmd::Limit(kbps) => {
+                if kbps > 0 {
+                    self.last_limit_kbps = kbps;
+                }
+                self.event = Some(ViewEvent::SpeedLimit(kbps));
+            }
             TransferCmd::GraphMinutes(m) => self.event = Some(ViewEvent::GraphMinutes(m)),
             TransferCmd::Pause => {
                 if let (Some(t), Some(c)) = (&mut self.transfer, &self.connection) {
@@ -3365,6 +3417,10 @@ impl SftpView {
                 self.show_history = false;
             }
             TransferCmd::History => self.toggle_log(),
+            TransferCmd::HidePanel => {
+                self.queue_panel = false;
+                self.event = Some(ViewEvent::QueuePanel(false));
+            }
             TransferCmd::Again(items) => {
                 if self.ready()
                     && let Some(request) = Self::again(&items)
@@ -3433,12 +3489,67 @@ impl SftpView {
             ui.add_space(2.0);
         });
         egui::Panel::bottom("sftp status").show(ui, |ui| self.status(ui));
+        let mut queue_cmd = None;
+        if self.queue_panel {
+            egui::Panel::bottom("sftp queue")
+                .resizable(true)
+                .default_size(250.0)
+                .size_range(150.0..=520.0)
+                .show(ui, |ui| {
+                    queue_cmd = queue_panel(
+                        ui,
+                        self.transfer.as_ref(),
+                        &self.archive,
+                        &mut self.queue_tab,
+                        self.last_limit_kbps,
+                    );
+                });
+        }
+        let mut arrow = None;
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.columns(2, |columns| {
-                self.show_pane(&mut columns[0], Side::Local, &mut commands);
-                self.show_pane(&mut columns[1], Side::Remote, &mut commands);
+            // Two panes with the copy buttons between them.
+            let gap = ui.spacing().item_spacing.x;
+            let middle = 52.0;
+            let width = ((ui.available_width() - middle - 2.0 * gap) / 2.0).max(100.0);
+            let height = ui.available_height();
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui(egui::vec2(width, height), |ui| {
+                    self.show_pane(ui, Side::Local, &mut commands);
+                });
+                ui.allocate_ui(egui::vec2(middle, height), |ui| {
+                    ui.set_width(middle);
+                    ui.vertical_centered(|ui| {
+                        ui.add_space((height / 2.0 - 50.0).max(0.0));
+                        let size = egui::vec2(40.0, 34.0);
+                        let ready = self.ready();
+                        let go = ui
+                            .add_enabled(ready, egui::Button::new("→").min_size(size))
+                            .on_hover_text(crate::lang::tr("Upload the chosen files to the server"));
+                        if go.clicked() {
+                            arrow = Some(Side::Local);
+                        }
+                        ui.add_space(8.0);
+                        let back = ui
+                            .add_enabled(ready, egui::Button::new("←").min_size(size))
+                            .on_hover_text(crate::lang::tr("Download the chosen files"));
+                        if back.clicked() {
+                            arrow = Some(Side::Remote);
+                        }
+                    });
+                });
+                ui.allocate_ui(egui::vec2(width, height), |ui| {
+                    self.show_pane(ui, Side::Remote, &mut commands);
+                });
             });
         });
+        if let Some(side) = arrow
+            && self.prompt.is_none()
+        {
+            self.copy(side);
+        }
+        if let Some(cmd) = queue_cmd {
+            self.transfer_cmd(cmd);
+        }
 
         if self.prompt.is_none() && self.editor.is_none() {
             for (side, command) in commands {
@@ -4366,6 +4477,8 @@ enum TransferCmd {
     /// Put the summary away.
     Close,
     History,
+    /// Hide the Transfers & Queue panel.
+    HidePanel,
     /// Move these again: resume what was cut off, or try a failed one again.
     Again(Vec<(bool, PathBuf, String)>),
     /// The same, with the files served through sudo.
@@ -4527,6 +4640,376 @@ fn speed_graph(ui: &mut egui::Ui, t: &Transfer) -> Option<u32> {
         );
     }
     picked
+}
+
+/// The "Transfers & Queue" panel: the files of the tabs Queued, In Progress,
+/// Completed and Failed, the speed limit, the speed graph and the progress.
+fn queue_panel(
+    ui: &mut egui::Ui,
+    t: Option<&Transfer>,
+    archive: &[(bool, Row)],
+    tab: &mut u8,
+    last_limit: u32,
+) -> Option<TransferCmd> {
+    let mut cmd = None;
+    let live = t.filter(|t| t.is_running());
+    let up = live.is_some_and(|t| t.upload);
+    let now: Vec<&Row> = live
+        .map(|t| t.rows.iter().filter(|r| !r.child).collect())
+        .unwrap_or_default();
+    let of = |states: &[State], from: &[&Row]| -> Vec<(bool, Row)> {
+        from.iter()
+            .filter(|r| states.contains(&r.state))
+            .map(|r| (up, (*r).clone()))
+            .collect()
+    };
+    let old = |states: &[State]| -> Vec<(bool, Row)> {
+        archive
+            .iter()
+            .rev()
+            .filter(|(_, r)| states.contains(&r.state))
+            .cloned()
+            .collect()
+    };
+    let lists = [
+        of(&[State::Queued], &now),
+        of(&[State::Running], &now),
+        old(&[State::Done, State::Kept]),
+        old(&[State::Failed, State::Interrupted, State::Skipped]),
+    ];
+    let names = ["Queued", "In Progress", "Completed", "Failed"];
+    let limit_kbps = (crate::transfer::limit() / 1024) as u32;
+    let limit_text = |kbps: u32| -> String {
+        if kbps == 0 {
+            crate::lang::tr("Unlimited")
+        } else if kbps >= 1024 && kbps % 1024 == 0 {
+            format!("{} MB/s", kbps / 1024)
+        } else if kbps >= 1024 {
+            format!("{:.1} MB/s", kbps as f64 / 1024.0)
+        } else {
+            format!("{kbps} KB/s")
+        }
+    };
+
+    // Title, speed limit and close.
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(crate::lang::tr("Transfers & Queue"))
+                .strong()
+                .size(15.0),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .button("✕")
+                .on_hover_text(crate::lang::tr("Hide the panel"))
+                .clicked()
+            {
+                cmd = Some(TransferCmd::HidePanel);
+            }
+            let mut mb = if limit_kbps > 0 { limit_kbps } else { last_limit } as f64 / 1024.0;
+            if ui
+                .add(
+                    egui::Slider::new(&mut mb, 0.1..=100.0)
+                        .logarithmic(true)
+                        .max_decimals(1)
+                        .suffix(" MB/s"),
+                )
+                .changed()
+            {
+                cmd = Some(TransferCmd::Limit(((mb * 1024.0) as u32).max(1)));
+            }
+            ui.weak(crate::lang::tr("Max Speed"));
+            ui.weak(crate::lang::tr("or"));
+            egui::ComboBox::from_id_salt("queue speed limit")
+                .selected_text(limit_text(limit_kbps))
+                .width(100.0)
+                .show_ui(ui, |ui| {
+                    for kbps in [0u32, 256, 512, 1024, 2048, 5 * 1024, 10 * 1024, 20 * 1024, 50 * 1024] {
+                        if ui
+                            .selectable_label(limit_kbps == kbps, limit_text(kbps))
+                            .clicked()
+                        {
+                            cmd = Some(TransferCmd::Limit(kbps));
+                        }
+                    }
+                });
+            ui.weak(crate::lang::tr("Speed Limit"));
+        });
+    });
+
+    // Tabs and presets.
+    ui.horizontal(|ui| {
+        for (i, name) in names.iter().enumerate() {
+            let text = format!("{} ({})", crate::lang::tr(name), lists[i].len());
+            if ui.selectable_label(*tab as usize == i, text).clicked() {
+                *tab = i as u8;
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            for kbps in [10 * 1024u32, 5 * 1024, 2048, 1024, 0] {
+                if ui
+                    .selectable_label(limit_kbps == kbps, limit_text(kbps))
+                    .clicked()
+                {
+                    cmd = Some(TransferCmd::Limit(kbps));
+                }
+            }
+            ui.weak(crate::lang::tr("Speed Presets:"));
+        });
+    });
+    ui.separator();
+
+    let width = ui.available_width();
+    let height = ui.available_height().max(90.0);
+    let gap = ui.spacing().item_spacing.x;
+    let free = width - 3.0 * gap;
+    ui.horizontal_top(|ui| {
+        // The files of the chosen tab.
+        ui.allocate_ui(egui::vec2(free * 0.42, height), |ui| {
+            ui.set_width(free * 0.42);
+            let list = &lists[(*tab as usize).min(3)];
+            egui::ScrollArea::vertical()
+                .id_salt("queue list")
+                .max_height(height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if list.is_empty() {
+                        ui.add_space(8.0);
+                        ui.weak(crate::lang::tr("Nothing here"));
+                    }
+                    for (n, (upload, row)) in list.iter().enumerate() {
+                        let verb = crate::lang::tr(if *upload { "Uploading" } else { "Downloading" });
+                        let kind = *tab;
+                        egui::Frame::new()
+                            .fill(ui.visuals().faint_bg_color)
+                            .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color))
+                            .corner_radius(6)
+                            .inner_margin(egui::Margin::symmetric(8, 5))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                match kind {
+                                    1 => {
+                                        let fraction = if row.folder {
+                                            t.map_or(0.0, |t| t.fraction())
+                                        } else {
+                                            row.fraction()
+                                        };
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(format!("{verb}: {}", row.name)).strong(),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui.small_button("✕").on_hover_text(crate::lang::tr("Cancel")).clicked() {
+                                                        cmd = Some(TransferCmd::Cancel);
+                                                    }
+                                                    let paused = t.is_some_and(|t| t.paused);
+                                                    if ui.small_button(if paused { "▶" } else { "⏸" }).clicked() {
+                                                        cmd = Some(TransferCmd::Pause);
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        big_bar(ui, fraction, 8.0, true);
+                                        ui.horizontal(|ui| {
+                                            let total = row.size.unwrap_or(0);
+                                            ui.weak(
+                                                egui::RichText::new(format!(
+                                                    "{} / {} ({:.0}%)",
+                                                    size_text(row.done),
+                                                    size_text(total),
+                                                    fraction * 100.0
+                                                ))
+                                                .small(),
+                                            );
+                                            if let Some(t) = t {
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                    |ui| {
+                                                        let eta = t
+                                                            .eta()
+                                                            .map(|s| format!(" · ETA {}", duration_text(s)))
+                                                            .unwrap_or_default();
+                                                        ui.weak(
+                                                            egui::RichText::new(format!(
+                                                                "{}/s{eta}",
+                                                                size_text(t.speed as u64)
+                                                            ))
+                                                            .small(),
+                                                        );
+                                                    },
+                                                );
+                                            }
+                                        });
+                                    }
+                                    0 => {
+                                        let size = row.size.map(size_text).unwrap_or_default();
+                                        ui.add(
+                                            egui::Label::new(format!(
+                                                "{}: {} ({size}) - {}",
+                                                crate::lang::tr("Queued"),
+                                                row.name,
+                                                crate::lang::tr("Waiting…")
+                                            ))
+                                            .truncate(),
+                                        );
+                                    }
+                                    2 => {
+                                        let took = row.took.map_or(0, |d| d.as_secs());
+                                        let what = if row.state == State::Kept {
+                                            crate::lang::tr("Same · kept")
+                                        } else {
+                                            duration_text(took)
+                                        };
+                                        ui.add(
+                                            egui::Label::new(format!(
+                                                "✔ {} · {} · {what}",
+                                                row.name,
+                                                row.size.map(size_text).unwrap_or_default()
+                                            ))
+                                            .truncate(),
+                                        );
+                                    }
+                                    _ => {
+                                        ui.horizontal(|ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(format!("✖ {}", row.name)).color(RED),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui.small_button(crate::lang::tr("Retry")).clicked() {
+                                                        cmd = Some(TransferCmd::Again(vec![(
+                                                            *upload,
+                                                            row.local.clone(),
+                                                            row.remote.clone(),
+                                                        )]));
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        let why = if row.error.is_empty() {
+                                            format!("{} · {:.0}%", crate::lang::tr("Not finished"), row.fraction() * 100.0)
+                                        } else {
+                                            row.error.lines().next().unwrap_or_default().to_string()
+                                        };
+                                        ui.add(egui::Label::new(egui::RichText::new(why).small().weak()).truncate());
+                                    }
+                                }
+                            });
+                        let _ = n;
+                    }
+                });
+        });
+
+        // The speed graph.
+        ui.allocate_ui(egui::vec2(free * 0.32, height), |ui| {
+            ui.set_width(free * 0.32);
+            ui.label(
+                egui::RichText::new(crate::lang::tr("Visual Progress & Speed Control"))
+                    .strong(),
+            );
+            match t {
+                Some(t) => {
+                    if let Some(m) = speed_graph(ui, t) {
+                        cmd = Some(TransferCmd::GraphMinutes(m));
+                    }
+                    let of = if limit_kbps > 0 {
+                        format!(" {} {}", crate::lang::tr("of"), limit_text(limit_kbps))
+                    } else {
+                        String::new()
+                    };
+                    ui.weak(format!("{}/s{of}", size_text(t.speed as u64)));
+                }
+                None => {
+                    ui.weak(crate::lang::tr("No transfer yet"));
+                }
+            }
+        });
+
+        // The ring with the progress, and the limit switch.
+        ui.allocate_ui(egui::vec2(free * 0.26, height), |ui| {
+            ui.set_width(free * 0.26);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    let fraction = t.map_or(0.0, |t| t.fraction());
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(92.0, 92.0), Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    let center = rect.center();
+                    let radius = 38.0;
+                    let track = ui.visuals().widgets.noninteractive.bg_stroke.color;
+                    painter.circle_stroke(center, radius, egui::Stroke::new(8.0, track));
+                    if fraction > 0.0 {
+                        let steps = ((fraction * 90.0) as usize).max(2);
+                        let points: Vec<egui::Pos2> = (0..=steps)
+                            .map(|i| {
+                                let angle = -std::f32::consts::FRAC_PI_2
+                                    + std::f32::consts::TAU * fraction * i as f32 / steps as f32;
+                                center + egui::vec2(angle.cos(), angle.sin()) * radius
+                            })
+                            .collect();
+                        painter.add(egui::Shape::line(
+                            points,
+                            egui::Stroke::new(8.0, crate::menu::teal()),
+                        ));
+                    }
+                    painter.text(
+                        center - egui::vec2(0.0, 6.0),
+                        egui::Align2::CENTER_CENTER,
+                        format!("{:.0}%", fraction * 100.0),
+                        egui::FontId::proportional(17.0),
+                        ui.visuals().strong_text_color(),
+                    );
+                    painter.text(
+                        center + egui::vec2(0.0, 12.0),
+                        egui::Align2::CENTER_CENTER,
+                        crate::lang::tr(if live.is_none() {
+                            "Idle"
+                        } else if up {
+                            "Uploading"
+                        } else {
+                            "Downloading"
+                        }),
+                        egui::FontId::proportional(11.0),
+                        ui.visuals().weak_text_color(),
+                    );
+                    let speed = t.filter(|t| t.is_running()).map_or(0, |t| t.speed as u64);
+                    ui.label(egui::RichText::new(format!("{}/s", size_text(speed))).strong());
+                });
+                ui.vertical(|ui| {
+                    ui.weak(egui::RichText::new(crate::lang::tr("Transfer speed limit")).small());
+                    let mut mb = if limit_kbps > 0 { limit_kbps } else { last_limit } as f64 / 1024.0;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut mb)
+                                .range(0.1..=10_000.0)
+                                .speed(0.1)
+                                .max_decimals(1)
+                                .suffix(" MB/s"),
+                        )
+                        .changed()
+                    {
+                        cmd = Some(TransferCmd::Limit(((mb * 1024.0) as u32).max(1)));
+                    }
+                    let mut on = limit_kbps > 0;
+                    if ui
+                        .checkbox(&mut on, crate::lang::tr("Limit Active"))
+                        .changed()
+                    {
+                        cmd = Some(TransferCmd::Limit(if on { last_limit.max(1) } else { 0 }));
+                    }
+                });
+            });
+        });
+    });
+    cmd
 }
 
 /// A wide progress bar, blue to teal, with moving stripes while it runs.

@@ -751,6 +751,8 @@ pub struct Settings {
     pub master_opens_keepass: bool,
     /// SFTP and FTP copies skip files that are there already with the same size.
     pub sftp_skip_identical: bool,
+    /// The "Transfers & Queue" panel of the SFTP window is shown.
+    pub sftp_queue_panel: bool,
     /// The most KB per second a transfer may move; 0 is no limit.
     pub sftp_limit_kbps: u32,
     /// The time window of the speed graph in minutes.
@@ -897,6 +899,7 @@ impl Default for Settings {
             keepass_group: String::new(),
             master_opens_keepass: true,
             sftp_skip_identical: false,
+            sftp_queue_panel: true,
             sftp_limit_kbps: 0,
             sftp_graph_minutes: 5,
             sftp_start_at: String::new(),

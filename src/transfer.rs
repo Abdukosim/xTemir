@@ -89,10 +89,10 @@ pub struct Rules {
 }
 
 impl Rules {
-    /// Asks for files that differ; a file of the same size is left alone.
+    /// Asks about every file that is there already (the same size or not).
     pub const fn ask() -> Self {
         Self {
-            same: Rule::Skip,
+            same: Rule::Ask,
             differ: Rule::Ask,
             update: false,
         }
@@ -137,19 +137,18 @@ impl Rules {
     }
 
     /// The rules after the user answered `choice` for `c` and wants it for all.
-    pub fn apply_to_all(mut self, c: &Conflict, choice: Choice) -> Self {
+    pub fn apply_to_all(mut self, _c: &Conflict, choice: Choice) -> Self {
         let rule = match choice {
             Choice::Skip => Rule::Skip,
             Choice::Overwrite => Rule::Overwrite,
             Choice::Resume => Rule::Resume,
             Choice::Rename | Choice::Abort => return self,
         };
-        let (source, target) = c.source_target();
-        if source.0 == target.0 {
+        // "Apply to all" holds for the rest of the files, whatever their size.
+        if rule != Rule::Resume {
             self.same = rule;
-        } else {
-            self.differ = rule;
         }
+        self.differ = rule;
         self
     }
 }
