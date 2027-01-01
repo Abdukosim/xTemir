@@ -140,3 +140,97 @@ pub fn in_rect(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::
         add(ui);
     });
 }
+
+/// The pictures of `icon_button`, drawn as shapes.
+#[derive(Clone, Copy)]
+pub enum Glyph {
+    Pause,
+    Play,
+    Cross,
+    Skip,
+}
+
+/// A small square button with a drawn picture (no font glyph needed).
+pub fn icon_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), egui::Sense::click());
+    let visuals = ui.style().interact(&response);
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, 5.0, visuals.bg_fill);
+    }
+    ui.painter().rect_stroke(
+        rect,
+        5.0,
+        Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        egui::StrokeKind::Inside,
+    );
+    let color = if matches!(glyph, Glyph::Cross) && response.hovered() {
+        Color32::from_rgb(0xe5, 0x48, 0x4d)
+    } else {
+        ui.visuals().text_color()
+    };
+    let c = rect.center();
+    let p = ui.painter();
+    match glyph {
+        Glyph::Pause => {
+            for dx in [-3.0, 3.0] {
+                p.rect_filled(
+                    egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(3.0, 10.0)),
+                    1.0,
+                    color,
+                );
+            }
+        }
+        Glyph::Play => {
+            p.add(egui::Shape::convex_polygon(
+                vec![c + egui::vec2(-3.5, -5.5), c + egui::vec2(-3.5, 5.5), c + egui::vec2(5.0, 0.0)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Glyph::Cross => {
+            let s = Stroke::new(1.8, color);
+            p.line_segment([c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, 4.0)], s);
+            p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, -4.0)], s);
+        }
+        Glyph::Skip => {
+            p.add(egui::Shape::convex_polygon(
+                vec![c + egui::vec2(-5.0, -5.0), c + egui::vec2(-5.0, 5.0), c + egui::vec2(3.0, 0.0)],
+                color,
+                Stroke::NONE,
+            ));
+            p.rect_filled(
+                egui::Rect::from_center_size(c + egui::vec2(5.0, 0.0), egui::vec2(2.0, 10.0)),
+                1.0,
+                color,
+            );
+        }
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+}
+
+/// An on/off switch with a text after it.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
+    let inner = ui.horizontal(|ui| {
+        let (track, response) = ui.allocate_exact_size(egui::vec2(32.0, 17.0), egui::Sense::click());
+        let fill = if *on {
+            crate::menu::accent()
+        } else {
+            ui.visuals().widgets.inactive.bg_fill
+        };
+        ui.painter().rect_filled(track, 8.5, fill);
+        let x = if *on { track.right() - 8.5 } else { track.left() + 8.5 };
+        ui.painter().circle_filled(egui::pos2(x, track.center().y), 6.5, Color32::WHITE);
+        ui.label(text);
+        response
+    });
+    let mut response = ui.interact(
+        inner.response.rect,
+        inner.response.id.with("switch"),
+        egui::Sense::click(),
+    );
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

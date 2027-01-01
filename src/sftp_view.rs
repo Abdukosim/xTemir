@@ -521,6 +521,8 @@ pub struct SftpView {
     queue_tab: u8,
     /// Files of earlier transfers, for the Completed and Failed tabs.
     archive: Vec<(bool, Row)>,
+    /// Copies that wait for the running one to end.
+    waiting: Vec<Request>,
     /// The last speed limit that was on, for the switch of the panel (KB/s).
     last_limit_kbps: u32,
     /// The "start transfers at" time as typed (`HH:MM`, empty = at once).
@@ -904,6 +906,7 @@ impl SftpView {
             queue_panel: true,
             queue_tab: 0,
             archive: Vec::new(),
+            waiting: Vec::new(),
             last_limit_kbps: 5 * 1024,
             start_text: String::new(),
             exists_rule: String::new(),
@@ -1306,6 +1309,7 @@ impl SftpView {
         self.edit_wait = None;
         self.clean_edits();
         self.end_transfer(true);
+        self.waiting.clear();
         self.connection = None;
         self.pending = 0;
         self.progress = None;
@@ -1612,6 +1616,16 @@ impl SftpView {
             self.scheduled.push((due, request));
             return;
         }
+        if self.connection.is_none() {
+            return;
+        }
+        // One copy at a time: the others wait their turn.
+        if matches!(request, Request::Upload { .. } | Request::Download { .. })
+            && (self.pending > 0 || self.transfer.as_ref().is_some_and(Transfer::is_running))
+        {
+            self.waiting.push(request);
+            return;
+        }
         let Some(connection) = &self.connection else {
             return;
         };
@@ -1688,6 +1702,19 @@ impl SftpView {
     }
 
     pub fn poll(&mut self) {
+        self.poll_replies();
+        // The next copy in the line goes when the server is free.
+        if self.pending == 0
+            && !self.waiting.is_empty()
+            && self.connection.is_some()
+            && !self.transfer.as_ref().is_some_and(Transfer::is_running)
+        {
+            let next = self.waiting.remove(0);
+            self.send(next);
+        }
+    }
+
+    fn poll_replies(&mut self) {
         self.watch_files();
         if self.progress.is_none() {
             self.rate = Rate::default();
@@ -1931,6 +1958,11 @@ impl SftpView {
         }
     }
 
+    /// A copy can be asked for: it waits its turn when the server is busy.
+    fn can_queue(&self) -> bool {
+        self.connection.is_some() && self.is_connected()
+    }
+
     /// The server can take a new request.
     fn ready(&self) -> bool {
         self.connection.is_some() && self.pending == 0 && self.is_connected()
@@ -2044,7 +2076,7 @@ impl SftpView {
     }
 
     fn upload(&mut self, files: Vec<PathBuf>) {
-        if !files.is_empty() && self.ready() {
+        if !files.is_empty() && self.can_queue() {
             let rules = self.new_rules();
             self.send(Request::Upload {
                 files,
@@ -2088,7 +2120,7 @@ impl SftpView {
     }
 
     fn copy(&mut self, from: Side) {
-        if !self.ready() {
+        if !self.can_queue() {
             return;
         }
         match from {
@@ -3430,8 +3462,9 @@ impl SftpView {
                 self.queue_panel = false;
                 self.event = Some(ViewEvent::QueuePanel(false));
             }
+            TransferCmd::ClearQueue => self.waiting.clear(),
             TransferCmd::Again(items) => {
-                if self.ready()
+                if self.can_queue()
                     && let Some(request) = Self::again(&items)
                 {
                     self.send(request);
@@ -3505,9 +3538,16 @@ impl SftpView {
                 .default_size(250.0)
                 .size_range(150.0..=520.0)
                 .show(ui, |ui| {
+                    let waiting: Vec<(bool, Row)> = self
+                        .waiting
+                        .iter()
+                        .filter_map(|r| self.rows_of(r))
+                        .flat_map(|(up, rows)| rows.into_iter().map(move |r| (up, r)))
+                        .collect();
                     queue_cmd = queue_panel(
                         ui,
                         self.transfer.as_ref(),
+                        &waiting,
                         &self.archive,
                         &mut self.queue_tab,
                         self.last_limit_kbps,
@@ -4495,6 +4535,8 @@ enum TransferCmd {
     History,
     /// Hide the Transfers & Queue panel.
     HidePanel,
+    /// Empty the line of copies that wait.
+    ClearQueue,
     /// Move these again: resume what was cut off, or try a failed one again.
     Again(Vec<(bool, PathBuf, String)>),
     /// The same, with the files served through sudo.
@@ -4663,6 +4705,7 @@ fn speed_graph(ui: &mut egui::Ui, t: &Transfer) -> Option<u32> {
 fn queue_panel(
     ui: &mut egui::Ui,
     t: Option<&Transfer>,
+    waiting: &[(bool, Row)],
     archive: &[(bool, Row)],
     tab: &mut u8,
     last_limit: u32,
@@ -4687,9 +4730,16 @@ fn queue_panel(
             .cloned()
             .collect()
     };
+    let mut queued = of(&[State::Queued], &now);
+    let mut running = of(&[State::Running], &now);
+    // Before the first file starts (the folders are being counted) the
+    // first line counts as the one that goes.
+    if running.is_empty() && !queued.is_empty() {
+        running.push(queued.remove(0));
+    }
     let lists = [
-        of(&[State::Queued], &now),
-        of(&[State::Running], &now),
+        queued.into_iter().chain(waiting.iter().cloned()).collect::<Vec<_>>(),
+        running,
         old(&[State::Done, State::Kept]),
         old(&[State::Failed, State::Interrupted, State::Skipped]),
     ];
@@ -4715,11 +4765,7 @@ fn queue_panel(
                 .size(15.0),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .button("×")
-                .on_hover_text(crate::lang::tr("Hide the panel"))
-                .clicked()
-            {
+            if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Hide the panel")).clicked() {
                 cmd = Some(TransferCmd::HidePanel);
             }
             let mut mb = if limit_kbps > 0 { limit_kbps } else { last_limit } as f64 / 1024.0;
@@ -4803,6 +4849,9 @@ fn queue_panel(
                         ui.add_space(8.0);
                         ui.weak(crate::lang::tr("Nothing here"));
                     }
+                    if *tab == 0 && !waiting.is_empty() && ui.small_button(crate::lang::tr("Clear the line")).clicked() {
+                        cmd = Some(TransferCmd::ClearQueue);
+                    }
                     for (n, (upload, row)) in list.iter().enumerate() {
                         let verb = crate::lang::tr(if *upload { "Uploading" } else { "Downloading" });
                         let kind = *tab;
@@ -4830,31 +4879,43 @@ fn queue_panel(
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
-                                                    if ui.small_button("×").on_hover_text(crate::lang::tr("Cancel")).clicked() {
+                                                    if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Cancel")).clicked() {
                                                         cmd = Some(TransferCmd::Cancel);
                                                     }
                                                     let paused = t.is_some_and(|t| t.paused);
-                                                    if ui
-                                                        .small_button(crate::lang::tr(if paused { "Resume" } else { "Pause" }))
-                                                        .clicked()
-                                                    {
+                                                    let (glyph, tip) = if paused {
+                                                        (crate::ui::Glyph::Play, "Resume")
+                                                    } else {
+                                                        (crate::ui::Glyph::Pause, "Pause")
+                                                    };
+                                                    if crate::ui::icon_button(ui, glyph, &crate::lang::tr(tip)).clicked() {
                                                         cmd = Some(TransferCmd::Pause);
                                                     }
                                                     if !row.folder
-                                                        && ui
-                                                            .small_button(crate::lang::tr("Skip"))
-                                                            .on_hover_text(crate::lang::tr(
+                                                        && crate::ui::icon_button(
+                                                            ui,
+                                                            crate::ui::Glyph::Skip,
+                                                            &crate::lang::tr(
                                                                 "Leave this file for now and go on with the next one; it can be resumed later",
-                                                            ))
-                                                            .clicked()
+                                                            ),
+                                                        )
+                                                        .clicked()
                                                     {
                                                         cmd = Some(TransferCmd::SkipFile);
                                                     }
                                                 },
                                             );
                                         });
-                                        big_bar(ui, fraction, 8.0, true);
+                                        let counting = t.is_some_and(|t| t.counting.is_some());
+                                        match t {
+                                            Some(t) if counting => counting_bar(ui, t),
+                                            _ => big_bar(ui, fraction, 8.0, true),
+                                        }
                                         ui.horizontal(|ui| {
+                                            if counting {
+                                                ui.weak(egui::RichText::new(crate::lang::tr("counting…")).small());
+                                                return;
+                                            }
                                             let (have, total) = match t {
                                                 Some(t) if row.folder => (t.done_bytes(), t.total_bytes()),
                                                 _ => (row.done, row.size.unwrap_or(0)),
@@ -4888,10 +4949,13 @@ fn queue_panel(
                                         });
                                     }
                                     0 => {
-                                        let size = row.size.map(size_text).unwrap_or_default();
+                                        let size = row
+                                            .size
+                                            .map(|s| format!(" ({})", size_text(s)))
+                                            .unwrap_or_default();
                                         ui.add(
                                             egui::Label::new(format!(
-                                                "{}: {} ({size}) - {}",
+                                                "{}: {}{size} - {}",
                                                 crate::lang::tr("Queued"),
                                                 row.name,
                                                 crate::lang::tr("Waiting…")
@@ -5043,10 +5107,7 @@ fn queue_panel(
                 }
                     }
                     let mut on = limit_kbps > 0;
-                    if ui
-                        .checkbox(&mut on, crate::lang::tr("Limit Active"))
-                        .changed()
-                    {
+                    if crate::ui::switch(ui, &mut on, &crate::lang::tr("Limit Active")).changed() {
                         cmd = Some(TransferCmd::Limit(if on { last_limit.max(1) } else { 0 }));
                     }
                 });
