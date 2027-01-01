@@ -95,6 +95,7 @@ impl Default for Look {
 
 #[derive(Clone, PartialEq, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct Colors {
     pub ok: String,
     pub warn: String,
@@ -102,19 +103,6 @@ pub struct Colors {
     pub down: String,
     pub up: String,
     pub slow: String,
-}
-
-impl Default for Colors {
-    fn default() -> Self {
-        Self {
-            ok: "#a3be8c".into(),
-            warn: "#ebcb8b".into(),
-            crit: "#bf616a".into(),
-            down: "#88c0d0".into(),
-            up: "#b48ead".into(),
-            slow: "#ebcb8b".into(),
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -191,15 +179,21 @@ impl StatusTheme {
 
     pub fn color(&self, which: &str, level: Level) -> Color32 {
         let c = &self.colors;
-        let text = match (which, level) {
-            ("down", _) => &c.down,
-            ("up", _) => &c.up,
-            ("slow", _) => &c.slow,
-            (_, Level::Ok) => &c.ok,
-            (_, Level::Warn) => &c.warn,
-            (_, Level::Crit) => &c.crit,
+        let p = crate::theme::current();
+        // The text of the file, the colour older versions wrote into it by
+        // themselves (it counts as automatic), and the one of the theme.
+        let (text, old, auto) = match (which, level) {
+            ("down", _) => (&c.down, "#88c0d0", p.accent),
+            ("up", _) => (&c.up, "#b48ead", p.info),
+            ("slow", _) => (&c.slow, "#ebcb8b", p.warn),
+            (_, Level::Ok) => (&c.ok, "#a3be8c", p.ok),
+            (_, Level::Warn) => (&c.warn, "#ebcb8b", p.warn),
+            (_, Level::Crit) => (&c.crit, "#bf616a", p.error),
         };
-        parse_hex(text).unwrap_or(Color32::GRAY)
+        if text.trim().eq_ignore_ascii_case(old) {
+            return auto;
+        }
+        parse_hex(text).unwrap_or(auto)
     }
 
     /// The level of a percentage.

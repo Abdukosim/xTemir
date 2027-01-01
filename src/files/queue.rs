@@ -184,12 +184,6 @@ impl Transfer {
         self.scanned.then_some(self.names.len())
     }
 
-    /// The names of the next files that wait (after the one that goes now).
-    pub fn next_names(&self, n: usize) -> impl Iterator<Item = &String> {
-        let skip = self.over + usize::from(self.current.is_some());
-        self.names.iter().skip(skip).take(n)
-    }
-
     pub fn is_running(&self) -> bool {
         self.ended.is_none()
     }
@@ -201,6 +195,19 @@ impl Transfer {
             .iter()
             .position(|r| !r.folder && !r.child && r.local == job.local && r.remote == job.remote)
         {
+            return Some((i, false));
+        }
+        // A copy that was given another name ("Rename" in the question about a
+        // file that is there) still has the same source.
+        if let Some(i) = self.rows.iter().position(|r| {
+            !r.folder
+                && !r.child
+                && if job.upload {
+                    r.local == job.local
+                } else {
+                    r.remote == job.remote
+                }
+        }) {
             return Some((i, false));
         }
         self.rows
@@ -394,6 +401,8 @@ impl Transfer {
                     r.state = State::Interrupted;
                     left.push(r.clone());
                 }
+                // A folder with nothing in it: it was made on the other side.
+                State::Queued if r.folder => r.state = State::Done,
                 // Left out on purpose (the file was there and kept).
                 State::Queued => r.state = State::Skipped,
                 _ => {}
@@ -457,12 +466,6 @@ impl Transfer {
         }
     }
 
-    pub fn elapsed(&self) -> Duration {
-        self.ended
-            .unwrap_or_else(Instant::now)
-            .duration_since(self.started)
-    }
-
     /// The row of the file being moved now.
     pub fn current_row(&self) -> Option<&Row> {
         self.current.as_ref().and_then(|c| self.rows.get(c.row))
@@ -477,12 +480,8 @@ impl Transfer {
         }
     }
 
-    /// (bytes done, size) of the file being moved now.
-    pub fn current_file(&self) -> Option<(u64, u64)> {
-        self.current.as_ref().map(|c| (c.done, c.job.size))
-    }
-
     /// Top lines: how many are through, and how many in all.
+    #[cfg(test)]
     pub fn counts(&self) -> (usize, usize) {
         let top = self.rows.iter().filter(|r| !r.child);
         let all = top.clone().count();
@@ -502,6 +501,7 @@ impl Transfer {
     }
 
     /// Files and folders that did not get through.
+    #[cfg(test)]
     pub fn errors(&self) -> usize {
         self.rows
             .iter()
@@ -872,6 +872,43 @@ mod tests {
         assert_eq!(t.rows[3].state, State::Interrupted);
         assert_eq!(t.counts(), (1, 3));
         assert_eq!(t.errors(), 1, "the folder is not counted, its file is");
+    }
+
+    #[test]
+    fn an_empty_folder_is_done() {
+        let row = Row::new("web", "/home/web".into(), "/srv/web".into(), true, None);
+        let mut t = Transfer::new(true, String::new(), String::new(), String::new(), vec![row]);
+        t.finish(false);
+        assert_eq!(t.rows[0].state, State::Done);
+    }
+
+    #[test]
+    fn a_copy_under_another_name_keeps_its_row() {
+        let row = Row::new(
+            "a.txt",
+            "/home/a.txt".into(),
+            "/srv/a.txt".into(),
+            false,
+            Some(5),
+        );
+        let mut t = Transfer::new(
+            false,
+            String::new(),
+            String::new(),
+            String::new(),
+            vec![row],
+        );
+        // The user chose "Rename" when the file was there already.
+        let job = Job {
+            local: "/home/a (1).txt".into(),
+            remote: "/srv/a.txt".into(),
+            upload: false,
+            size: 5,
+        };
+        t.event(FileEvent::Start(job.clone(), 0));
+        t.event(FileEvent::End(job, Outcome::Done));
+        assert_eq!(t.rows[0].state, State::Done);
+        assert!(t.finish(false).is_empty());
     }
 
     #[test]

@@ -199,8 +199,12 @@ pub struct SessionsTheme {
     pub hub: Hub,
 }
 
-fn rgb(r: u8, g: u8, b: u8) -> Col {
-    Some(Color32::from_rgb(r, g, b))
+/// Older versions wrote these colours into the file by themselves: nobody
+/// chose them, so they count as automatic.
+fn drop_old(c: &mut Col, r: u8, g: u8, b: u8) {
+    if *c == Some(Color32::from_rgb(r, g, b)) {
+        *c = None;
+    }
 }
 
 impl Default for Panel {
@@ -269,11 +273,11 @@ impl Default for Row {
             name_color: None,
             host_color: None,
             height_add: [7.0, 12.0, 20.0],
-            dot_open: rgb(0x3f, 0xb9, 0x50),
+            dot_open: None,
             dot_size: 4.0,
             dot_closed_size: 3.5,
             stripe_width: 3.0,
-            star_color: rgb(0xf2, 0xb7, 0x2c),
+            star_color: None,
             badge_font: 9.5,
             badge_radius: 4.0,
             prod_glow: true,
@@ -301,7 +305,7 @@ impl Default for Tags {
             radius: 7.0,
             stroke: 1.5,
             fill_alpha: 0.25,
-            text_on: rgb(0x14, 0x16, 0x1c),
+            text_on: None,
         }
     }
 }
@@ -379,6 +383,8 @@ impl SessionsTheme {
         for (v, dv) in r.height_add.iter_mut().zip(d.row.height_add) {
             limit(v, 0.0, 80.0, dv);
         }
+        drop_old(&mut r.dot_open, 0x3f, 0xb9, 0x50);
+        drop_old(&mut r.star_color, 0xf2, 0xb7, 0x2c);
         limit(&mut r.dot_size, 0.0, 20.0, 4.0);
         limit(&mut r.dot_closed_size, 0.0, 20.0, 3.5);
         limit(&mut r.stripe_width, 0.0, 20.0, 3.0);
@@ -391,6 +397,7 @@ impl SessionsTheme {
         limit(&mut r.time_size, 6.0, 40.0, 12.0);
         limit(&mut r.radius, 0.0, 30.0, 5.0);
         let t = &mut self.tags;
+        drop_old(&mut t.text_on, 0x14, 0x16, 0x1c);
         limit(&mut t.radius, 0.0, 30.0, 7.0);
         limit(&mut t.stroke, 0.0, 6.0, 1.5);
         limit(&mut t.fill_alpha, 0.0, 1.0, 0.25);
@@ -441,10 +448,6 @@ impl Live {
         live
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     fn stamp(&self) -> Option<SystemTime> {
         std::fs::metadata(&self.path)
             .and_then(|m| m.modified())
@@ -480,12 +483,6 @@ impl Live {
         if self.stamp() != self.stamp {
             self.reload();
         }
-    }
-
-    /// Writes the defaults over the file.
-    pub fn reset(&mut self) {
-        let _ = std::fs::write(&self.path, TEMPLATE);
-        self.reload();
     }
 }
 

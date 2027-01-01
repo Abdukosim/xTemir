@@ -341,6 +341,21 @@ fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
         egui::Stroke::new(1.0, line),
     );
     let mut x = bar.left() + 24.0;
+    // Many tabs, or long words: they move closer together, then get smaller.
+    let words = |size: f32| -> f32 {
+        let font = egui::FontId::proportional(size);
+        let wide = |name: &String| {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(name.clone(), font.clone(), line);
+            galley.size().x
+        };
+        items.iter().map(|(_, name)| wide(name)).sum()
+    };
+    let room = width - 36.0;
+    let count = items.len() as f32;
+    let size = (13.0 * (room - 14.0 * count) / words(13.0).max(1.0)).clamp(10.0, 13.0);
+    let pad = ((room - words(size)) / count - 6.0).clamp(8.0, 24.0);
     for (p, name) in items {
         let sel = *page == p;
         let color = if sel {
@@ -348,11 +363,11 @@ fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
         } else {
             ui.visuals().weak_text_color()
         };
-        let font = egui::FontId::proportional(13.0);
+        let font = egui::FontId::proportional(size);
         let galley = ui.painter().layout_no_wrap(name, font, color);
         let rect = egui::Rect::from_min_size(
             egui::pos2(x, bar.top()),
-            egui::vec2(galley.size().x + 24.0, 44.0),
+            egui::vec2(galley.size().x + pad, 44.0),
         );
         let r = ui.interact(
             rect,
@@ -367,7 +382,10 @@ fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
             color
         };
         ui.painter().galley(
-            egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
+            egui::pos2(
+                rect.left() + pad / 2.0,
+                rect.center().y - galley.size().y / 2.0,
+            ),
             galley,
             color,
         );
@@ -674,7 +692,7 @@ fn page_tools(ui: &mut egui::Ui, form: &mut KeygenForm) {
         } else {
             ui.visuals().text_color()
         };
-        ui.colored_label(color, &form.message);
+        ui.colored_label(color, crate::lang::msg(&form.message));
     }
     let kind = form.kind_made;
     let Some(made) = &form.made else {
@@ -862,9 +880,9 @@ fn note(ui: &mut egui::Ui, text: &str, failed: bool) {
         return;
     }
     if failed {
-        ui.colored_label(ui.visuals().error_fg_color, text);
+        ui.colored_label(ui.visuals().error_fg_color, crate::lang::msg(text));
     } else {
-        ui.label(text);
+        ui.label(crate::lang::msg(text));
     }
 }
 
@@ -994,7 +1012,7 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
         .striped(true)
         .show(ui, |ui| {
             for (id, name, default) in keybind::ACTIONS {
-                ui.label(name);
+                ui.label(crate::lang::tr(name));
                 let current = keybind::combo(&settings.keys, id);
                 let asking = capturing.as_deref() == Some(id);
                 let text = if asking {
@@ -1037,7 +1055,7 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
             }
         });
     if !note.is_empty() {
-        ui.colored_label(ui.visuals().warn_fg_color, &note);
+        ui.colored_label(ui.visuals().warn_fg_color, crate::lang::msg(&note));
     }
     card_end(card, outer);
     let mut card = card_begin(outer, "Fixed Shortcuts");
@@ -1062,7 +1080,7 @@ fn page_keys(ui: &mut egui::Ui, settings: &mut crate::settings::Settings) {
                 ("View file in SFTP", "F3"),
                 ("Save in the editor", "Ctrl+S"),
             ] {
-                ui.label(action);
+                ui.label(crate::lang::tr(action));
                 ui.label(
                     RichText::new(keys)
                         .monospace()
@@ -1223,6 +1241,12 @@ fn entry_picker(
 }
 
 /// A titled card of an options page.
+/// Draws in a given part of the window. What does not fit there never makes
+/// the window itself larger, so it cannot move when the page changes.
+fn inside(ui: &mut egui::Ui, place: egui::UiBuilder, add: impl FnOnce(&mut egui::Ui)) {
+    add(&mut ui.new_child(place));
+}
+
 fn options_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     let v = ui.visuals().clone();
     egui::Frame::new()
@@ -1295,7 +1319,8 @@ impl App {
                 save = ui
                     .add(
                         egui::Button::new(
-                            RichText::new(crate::lang::tr("Save")).color(egui::Color32::WHITE),
+                            RichText::new(crate::lang::tr("Save"))
+                                .color(crate::theme::on(ui.visuals().selection.bg_fill)),
                         )
                         .fill(ui.visuals().selection.bg_fill),
                     )
@@ -1376,7 +1401,11 @@ impl App {
         ui.painter().text(
             bar.left_center() + egui::vec2(38.0, 0.0),
             egui::Align2::LEFT_CENTER,
-            format!("xTemir Settings — v{}", env!("CARGO_PKG_VERSION")),
+            format!(
+                "xTemir: {} — v{}",
+                crate::lang::tr("Settings"),
+                env!("CARGO_PKG_VERSION")
+            ),
             egui::FontId::proportional(12.5),
             ui.visuals().text_color(),
         );
@@ -1390,8 +1419,7 @@ impl App {
             egui::Sense::click(),
         );
         if close_resp.hovered() {
-            ui.painter()
-                .rect_filled(close, 4.0, egui::Color32::from_rgb(0xef, 0x44, 0x44));
+            ui.painter().rect_filled(close, 4.0, crate::theme::error());
         }
         ui.painter().text(
             close.center(),
@@ -1399,7 +1427,7 @@ impl App {
             "×",
             egui::FontId::proportional(15.0),
             if close_resp.hovered() {
-                egui::Color32::WHITE
+                crate::theme::on(crate::theme::error())
             } else {
                 ui.visuals().weak_text_color()
             },
@@ -1427,7 +1455,8 @@ impl App {
                 [side.right_top(), side.right_bottom()],
                 egui::Stroke::new(1.0, line),
             );
-            ui.scope_builder(
+            inside(
+                ui,
                 egui::UiBuilder::new()
                     .max_rect(side.shrink2(egui::vec2(10.0, 12.0)))
                     .layout(egui::Layout::top_down(egui::Align::Min)),
@@ -1441,7 +1470,8 @@ impl App {
                 egui::pos2(side.left() + 10.0, side.bottom() - 74.0),
                 egui::pos2(side.right() - 10.0, side.bottom() - 8.0),
             );
-            ui.scope_builder(
+            inside(
+                ui,
                 egui::UiBuilder::new()
                     .max_rect(reset_area)
                     .layout(egui::Layout::bottom_up(egui::Align::Min)),
@@ -1452,7 +1482,7 @@ impl App {
                             if ui
                                 .add(egui::Button::new(
                                     RichText::new(crate::lang::tr("Yes, reset"))
-                                        .color(egui::Color32::from_rgb(0xfc, 0xa5, 0xa5)),
+                                        .color(crate::theme::error()),
                                 ))
                                 .clicked()
                             {
@@ -1486,7 +1516,8 @@ impl App {
                 },
             );
             // Right: tabs of the group, then the page.
-            ui.scope_builder(
+            inside(
+                ui,
                 egui::UiBuilder::new()
                     .max_rect(main_rect)
                     .layout(egui::Layout::top_down(egui::Align::Min)),
@@ -1517,7 +1548,7 @@ impl App {
                                     bottom: 28,
                                 })
                                 .show(ui, |ui| {
-                                    ui.set_width((main_w - 48.0 - 8.0).min(880.0));
+                                    ui.set_width((main_w - 48.0 - 14.0).min(880.0));
                                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                                     let outer = &mut *ui;
                                     let mut card = flat_card_title(state.page)
@@ -1611,18 +1642,16 @@ impl App {
             [foot.left_top(), foot.right_top()],
             egui::Stroke::new(1.0, line),
         );
-        ui.scope_builder(
+        inside(
+            ui,
             egui::UiBuilder::new()
                 .max_rect(foot.shrink2(egui::vec2(20.0, 0.0)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(10.0, 0.0);
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
-                ui.painter().circle_filled(
-                    dot.center(),
-                    3.5,
-                    egui::Color32::from_rgb(0x14, 0xb8, 0xa6),
-                );
+                ui.painter()
+                    .circle_filled(dot.center(), 3.5, crate::theme::ok());
                 ui.label(
                     RichText::new(if state.gateway.is_some() || state.proxy.is_some() {
                         crate::lang::tr("An edit is open: OK saves it.")
@@ -1708,6 +1737,7 @@ impl App {
                 .is_some_and(|d| d.display().to_string() != database);
         let buttons = [copy.as_str(), change.as_str(), reset.as_str()];
         let mut action = None;
+        let none = crate::lang::tr("(none)");
         options_card(ui, "Configuration paths", |ui| {
             let (c, r) = path_field_move(
                 ui,
@@ -1741,7 +1771,7 @@ impl App {
                 ui,
                 &crate::lang::tr("Passwords"),
                 if database.is_empty() {
-                    "(none)"
+                    &none
                 } else {
                     &database
                 },
@@ -1845,21 +1875,20 @@ impl App {
         }
         let default_dir = crate::config::Store::default_dir();
         if let Some(default_dir) = &default_dir {
-            if crate::relocate::last(default_dir).is_some() {
-                if ui
+            if crate::relocate::last(default_dir).is_some()
+                && ui
                     .button(crate::lang::tr("Undo the last move"))
                     .on_hover_text(crate::lang::tr(
                         "Copies the files back to where they were. Nothing is deleted.",
                     ))
                     .clicked()
-                {
-                    let done = self.undo_move_config();
-                    reloc.failed = done.is_err();
-                    reloc.message = match done {
-                        Ok(text) => text,
-                        Err(e) => format!("{e:#}"),
-                    };
-                }
+            {
+                let done = self.undo_move_config();
+                reloc.failed = done.is_err();
+                reloc.message = match done {
+                    Ok(text) => text,
+                    Err(e) => format!("{e:#}"),
+                };
             }
             let log = crate::relocate::log_path(default_dir);
             if log.exists() {
@@ -1890,7 +1919,7 @@ impl App {
                         ui.label(format!("… +{}", p.names.len() - 10));
                     }
                     if let Some(w) = &p.warning {
-                        ui.colored_label(egui::Color32::from_rgb(235, 203, 139), w);
+                        ui.colored_label(crate::theme::warn(), w);
                     }
                     if !p.clash.is_empty() {
                         ui.label(format!(
@@ -2032,7 +2061,9 @@ impl App {
             });
         note(ui, &form.error, true);
         ui.horizontal(|ui| {
-            let set = ui.button(if active { "Change" } else { "Set" }).clicked();
+            let set = ui
+                .button(crate::lang::tr(if active { "Change" } else { "Set" }))
+                .clicked();
             let remove = active && ui.button(crate::lang::tr("Remove")).clicked();
             if !(set || remove) {
                 return;
@@ -2124,7 +2155,7 @@ impl App {
                     ui.label(crate::lang::tr("Key file"));
                     ui.add(
                         egui::TextEdit::singleline(&mut form.key_file)
-                            .hint_text("optional")
+                            .hint_text(crate::lang::tr("optional"))
                             .desired_width(330.0),
                     );
                     ui.end_row();
@@ -2157,7 +2188,7 @@ impl App {
         ui.horizontal(|ui| {
             if !open {
                 let label = if exists { "Unlock" } else { "Create" };
-                if ui.button(label).clicked() || enter {
+                if ui.button(crate::lang::tr(label)).clicked() || enter {
                     let key_file = if exists { form.key_file.trim() } else { "" };
                     let result = if file.as_os_str().is_empty() {
                         Err(anyhow::anyhow!("Enter the file name."))
@@ -2557,8 +2588,8 @@ impl App {
                     if ui.button(crate::lang::tr("Browse…")).clicked() {
                         let start = PathBuf::from(export.path.trim());
                         let mut dialog = rfd::FileDialog::new()
-                            .set_title("Save the export as")
-                            .add_filter("xTemir export", &["json"]);
+                            .set_title(crate::lang::tr("Save the export as"))
+                            .add_filter(crate::lang::tr("xTemir export"), &["json"]);
                         if let Some(name) = start.file_name() {
                             dialog = dialog.set_file_name(name.to_string_lossy());
                         }
@@ -2648,7 +2679,8 @@ impl App {
                     );
                     if ui.button(crate::lang::tr("Browse…")).clicked() {
                         let start = PathBuf::from(import.path.trim());
-                        let mut dialog = rfd::FileDialog::new().set_title("Choose the export file");
+                        let mut dialog = rfd::FileDialog::new()
+                            .set_title(crate::lang::tr("Choose the export file"));
                         if let Some(dir) = start.parent().filter(|d| d.is_dir()) {
                             dialog = dialog.set_directory(dir);
                         }
@@ -2774,14 +2806,14 @@ impl App {
                 ui.add(
                     egui::DragValue::new(&mut self.settings.log_max_mb)
                         .range(1..=1000)
-                        .suffix(" MB"),
+                        .suffix(crate::lang::tr(" MB")),
                 );
                 ui.end_row();
                 ui.label(crate::lang::tr("Keep for"));
                 ui.add(
                     egui::DragValue::new(&mut self.settings.log_keep_days)
                         .range(1..=3650)
-                        .suffix(" days"),
+                        .suffix(crate::lang::tr(" days")),
                 );
                 ui.end_row();
             });
@@ -2854,7 +2886,7 @@ impl App {
             ui.add(
                 egui::DragValue::new(&mut self.settings.audit_max_mb)
                     .range(1..=1024)
-                    .suffix(" MB"),
+                    .suffix(crate::lang::tr(" MB")),
             );
         });
         let used = crate::audit::size(&audit_dir);
@@ -2941,7 +2973,9 @@ impl App {
             ui.add_space(4.0);
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                "Locking needs a master password: set one under Master Password first.",
+                crate::lang::tr(
+                    "Locking needs a master password: set one under Master Password first.",
+                ),
             );
         }
         ui.add_space(6.0);
@@ -2995,7 +3029,7 @@ impl App {
                 egui::DragValue::new(&mut self.settings.scrollback)
                     .range(100..=100_000)
                     .speed(100)
-                    .suffix(" lines"),
+                    .suffix(crate::lang::tr(" lines")),
             );
             ui.end_row();
         });
@@ -3134,7 +3168,7 @@ impl App {
                 if ui.button(tr("Reset theme")).clicked() {
                     let _ = std::fs::write(&theme, include_str!("sessions/default_theme.toml"));
                 }
-                helper(ui, &theme.display().to_string());
+                helper(ui, theme.display().to_string());
             });
         });
     }
@@ -3175,7 +3209,7 @@ impl App {
                 if ui.button(tr("Open theme file")).clicked() {
                     let _ = crate::files::view::open_default(self.status.live.path());
                 }
-                helper(ui, &self.status.live.path().display().to_string());
+                helper(ui, self.status.live.path().display().to_string());
             });
         });
         if self.settings.status.enabled != before {
@@ -3261,10 +3295,12 @@ impl App {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut typed)
-                    .hint_text("Plugin folder or plugin.toml (or drop it here)")
+                    .hint_text(crate::lang::tr(
+                        "Plugin folder or plugin.toml (or drop it here)",
+                    ))
                     .desired_width(300.0),
             );
             if ui.button(crate::lang::tr("Install")).clicked() && !typed.trim().is_empty() {
@@ -3276,8 +3312,8 @@ impl App {
                 .on_hover_text(crate::lang::tr("Choose a plugin.toml"))
                 .clicked()
                 && let Some(file) = rfd::FileDialog::new()
-                    .set_title("Choose a plugin file")
-                    .add_filter("Plugin", &["toml"])
+                    .set_title(crate::lang::tr("Choose a plugin file"))
+                    .add_filter(crate::lang::tr("Plugin"), &["toml"])
                     .pick_file()
             {
                 sources.push(file);
@@ -3287,7 +3323,7 @@ impl App {
                 .on_hover_text(crate::lang::tr("Choose a folder that has a plugin.toml"))
                 .clicked()
                 && let Some(folder) = rfd::FileDialog::new()
-                    .set_title("Choose a plugin folder")
+                    .set_title(crate::lang::tr("Choose a plugin folder"))
                     .pick_folder()
             {
                 sources.push(folder);
@@ -3318,7 +3354,7 @@ impl App {
             helper(ui, &note);
         }
         for problem in &self.plugin_problems {
-            ui.colored_label(ui.visuals().error_fg_color, problem);
+            ui.colored_label(ui.visuals().error_fg_color, crate::lang::msg(problem));
         }
         ui.add_space(4.0);
         self.builtin_sessions_module(ui);
@@ -3368,7 +3404,7 @@ impl App {
                 let m = &plugin.manifest;
                 ui.label(RichText::new(&m.name).strong());
                 if !m.description.is_empty() {
-                    ui.label(&m.description);
+                    ui.label(crate::lang::msg(&m.description));
                 }
                 egui::Grid::new("plugin details")
                     .num_columns(2)
@@ -3394,7 +3430,7 @@ impl App {
                 if !plugin.supported() {
                     ui.colored_label(
                         ui.visuals().warn_fg_color,
-                        "This plugin has no program for this operating system.",
+                        crate::lang::tr("This plugin has no program for this operating system."),
                     );
                 }
                 let in_use = self.store.sessions.iter().any(|s| s.protocol == m.protocol);
@@ -3519,14 +3555,14 @@ impl App {
                 ui.label(crate::lang::tr("Name"));
                 ui.add(
                     egui::TextEdit::singleline(&mut snippet.name)
-                        .hint_text("Name, or Group/Name for a submenu")
+                        .hint_text(crate::lang::tr("Name, or Group/Name for a submenu"))
                         .desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.0);
                 ui.label(crate::lang::tr("Command"));
                 ui.add(
                     egui::TextEdit::multiline(&mut snippet.text)
-                        .hint_text("What is typed into the terminal")
+                        .hint_text(crate::lang::tr("What is typed into the terminal"))
                         .font(egui::TextStyle::Monospace)
                         .desired_rows(8)
                         .desired_width(f32::INFINITY),
@@ -3563,7 +3599,11 @@ impl App {
                 if kind != 0 {
                     ui.add(
                         egui::TextEdit::singleline(&mut value)
-                            .hint_text(if kind == 1 { "Group, e.g. Prod/Web" } else { "Tag, e.g. PROD" })
+                            .hint_text(crate::lang::tr(if kind == 1 {
+                                "Group, e.g. Prod/Web"
+                            } else {
+                                "Tag, e.g. PROD"
+                            }))
                             .desired_width(f32::INFINITY),
                     );
                 }
@@ -3574,7 +3614,8 @@ impl App {
                 };
                 helper(
                     ui,
-                    "Snippets of one host are edited in the Snippets panel under the terminal.".to_string(),
+                    "Snippets of one host are edited in the Snippets panel under the terminal."
+                        .to_string(),
                 );
                 let lines = snippet.text.lines().count();
                 helper(
@@ -3690,13 +3731,13 @@ impl App {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut typed)
-                    .hint_text("File or folder with icons")
+                    .hint_text(crate::lang::tr("File or folder with icons"))
                     .desired_width(330.0),
             );
             if ui.button(crate::lang::tr("Browse…")).clicked()
                 && let Some(files) = rfd::FileDialog::new()
                     .add_filter(
-                        "Icons, libraries and archives",
+                        crate::lang::tr("Icons, libraries and archives"),
                         &[
                             "png", "svg", "ico", "zip", "dll", "exe", "icl", "ocx", "cpl",
                         ],
@@ -3741,7 +3782,7 @@ impl App {
         if let Some((seq, name, all)) = &pick {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong(format!("Icons in {name}"));
+                    ui.strong(crate::lang::msg(&format!("Icons in {name}")));
                     if ui.button(crate::lang::tr("Import all")).clicked() {
                         let n = all
                             .iter()
@@ -3954,7 +3995,7 @@ impl App {
                     ui.label(crate::lang::tr("Terminal font"));
                     let shown = |name: &str| {
                         if name.is_empty() {
-                            "Built-in (Hack)".to_string()
+                            crate::lang::tr("Built-in (Hack)")
                         } else {
                             name.to_string()
                         }
@@ -3980,8 +4021,8 @@ impl App {
                             ))
                             .clicked()
                             && let Some(file) = rfd::FileDialog::new()
-                                .set_title("Choose a font for the terminal")
-                                .add_filter("Fonts", &["ttf", "otf", "ttc"])
+                                .set_title(crate::lang::tr("Choose a font for the terminal"))
+                                .add_filter(crate::lang::tr("Fonts"), &["ttf", "otf", "ttc"])
                                 .pick_file()
                         {
                             let old: Vec<String> =
@@ -4296,7 +4337,7 @@ impl App {
         for active in [true, false] {
             theme::card(
                 ui,
-                Some(egui::Color32::from_rgb(0x3d, 0xae, 0xe9)),
+                Some(crate::theme::current().accent),
                 skin_fill,
                 active,
                 egui::Margin::symmetric(10, 6),
@@ -4400,8 +4441,7 @@ impl App {
             );
             let text = &mut self.settings.tab_color;
             let mut on = crate::tabcolor::parse(text).is_some();
-            let mut color =
-                crate::tabcolor::parse(text).unwrap_or(egui::Color32::from_rgb(0x3b, 0x82, 0xf6));
+            let mut color = crate::tabcolor::parse(text).unwrap_or(crate::theme::current().accent);
             row(ui, &crate::lang::tr(label), |ui| {
                 let was = on;
                 switch(ui, &mut on, crate::lang::tr("Own"));
@@ -4433,6 +4473,9 @@ impl App {
             return;
         }
         ui.add_space(6.0);
+        let outer = ui;
+        let mut card = card_begin(outer, "Look");
+        let ui = &mut card.content_ui;
         fn pick<T: Copy + PartialEq + 'static>(
             ui: &mut egui::Ui,
             label: &str,
@@ -4440,8 +4483,7 @@ impl App {
             all: &'static [T],
             name: fn(T) -> &'static str,
         ) {
-            ui.horizontal(|ui| {
-                ui.add_sized([150.0, 20.0], egui::Label::new(crate::lang::tr(label)));
+            row(ui, &crate::lang::tr(label), |ui| {
                 egui::ComboBox::from_id_salt(label)
                     .width(210.0)
                     .selected_text(crate::lang::tr(name(*value)))
@@ -4452,7 +4494,6 @@ impl App {
                     });
             });
         }
-        ui.label(RichText::new(crate::lang::tr("Look")).strong());
         let t = &mut self.settings.tabbar;
         pick(ui, "Style", &mut t.look, Look::ALL, Look::name);
         pick(ui, "Height", &mut t.height, Height::ALL, Height::name);
@@ -4462,36 +4503,33 @@ impl App {
         pick(ui, "Tab width", &mut t.width, Width::ALL, Width::name);
         match t.width {
             Width::Fixed => {
-                ui.horizontal(|ui| {
-                    ui.label(crate::lang::tr("Width"));
+                row(ui, &crate::lang::tr("Width"), |ui| {
                     ui.add(egui::Slider::new(&mut t.fixed_width, 100.0..=400.0).suffix(" px"));
                 });
             }
             Width::Range => {
-                ui.horizontal(|ui| {
-                    ui.label(crate::lang::tr("Minimum"));
+                row(ui, &crate::lang::tr("Minimum"), |ui| {
                     ui.add(egui::Slider::new(&mut t.min_width, 60.0..=300.0).suffix(" px"));
                 });
-                ui.horizontal(|ui| {
-                    ui.label(crate::lang::tr("Maximum"));
+                row(ui, &crate::lang::tr("Maximum"), |ui| {
                     ui.add(egui::Slider::new(&mut t.max_width, 120.0..=600.0).suffix(" px"));
                 });
                 t.max_width = t.max_width.max(t.min_width + 20.0);
             }
             Width::Auto => {}
         }
-        crate::menu::check(
+        switch(
             ui,
             &mut t.host_dot,
             crate::lang::tr("Status dot on tabs (a colour dot of the protocol replaces it)"),
         );
         {
             let mut own = crate::tabcolor::parse(&t.accent).is_some();
-            let mut color = crate::tabcolor::parse(&t.accent).unwrap_or(self.tab_theme.accent);
-            ui.horizontal(|ui| {
-                ui.label(crate::lang::tr("Accent"));
+            let mut color = crate::tabcolor::parse(&t.accent)
+                .unwrap_or(self.tab_theme.on(&theme::current()).accent);
+            row(ui, &crate::lang::tr("Accent"), |ui| {
                 let was = own;
-                crate::menu::check(ui, &mut own, crate::lang::tr("Own"));
+                switch(ui, &mut own, crate::lang::tr("Own"));
                 let changed = ui.color_edit_button_srgba(&mut color).changed();
                 if changed || own != was {
                     t.accent = if own {
@@ -4500,7 +4538,7 @@ impl App {
                         String::new()
                     };
                 }
-                ui.weak(crate::lang::tr("Off: the accent of tabs_theme.toml"));
+                helper(ui, crate::lang::tr("Off: the accent of tabs_theme.toml"));
             });
         }
         if ui.small_button(crate::lang::tr("Reset the look")).clicked() {
@@ -4508,13 +4546,17 @@ impl App {
             *t = TabBarSettings::default();
             t.enabled = enabled;
         }
-        ui.add_space(10.0);
-        ui.label(RichText::new(crate::lang::tr("Colours (tabs_theme.toml)")).strong());
-        ui.label(crate::lang::tr(
-            "The colours of the tabs are in their own file. Edit it in any editor, then press Reload.",
-        ));
+        card_end(card, outer);
+        let mut card = card_begin(outer, "Colours (tabs_theme.toml)");
+        let ui = &mut card.content_ui;
+        helper(
+            ui,
+            crate::lang::tr(
+                "The colours of the tabs are in their own file. Edit it in any editor, then press Reload.",
+            ),
+        );
         let file = theme_path(&self.path);
-        ui.weak(file.display().to_string());
+        helper(ui, file.display().to_string());
         ui.horizontal(|ui| {
             if ui.button(crate::lang::tr("Reload")).clicked() {
                 self.reload_tab_theme();
@@ -4531,8 +4573,9 @@ impl App {
             }
         });
         if let Some(problem) = &self.tab_theme_problem {
-            ui.colored_label(ui.visuals().error_fg_color, problem);
+            ui.colored_label(ui.visuals().error_fg_color, crate::lang::msg(problem));
         }
+        card_end(card, outer);
     }
 
     /// The icon in the Windows tray (the choices only matter there).
@@ -4699,7 +4742,7 @@ impl App {
                         );
                         if ui.button(crate::lang::tr("Browse…")).clicked()
                             && let Some(file) = rfd::FileDialog::new()
-                                .set_title("Choose the editor program")
+                                .set_title(crate::lang::tr("Choose the editor program"))
                                 .pick_file()
                         {
                             self.settings.sftp_editor = file.display().to_string();
@@ -4709,14 +4752,14 @@ impl App {
                     ui.label(crate::lang::tr("File types"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.settings.sftp_editor_extensions)
-                            .hint_text("txt, conf, log, sh   (empty: every file)")
+                            .hint_text(crate::lang::tr("txt, conf, log, sh   (empty: every file)"))
                             .desired_width(330.0),
                     );
                     ui.end_row();
                     ui.label(crate::lang::tr("sftp-server (sudo)"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.settings.sftp_server_path)
-                            .hint_text("empty: look in the usual places")
+                            .hint_text(crate::lang::tr("empty: look in the usual places"))
                             .desired_width(330.0),
                     );
                     ui.end_row();
@@ -5179,7 +5222,7 @@ impl App {
             ui.add(
                 egui::Slider::new(&mut self.settings.anti_idle_secs, 10..=900)
                     .clamping(egui::SliderClamping::Never)
-                    .custom_formatter(|n, _| format!("{n} s quiet"))
+                    .custom_formatter(|n, _| crate::lang::msg(&format!("{n} s quiet")))
                     .custom_parser(|text| {
                         text.trim()
                             .trim_end_matches("quiet")
@@ -5359,7 +5402,7 @@ impl App {
                 ui.label(crate::lang::tr("User"));
                 ui.add(
                     egui::TextEdit::singleline(&mut form.draft.user)
-                        .hint_text("none")
+                        .hint_text(crate::lang::tr("none"))
                         .desired_width(280.0),
                 );
                 ui.end_row();
@@ -5441,7 +5484,7 @@ impl App {
             .iter()
             .find(|e| e.id == form.draft.keepass_entry)
             .map(|e| describe(&e.title, &e.user))
-            .unwrap_or_else(|| "None".into());
+            .unwrap_or_else(|| crate::lang::tr("None").to_string());
         egui::Grid::new("proxy password")
             .num_columns(2)
             .spacing([12.0, 8.0])
@@ -5449,7 +5492,7 @@ impl App {
                 ui.label(crate::lang::tr("Find"));
                 ui.add(
                     egui::TextEdit::singleline(&mut form.search)
-                        .hint_text("narrows the list below")
+                        .hint_text(crate::lang::tr("narrows the list below"))
                         .desired_width(280.0),
                 );
                 ui.end_row();
@@ -5568,7 +5611,7 @@ impl App {
                     }
                 });
         });
-        let note_id = egui::Id::new("gateway restore note");
+        let note_id = egui::Id::unique("gateway restore note");
         ui.horizontal(|ui| {
             if let Some(old) = crate::oldimport::old_dir(&self.path)
                 && ui
@@ -5693,7 +5736,7 @@ impl App {
                 ui.label(crate::lang::tr("Login"));
                 ui.add(
                     egui::TextEdit::singleline(&mut form.draft.user)
-                        .hint_text("or the user of the KeePass entry")
+                        .hint_text(crate::lang::tr("or the user of the KeePass entry"))
                         .desired_width(280.0),
                 );
                 ui.end_row();
@@ -5718,7 +5761,7 @@ impl App {
                         ui.label(crate::lang::tr("Find"));
                         ui.add(
                             egui::TextEdit::singleline(&mut form.search)
-                                .hint_text("narrows the lists")
+                                .hint_text(crate::lang::tr("narrows the lists"))
                                 .desired_width(280.0),
                         );
                         ui.end_row();
@@ -5737,11 +5780,13 @@ impl App {
                             writable,
                             egui::TextEdit::singleline(&mut *form.password)
                                 .password(true)
-                                .hint_text(if form.draft.keepass_entry.is_empty() {
-                                    "type to save it"
-                                } else {
-                                    "leave empty to keep it"
-                                })
+                                .hint_text(crate::lang::tr(
+                                    if form.draft.keepass_entry.is_empty() {
+                                        "type to save it"
+                                    } else {
+                                        "leave empty to keep it"
+                                    },
+                                ))
                                 .desired_width(280.0),
                         );
                         ui.end_row();
@@ -5775,7 +5820,7 @@ impl App {
                 ui.label(crate::lang::tr("Address"));
                 ui.add(
                     egui::TextEdit::singleline(&mut form.draft.sftp_host)
-                        .hint_text("same as above")
+                        .hint_text(crate::lang::tr("same as above"))
                         .desired_width(280.0),
                 );
                 ui.end_row();
@@ -5785,7 +5830,7 @@ impl App {
                 ui.label(crate::lang::tr("Login"));
                 ui.add(
                     egui::TextEdit::singleline(&mut form.draft.sftp_user)
-                        .hint_text("the user of the session")
+                        .hint_text(crate::lang::tr("the user of the session"))
                         .desired_width(280.0),
                 );
                 ui.end_row();
@@ -5935,10 +5980,10 @@ impl App {
             });
             let text = self.update_status();
             if !text.is_empty() {
-                ui.label(text);
+                ui.label(crate::lang::msg(&text));
             }
             if let Some(release) = self.update_available.clone()
-                && ui.link("Open the download page").clicked()
+                && ui.link(crate::lang::tr("Open the download page")).clicked()
             {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(release.url));
             }
@@ -5964,7 +6009,6 @@ fn flat_card_title(page: Page) -> Option<&'static str> {
         Page::CopyPaste => "Copy & Paste",
         Page::Tools => "Key Generator",
         Page::Plugins => "Plugins",
-        Page::Status => "Server status",
         Page::Snippets => "Snippets",
         Page::Proxies => "Proxies",
         Page::SshCiphers => "Ciphers",

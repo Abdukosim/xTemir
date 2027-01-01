@@ -32,11 +32,11 @@ impl Prompt {
         ui.heading(crate::lang::tr("A new server: do you trust it?"));
         egui::ScrollArea::vertical()
             .max_height(110.0)
-            .show(ui, |ui| ui.label(&self.text));
-        ui.weak(format!(
+            .show(ui, |ui| ui.label(crate::lang::msg(&self.text)));
+        ui.weak(crate::lang::msg(&format!(
             "\"Yes\" saves its key in {}",
             crate::ssh::known_hosts_path()
-        ));
+        )));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if crate::ui::primary(ui, crate::lang::tr("Yes, trust and save")).clicked() {
@@ -74,7 +74,7 @@ impl eframe::App for Prompt {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .max_height(110.0)
-                    .show(ui, |ui| ui.label(&self.text));
+                    .show(ui, |ui| ui.label(crate::lang::msg(&self.text)));
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut *self.input)
                         .password(self.secret)

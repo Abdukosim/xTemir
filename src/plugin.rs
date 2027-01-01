@@ -428,11 +428,12 @@ pub fn take_autoenable(dir: &Path, enabled: &mut Vec<String>) -> bool {
     let mut changed = false;
     for p in plugins {
         let marker = p.dir.join(".autoenable");
-        if marker.is_file() && std::fs::remove_file(&marker).is_ok() {
-            if !enabled.contains(&p.manifest.protocol) {
-                enabled.push(p.manifest.protocol.clone());
-                changed = true;
-            }
+        if marker.is_file()
+            && std::fs::remove_file(&marker).is_ok()
+            && !enabled.contains(&p.manifest.protocol)
+        {
+            enabled.push(p.manifest.protocol.clone());
+            changed = true;
         }
     }
     changed

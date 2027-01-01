@@ -148,6 +148,22 @@ pub enum FileEvent {
     End(Job, Outcome),
 }
 
+/// What goes wrong with one thing inside a folder (no right to read it, gone
+/// by now) is told and the rest goes on; a cancel or a lost connection ends
+/// the transfer, and so does everything when nobody listens.
+pub(crate) fn go_on(
+    e: anyhow::Error,
+    broken: bool,
+    job: Job,
+    progress: &mut Progress,
+) -> Result<()> {
+    if broken || e.is::<Stop>() || progress.files.is_none() {
+        return Err(e);
+    }
+    progress.event(FileEvent::End(job, Outcome::Failed(format!("{e:#}"))));
+    Ok(())
+}
+
 /// Counts the files under `local` in the order an upload takes them.
 pub fn scan_local(
     local: &Path,
@@ -1335,14 +1351,14 @@ impl<R: Read, W: Write> Client<R, W> {
                 continue;
             }
             let inner = format!("{name}/{}", entry.name);
-            self.scan_remote(
-                &join(remote, &entry.name),
-                &inner,
-                progress,
-                out,
-                counting,
-                depth + 1,
-            )?;
+            let child = join(remote, &entry.name);
+            let scanned = self.scan_remote(&child, &inner, progress, out, counting, depth + 1);
+            // What cannot be read is told when its turn comes.
+            if let Err(e) = scanned
+                && (self.broken || e.is::<Stop>())
+            {
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -1433,7 +1449,18 @@ impl<R: Read, W: Write> Client<R, W> {
                 continue;
             }
             let child = join(remote, &entry.name);
-            skipped += self.download_at(&child, &entry.name, &local, progress, depth + 1)?;
+            match self.download_at(&child, &entry.name, &local, progress, depth + 1) {
+                Ok(n) => skipped += n,
+                Err(e) => {
+                    let job = Job {
+                        local: local.join(&entry.name),
+                        remote: child,
+                        upload: false,
+                        size: entry.attributes.size,
+                    };
+                    go_on(e, self.broken, job, progress)?;
+                }
+            }
         }
         Ok(skipped)
     }
@@ -1651,14 +1678,14 @@ impl<R: Read, W: Write> Client<R, W> {
             .collect();
         names.sort();
         for entry in names {
-            Self::scan_local(
-                &local.join(&entry),
-                &format!("{name}/{entry}"),
-                progress,
-                out,
-                counting,
-                depth + 1,
-            )?;
+            let inner = format!("{name}/{entry}");
+            let child = local.join(&entry);
+            let scanned = Self::scan_local(&child, &inner, progress, out, counting, depth + 1);
+            if let Err(e) = scanned
+                && e.is::<Stop>()
+            {
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -1758,7 +1785,19 @@ impl<R: Read, W: Write> Client<R, W> {
         names.sort();
         for name in names {
             let to = join(remote, &name);
-            skipped += self.upload_at(&local.join(&name), &to, progress, depth + 1)?;
+            let from = local.join(&name);
+            match self.upload_at(&from, &to, progress, depth + 1) {
+                Ok(n) => skipped += n,
+                Err(e) => {
+                    let job = Job {
+                        local: from,
+                        remote: to,
+                        upload: true,
+                        size: 0,
+                    };
+                    go_on(e, self.broken, job, progress)?;
+                }
+            }
         }
         Ok(skipped)
     }
@@ -1966,6 +2005,11 @@ mod tests {
         std::fs::write(remote.join("pair/b"), b"b").unwrap();
         // `a` cannot take the place of a folder of the same name.
         std::fs::create_dir_all(back.join("pair/a")).unwrap();
+        // Nor can the folder `aa` be made where a file is: its files are
+        // left out, and the rest still goes.
+        std::fs::create_dir_all(remote.join("pair/aa")).unwrap();
+        std::fs::write(remote.join("pair/aa/x"), b"x").unwrap();
+        std::fs::write(back.join("pair/aa"), b"a file").unwrap();
         let mut ends = Vec::new();
         {
             let mut files = |e: FileEvent| {
@@ -1985,7 +2029,11 @@ mod tests {
             matches!(ends[0], (ref n, Outcome::Failed(_)) if n == "a"),
             "{ends:?}"
         );
-        assert_eq!(ends[1], ("b".to_string(), Outcome::Done));
+        assert!(
+            matches!(ends[1], (ref n, Outcome::Failed(_)) if n == "aa"),
+            "{ends:?}"
+        );
+        assert_eq!(ends[2], ("b".to_string(), Outcome::Done));
         assert_eq!(std::fs::read(back.join("pair/b")).unwrap(), b"b");
 
         // Skip leaves the file (its part is kept) and goes on.

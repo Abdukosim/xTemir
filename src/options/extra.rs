@@ -182,7 +182,7 @@ impl App {
                     }
                     ui.end_row();
                     for (n, d) in cfg.defs.iter_mut().enumerate() {
-                        let c = crate::config::parse_hex(&d.color).unwrap_or(egui::Color32::GRAY);
+                        let c = crate::config::def_color(d);
                         let o = d.opacity.clamp(10, 100) as f32 / 100.0;
                         let fill = crate::config::parse_hex(&d.bg);
                         let col = c.gamma_multiply(o);
@@ -772,7 +772,7 @@ impl App {
 
     fn export_sessions_json(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Export sessions")
+            .set_title(crate::lang::tr("Export sessions"))
             .set_file_name("xtemir-sessions.json")
             .add_filter("JSON", &["json"])
             .save_file()
@@ -796,7 +796,7 @@ impl App {
 
     fn import_sessions_json(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Import sessions")
+            .set_title(crate::lang::tr("Import sessions"))
             .add_filter("JSON", &["json"])
             .pick_file()
         else {

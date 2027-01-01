@@ -37,12 +37,12 @@ graph_height = 38.0
 bar_height = 7.0
 
 [colors]
-ok = "#a3be8c"        # below the warning level
-warn = "#ebcb8b"
-crit = "#bf616a"
-down = "#88c0d0"      # network in
-up = "#b48ead"        # network out
-slow = "#ebcb8b"      # the "NFS slow" mark
+ok = ""               # below the warning level
+warn = ""
+crit = ""
+down = ""             # network in
+up = ""               # network out
+slow = ""             # the "NFS slow" mark
 
 [thresholds]
 warn = 70.0           # percent

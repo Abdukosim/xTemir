@@ -168,15 +168,15 @@ impl App {
                 ui.add(egui::TextEdit::singleline(&mut self.dash.user).desired_width(110.0));
                 ui.label(tr("Port:"));
                 ui.add(egui::TextEdit::singleline(&mut self.dash.port).desired_width(50.0));
-                if ui
-                    .add(egui::Button::new(tr("Connect")).fill(crate::menu::accent()))
-                    .clicked()
-                {
+                if crate::ui::primary(ui, tr("Connect")).clicked() {
                     go = true;
                 }
             });
             if !self.dash.error.is_empty() {
-                ui.colored_label(ui.visuals().error_fg_color, &self.dash.error);
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    crate::lang::msg(&self.dash.error),
+                );
             }
             if go {
                 self.dash_connect(actions);

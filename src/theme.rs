@@ -288,7 +288,7 @@ fn tint(color: Color32, alpha: u8) -> Color32 {
 }
 
 /// Colours of the interface (not of the terminal).
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
     pub panel: Color32,
@@ -301,6 +301,73 @@ pub struct Palette {
     pub button: Color32,
     pub button_hover: Color32,
     pub accent: Color32,
+    /// Done, connected.
+    pub ok: Color32,
+    /// Needs a look: waiting, paused, weak.
+    pub warn: Color32,
+    /// Failed, dangerous, deletes.
+    pub error: Color32,
+    /// Busy or of another kind: connecting, moving.
+    pub info: Color32,
+}
+
+/// The palette in use, for code that draws without the `Ui` at hand.
+static CURRENT: std::sync::RwLock<Option<Palette>> = std::sync::RwLock::new(None);
+
+/// The colours of the theme in use. Everything the program draws takes its
+/// colours from here (or from the style of egui, which is made from it).
+pub fn current() -> Palette {
+    CURRENT
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(|| palette("dark", &CustomColors::default()))
+}
+
+/// The green of the theme: connected, done.
+pub fn ok() -> Color32 {
+    current().ok
+}
+
+/// The amber of the theme: waiting, paused, weak.
+pub fn warn() -> Color32 {
+    current().warn
+}
+
+/// The red of the theme: failed, dangerous.
+pub fn error() -> Color32 {
+    current().error
+}
+
+/// The violet of the theme: connecting, busy.
+pub fn info() -> Color32 {
+    current().info
+}
+
+/// Text on a filled area: near black or white, whichever reads better.
+pub fn on(fill: Color32) -> Color32 {
+    let dark = Color32::from_rgb(0x14, 0x16, 0x1a);
+    if contrast(fill, dark) >= contrast(fill, Color32::WHITE) {
+        dark
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// The contrast of two opaque colours as WCAG counts it: 1 (none) to 21.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let light = |c: Color32| {
+        let part = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * part(c.r()) + 0.7152 * part(c.g()) + 0.0722 * part(c.b())
+    };
+    let (a, b) = (light(a), light(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// The interface themes of Options: key and name.
@@ -391,10 +458,10 @@ pub fn is_dark(theme: &str, custom: &CustomColors) -> bool {
 pub fn palette(theme: &str, custom: &CustomColors) -> Palette {
     let theme = known_theme(theme);
     let mut p = base_palette(theme, custom);
-    if theme != "custom" {
-        if let Some(a) = parse_hex(&custom.accent_override) {
-            p.accent = readable_accent(a, p.dark);
-        }
+    if theme != "custom"
+        && let Some(a) = parse_hex(&custom.accent_override)
+    {
+        p.accent = readable_accent(a, p.dark);
     }
     p
 }
@@ -415,6 +482,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x31, 0x2c, 0x27),
             button_hover: c(0x3b, 0x35, 0x2e),
             accent: c(0xd9, 0x92, 0x4a),
+            ok: rgb(0x9dbb6a),
+            warn: rgb(0xe0b04a),
+            error: rgb(0xe8705f),
+            info: rgb(0xb59ae0),
         },
         "refined_dark" => Palette {
             dark: true,
@@ -428,6 +499,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x27, 0x2b, 0x31),
             button_hover: c(0x2f, 0x34, 0x3b),
             accent: c(0x5b, 0x9b, 0xd5),
+            ok: rgb(0x5dbb74),
+            warn: rgb(0xe0b04a),
+            error: rgb(0xec6a6e),
+            info: rgb(0xa98bf0),
         },
         // The three light themes follow the mockups (theme-warm-light,
         // theme-nord-light, theme-calm-soft) token by token.
@@ -443,6 +518,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0xef, 0xea, 0xe1),
             button_hover: c(0xe5, 0xdd, 0xd0),
             accent: c(0xb0, 0x6d, 0x32),
+            ok: rgb(0x3c7a34),
+            warn: rgb(0x935f00),
+            error: rgb(0xb93a30),
+            info: rgb(0x7350b0),
         },
         "nord_light" => Palette {
             dark: false,
@@ -456,6 +535,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0xe1, 0xe6, 0xee),
             button_hover: c(0xd4, 0xdb, 0xe6),
             accent: c(0x4c, 0x70, 0x93),
+            ok: rgb(0x3b7350),
+            warn: rgb(0x85600f),
+            error: rgb(0xb23a48),
+            info: rgb(0x74549a),
         },
         "calm_soft" => Palette {
             dark: false,
@@ -469,6 +552,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0xe7, 0xe3, 0xdc),
             button_hover: c(0xdc, 0xd7, 0xce),
             accent: c(0x5b, 0x7b, 0x7a),
+            ok: rgb(0x3f7345),
+            warn: rgb(0x85600f),
+            error: rgb(0xb03c38),
+            info: rgb(0x6d5a9c),
         },
         "refined_nord" => Palette {
             dark: true,
@@ -482,6 +569,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x36, 0x3c, 0x4a),
             button_hover: c(0x3d, 0x45, 0x58),
             accent: c(0x88, 0xc0, 0xd0),
+            ok: rgb(0xa3be8c),
+            warn: rgb(0xebcb8b),
+            error: rgb(0xe08791),
+            info: rgb(0xc4a3be),
         },
         "midnight" => Palette {
             dark: true,
@@ -495,6 +586,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x16, 0x1c, 0x28),
             button_hover: c(0x1f, 0x27, 0x38),
             accent: c(0x21, 0xd4, 0xfd),
+            ok: rgb(0x3fd07a),
+            warn: rgb(0xf0b93a),
+            error: rgb(0xff6b70),
+            info: rgb(0xab93ff),
         },
         "nord" => Palette {
             dark: true,
@@ -508,6 +603,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x3b, 0x42, 0x52),
             button_hover: c(0x43, 0x4c, 0x5e),
             accent: c(0x88, 0xc0, 0xd0),
+            ok: rgb(0xa3be8c),
+            warn: rgb(0xebcb8b),
+            error: rgb(0xe08791),
+            info: rgb(0xc4a3be),
         },
         // Mockup E: pure black with a neon #ccff00 accent and olive-lime outlines.
         "lime_dark" => Palette {
@@ -522,6 +621,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x0b, 0x12, 0x04),
             button_hover: c(0x16, 0x22, 0x06),
             accent: c(0xcc, 0xff, 0x00),
+            ok: rgb(0x7ee068),
+            warn: rgb(0xffb52e),
+            error: rgb(0xff6b5e),
+            info: rgb(0xc792ea),
         },
         // Gruvbox Dark: #282828 background, yellow #fabd2f accent.
         "gruvbox_dark" => Palette {
@@ -536,6 +639,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x3c, 0x38, 0x36),
             button_hover: c(0x50, 0x49, 0x45),
             accent: c(0xfa, 0xbd, 0x2f),
+            ok: rgb(0xb8bb26),
+            warn: rgb(0xfe8019),
+            error: rgb(0xfb6a55),
+            info: rgb(0xd3869b),
         },
         "custom" => {
             let accent = parse_hex(&custom.accent).unwrap_or(c(0x3d, 0xae, 0xe9));
@@ -566,6 +673,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
                 button: up(back, 0.06),
                 button_hover: up(back, 0.12),
                 accent,
+                ok: rgb(if dark { 0x5dbb74 } else { 0x2f7a3f }),
+                warn: rgb(if dark { 0xe6b04a } else { 0x8a5d00 }),
+                error: rgb(if dark { 0xf0777b } else { 0xb93a30 }),
+                info: rgb(if dark { 0xab93f0 } else { 0x6a4fb0 }),
             }
         }
         // "dark" and anything unknown.
@@ -581,6 +692,10 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             button: c(0x32, 0x39, 0x48),
             button_hover: c(0x3d, 0x46, 0x58),
             accent: c(0x4c, 0x9b, 0xe8),
+            ok: rgb(0x52bd66),
+            warn: rgb(0xe6b04a),
+            error: rgb(0xf0686c),
+            info: rgb(0xab8ff2),
         },
     }
 }
@@ -910,14 +1025,9 @@ pub fn style_interface(style: &mut egui::Style, p: &Palette, size: f32, widget: 
         color: Color32::from_black_alpha(if dark { 110 } else { 40 }),
     };
     v.selection.bg_fill = p.accent;
-    v.selection.stroke = Stroke::new(
-        1.0,
-        if luminance(p.accent) > 150.0 {
-            Color32::BLACK
-        } else {
-            Color32::WHITE
-        },
-    );
+    v.selection.stroke = Stroke::new(1.0, on(p.accent));
+    v.warn_fg_color = p.warn;
+    v.error_fg_color = p.error;
     v.text_cursor.stroke = Stroke::new(1.5, p.accent);
 
     let radius = CornerRadius::same(match widget {
@@ -1020,6 +1130,40 @@ mod tests {
                 assert!(c.r() < 0xfa || c.g() < 0xfa || c.b() < 0xfa, "{name}");
             }
         }
+    }
+
+    /// Status colours, the accent and the quiet text can be read on every
+    /// background of every theme, and text on a filled button too.
+    #[test]
+    fn every_theme_is_readable() {
+        let mut bad = Vec::new();
+        for (key, _) in THEMES {
+            let p = palette(key, &CustomColors::default());
+            for (back, b) in [
+                ("panel", p.panel),
+                ("window", p.window),
+                ("sunken", p.sunken),
+            ] {
+                for (name, c, least) in [
+                    ("text", p.text, 7.0),
+                    ("weak", p.weak_text, 3.0),
+                    ("accent", p.accent, 3.0),
+                    ("ok", p.ok, 3.0),
+                    ("warn", p.warn, 3.0),
+                    ("error", p.error, 3.0),
+                    ("info", p.info, 3.0),
+                ] {
+                    let have = contrast(c, b);
+                    if have < least {
+                        bad.push(format!("{key}: {name} on {back} {have:.2}"));
+                    }
+                }
+            }
+            for c in [p.accent, p.ok, p.warn, p.error] {
+                assert!(contrast(on(c), c) >= 4.0, "{key}: text on {c:?}");
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]
@@ -1126,7 +1270,9 @@ pub fn apply(ctx: &egui::Context, s: &crate::settings::Settings) {
     } else {
         &s.frame_light
     };
-    crate::menu::set_lime(known_theme(&s.ui_theme) == "lime_dark");
+    *CURRENT
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(p);
     set_skin(
         ctx,
         Skin {

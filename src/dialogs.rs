@@ -379,13 +379,13 @@ fn confirm_card(ui: &mut egui::Ui, title: &str, body: &str, ok_label: &str) -> O
         ui.add_space(10.0);
         ui.vertical(|ui| {
             ui.label(
-                egui::RichText::new(title)
+                egui::RichText::new(crate::lang::msg(title))
                     .heading()
                     .strong()
                     .color(title_color),
             );
             ui.add_space(4.0);
-            ui.label(egui::RichText::new(body).color(body_color));
+            ui.label(egui::RichText::new(crate::lang::msg(body)).color(body_color));
         });
     });
     ui.add_space(12.0);
@@ -413,7 +413,7 @@ impl App {
         let Some(mut dialog) = self.dialog.take() else {
             // No dialog open: forget any revealed password.
             ctx.data_mut(|d| {
-                d.remove_temp::<(String, crate::reveal::Reveal)>(egui::Id::new(
+                d.remove_temp::<(String, crate::reveal::Reveal)>(egui::Id::unique(
                     "xtemir reveal draft password",
                 ))
             });
@@ -480,11 +480,11 @@ impl App {
                         search,
                         tab,
                     } => {
-                        ui.heading(if index.is_some() {
+                        ui.heading(crate::lang::tr(if index.is_some() {
                             "Session Properties"
                         } else {
                             "New Session"
-                        });
+                        }));
                         let max_height = (ui.ctx().content_rect().height() - 330.0).clamp(120.0, 600.0);
                         let ssh_now = draft.is_ssh();
                         let rdp_now = draft.protocol == "rdp";
@@ -493,7 +493,6 @@ impl App {
                         }
                         ui.horizontal_top(|ui| {
                         let left_rect = ui.vertical(|ui| {
-                            ui.set_width(190.0);
                             let pages: &[(u8, &str)] = if ssh_now {
                                 &[(0, "General & Connection"), (5, "Tags & Environment"), (3, "Appearance"), (1, "SFTP"), (2, "Advanced")]
                             } else if rdp_now {
@@ -501,6 +500,21 @@ impl App {
                             } else {
                                 &[(0, "General & Connection"), (5, "Tags & Environment"), (3, "Appearance")]
                             };
+                            // As wide as its longest name in the chosen language.
+                            let font = egui::FontId::proportional(13.5);
+                            let widest = pages
+                                .iter()
+                                .map(|(_, name)| {
+                                    let name = crate::lang::tr(name).to_string();
+                                    let galley = ui.painter().layout_no_wrap(
+                                        name,
+                                        font.clone(),
+                                        egui::Color32::WHITE,
+                                    );
+                                    galley.size().x + 50.0
+                                })
+                                .fold(190.0, f32::max);
+                            ui.set_width(widest);
                             for (i, name) in pages {
                                 if page_item(ui, *tab == *i, *i, &crate::lang::tr(name)).clicked() {
                                     *tab = *i;
@@ -527,7 +541,7 @@ impl App {
                             } else if draft.protocol == "ftp" {
                                 "FTP".to_string()
                             } else if draft.protocol == "ftps" {
-                                "FTPS (explicit TLS)".to_string()
+                                crate::lang::tr("FTPS (explicit TLS)").to_string()
                             } else if draft.is_serial() {
                                 "Serial".to_string()
                             } else if draft.is_local() {
@@ -575,12 +589,12 @@ impl App {
                                     ui.selectable_value(
                                         &mut draft.protocol,
                                         "serial".into(),
-                                        "Serial",
+                                        crate::lang::tr("Serial"),
                                     );
                                     ui.selectable_value(
                                         &mut draft.protocol,
                                         "local".into(),
-                                        "Local shell",
+                                        crate::lang::tr("Local shell"),
                                     );
                                     for plugin in self.plugins.iter().filter(|p| {
                                         self.settings.plugins_enabled.contains(&p.manifest.protocol)
@@ -672,12 +686,12 @@ let (ssh, serial, local) =
                                 if !show {
                                     continue;
                                 }
-                                ui.label(label);
+                                ui.label(crate::lang::tr(label));
                                 if label == "Key file" {
                                     ui.horizontal(|ui| {
                                         ui.add(
                                             egui::TextEdit::singleline(value)
-                                                .hint_text(hint)
+                                                .hint_text(crate::lang::tr(hint))
                                                 .desired_width(192.0),
                                         );
                                         if crate::ui::secondary(ui, crate::lang::tr("Browse…")).clicked() {
@@ -688,11 +702,11 @@ let (ssh, serial, local) =
                                     ui.horizontal(|ui| {
                                         ui.add(
                                             egui::TextEdit::singleline(value)
-                                                .hint_text(hint)
+                                                .hint_text(crate::lang::tr(hint))
                                                 .desired_width(216.0),
                                         );
                                         egui::ComboBox::from_id_salt("session group")
-                                            .selected_text("Pick")
+                                            .selected_text(crate::lang::tr("Pick"))
                                             .width(46.0)
                                             .show_ui(ui, |ui| {
                                                 if folders.is_empty() {
@@ -708,7 +722,7 @@ let (ssh, serial, local) =
                                 } else {
                                     ui.add(
                                         egui::TextEdit::singleline(value)
-                                            .hint_text(hint)
+                                            .hint_text(crate::lang::tr(hint))
                                             .desired_width(270.0),
                                     );
                                 }
@@ -733,7 +747,7 @@ let (ssh, serial, local) =
                                 field_label(ui, "Tags");
                                 ui.add(
                                     egui::TextEdit::singleline(&mut draft.tags)
-                                        .hint_text("e.g. PROD, TEST, DEV")
+                                        .hint_text(crate::lang::tr("e.g. PROD, TEST, DEV"))
                                         .desired_width(270.0),
                                 );
                             });
@@ -777,7 +791,7 @@ let (ssh, serial, local) =
                                     field_label(ui, "Key file");
                                     ui.add(
                                         egui::TextEdit::singleline(&mut draft.identity_file)
-                                            .hint_text("OpenSSH private key")
+                                            .hint_text(crate::lang::tr("OpenSSH private key"))
                                             .desired_width(270.0),
                                     );
                                     if crate::ui::secondary(ui, crate::lang::tr("Browse…")).clicked() {
@@ -808,13 +822,13 @@ let (ssh, serial, local) =
                             && !is_putty_key(&draft.identity_file)
                             && let Some(problem) = crate::ssh::key_problem(&draft.identity_file)
                         {
-                            ui.colored_label(ui.visuals().warn_fg_color, problem);
+                            ui.colored_label(ui.visuals().warn_fg_color, crate::lang::msg(&problem));
                         }
                         if ssh && tab_now == 0 && is_putty_key(&draft.identity_file) {
                             ui.colored_label(
                                 ui.visuals().warn_fg_color,
-                                "This is a PuTTY .ppk key. OpenSSH cannot read it: in PuTTYgen \
-                             choose Conversions > Export OpenSSH key, then pick that file.",
+                                crate::lang::tr("This is a PuTTY .ppk key. OpenSSH cannot read it: in PuTTYgen \
+                             choose Conversions > Export OpenSSH key, then pick that file."),
                             );
                         }
                         if serial && tab_now == 0 {
@@ -843,7 +857,7 @@ let (ssh, serial, local) =
                                         ui.selectable_value(
                                             &mut draft.login_script,
                                             String::new(),
-                                            "Nothing",
+                                            crate::lang::tr("Nothing"),
                                         );
                                         for (id, label) in &scripts {
                                             ui.selectable_value(
@@ -865,7 +879,7 @@ let (ssh, serial, local) =
                                 ("legacy ssh", "Old algorithms for SSH (old switches, less secure)", &mut draft.legacy_algorithms),
                                 ("legacy sftp", "Old algorithms for SFTP (old switches, less secure)", &mut draft.legacy_sftp),
                             ] {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.add_sized([110.0, 18.0], egui::Label::new(crate::lang::tr(label)));
                                     egui::ComboBox::from_id_salt(salt)
                                         .selected_text(crate::lang::tr(match field {
@@ -886,7 +900,7 @@ let (ssh, serial, local) =
                             }
                             if draft.legacy_algorithms.is_on() || draft.legacy_sftp.is_on() {
                                 ui.colored_label(
-                                    egui::Color32::from_rgb(0xf5, 0xa6, 0x23),
+                                    crate::theme::warn(),
                                     format!("⚠ {}", crate::lang::tr(
                                         "These algorithms are weak. Use them only for old devices you trust.")),
                                 );
@@ -981,7 +995,7 @@ let (ssh, serial, local) =
                                 crate::options::widgets::switch(
                                     ui,
                                     &mut draft.x11_trusted,
-                                    "Trusted forwarding (ssh -Y)",
+                                    crate::lang::tr("Trusted forwarding (ssh -Y)"),
                                 );
                             });
 
@@ -1025,7 +1039,7 @@ let (ssh, serial, local) =
                                                 ui.selectable_value(
                                                     &mut draft.server_os,
                                                     (*key).to_string(),
-                                                    *name,
+                                                    crate::lang::msg(name),
                                                 );
                                             }
                                             ui.separator();
@@ -1049,7 +1063,7 @@ let (ssh, serial, local) =
                                     .iter()
                                     .find(|(key, _, _)| *key == draft.server_os)
                                 {
-                                    ui.weak(format!("sftp-server: {path}"));
+                                    ui.weak(crate::lang::msg(&format!("sftp-server: {path}")));
                                 }
                                 ui.horizontal(|ui| {
                                     field_label(ui, "Open SFTP");
@@ -1140,7 +1154,7 @@ let (ssh, serial, local) =
                                         ui.selectable_value(
                                             &mut draft.gateway,
                                             String::new(),
-                                            "Nothing (direct)",
+                                            crate::lang::tr("Nothing (direct)"),
                                         );
                                         for name in &gateways {
                                             ui.selectable_value(
@@ -1162,9 +1176,9 @@ let (ssh, serial, local) =
                             ui.horizontal(|ui| {
                                 field_label(ui, "Proxy");
                                 let shown = if draft.proxy.is_empty() {
-                                    "None"
+                                    crate::lang::tr("None")
                                 } else {
-                                    draft.proxy.as_str()
+                                    draft.proxy.clone()
                                 };
                                 egui::ComboBox::from_id_salt("session proxy")
                                     .width(270.0)
@@ -1173,7 +1187,7 @@ let (ssh, serial, local) =
                                         ui.selectable_value(
                                             &mut draft.proxy,
                                             String::new(),
-                                            "None",
+                                            crate::lang::tr("None"),
                                         );
                                         for proxy in &self.settings.proxies {
                                             ui.selectable_value(
@@ -1241,7 +1255,7 @@ let (ssh, serial, local) =
                         if draft.is_ssh() {
                                 ui.label(crate::lang::tr("Extra SSH options"));
                                 egui::ComboBox::from_id_salt("ssh presets")
-                                    .selected_text("Choose from the list…")
+                                    .selected_text(crate::lang::tr("Choose from the list…"))
                                     .width(300.0)
                                     .show_ui(ui, |ui| {
                                         for (label, line) in crate::ssh::PRESETS {
@@ -1352,16 +1366,16 @@ let (ssh, serial, local) =
                         icon,
                         members,
                     } => {
-                        ui.heading(if old.is_some() {
+                        ui.heading(crate::lang::tr(if old.is_some() {
                             "Group Name and Icon"
                         } else {
                             "New Group"
-                        });
+                        }));
                         if !members.is_empty() {
-                            ui.label(format!(
+                            ui.label(crate::lang::msg(&format!(
                                 "{} selected session(s) will move here.",
                                 members.len()
-                            ));
+                            )));
                         }
                         ui.label(crate::lang::tr("Name (use / for subgroups)"));
                         let field = ui.text_edit_singleline(name);
@@ -1432,7 +1446,7 @@ let (ssh, serial, local) =
                                         egui::StrokeKind::Inside,
                                     );
                                 }
-                                if response.on_hover_text(*label).clicked() {
+                                if response.on_hover_text(crate::lang::msg(label)).clicked() {
                                     look.color = *color;
                                     if matches!(look.glyph, Glyph::Image(_)) {
                                         look.glyph = Look::default().glyph;
@@ -1500,7 +1514,7 @@ let (ssh, serial, local) =
                             field.request_focus();
                         }
                         if *error {
-                            ui.colored_label(ui.visuals().error_fg_color, "Invalid address");
+                            ui.colored_label(ui.visuals().error_fg_color, crate::lang::tr("Invalid address"));
                         }
                         // History: click fills the field, double-click connects.
                         let mut pick: Option<(String, bool)> = None;
@@ -1713,7 +1727,7 @@ let (ssh, serial, local) =
                         }
                     }
                     Dialog::Paste { tab, text } => {
-                        ui.heading(format!("Paste {} lines?", text.trim_end().lines().count()));
+                        ui.heading(crate::lang::msg(&format!("Paste {} lines?", text.trim_end().lines().count())));
                         egui::ScrollArea::vertical()
                             .max_height(180.0)
                             .show(ui, |ui| ui.monospace(text.as_str()));
@@ -1793,7 +1807,7 @@ let (ssh, serial, local) =
                         ui.heading(crate::lang::tr("Rename Tab"));
                         let edit = ui.add(
                             egui::TextEdit::singleline(text)
-                                .hint_text("New name")
+                                .hint_text(crate::lang::tr("New name"))
                                 .desired_width(260.0),
                         );
                         if !edit.has_focus() && !edit.lost_focus() {
@@ -1831,7 +1845,7 @@ let (ssh, serial, local) =
                                 secret(ui, &crate::lang::tr("Repeat"), repeat);
                             });
                         if !error.is_empty() {
-                            ui.colored_label(egui::Color32::LIGHT_RED, error.as_str());
+                            ui.colored_label(crate::theme::error(), error.as_str());
                         }
                         ui.horizontal(|ui| {
                             if crate::ui::primary(ui, crate::lang::tr("Create")).clicked() {
@@ -1873,7 +1887,7 @@ let (ssh, serial, local) =
                         }
                     }
                     Dialog::Log { title, text } => {
-                        ui.strong(format!("Connection log: {title}"));
+                        ui.strong(crate::lang::msg(&format!("Connection log: {title}")));
                         ui.weak(crate::lang::tr("Passwords are not written here."));
                         egui::ScrollArea::both()
                             .max_height(380.0)
@@ -1897,12 +1911,12 @@ let (ssh, serial, local) =
                         });
                     }
                     Dialog::GatewayMissing { session, gateway } => {
-                        ui.label(format!(
+                        ui.label(crate::lang::msg(&format!(
                             "\"{session}\" goes through the gateway \"{gateway}\", which is not \
                              available: it was removed, or its plugin is missing or switched off \
                              (Options > Plugins).\n\nYou can create the gateway again, or bring it \
                              back from the old tabterm settings. Nothing was deleted."
-                        ));
+                        )));
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             if crate::ui::primary(ui, crate::lang::tr("Create gateway…")).clicked() {
@@ -1921,7 +1935,7 @@ let (ssh, serial, local) =
                         });
                     }
                     Dialog::Message(text) => {
-                        ui.label(text.as_str());
+                        ui.label(crate::lang::msg(text));
                         if crate::ui::primary(ui, crate::lang::tr("OK")).clicked() {
                             keep = false;
                         }
@@ -1940,7 +1954,7 @@ let (ssh, serial, local) =
                         ui.label(crate::lang::tr("Name"));
                         ui.add(
                             egui::TextEdit::singleline(&mut draft.name)
-                                .hint_text("Name, or Group/Name for a submenu")
+                                .hint_text(crate::lang::tr("Name, or Group/Name for a submenu"))
                                 .desired_width(f32::INFINITY),
                         );
                         ui.label(crate::lang::tr("Command"));
@@ -2017,7 +2031,7 @@ let (ssh, serial, local) =
                         switch(ui, &mut draft.enter, crate::lang::tr("Press Enter after the text"));
                         switch(ui, &mut draft.confirm, crate::lang::tr("Ask before sending"));
                         if !error.is_empty() {
-                            ui.colored_label(egui::Color32::LIGHT_RED, crate::lang::tr(error));
+                            ui.colored_label(crate::theme::error(), crate::lang::tr(error));
                         }
                         ui.horizontal(|ui| {
                             if crate::ui::primary(ui, crate::lang::tr("Save")).clicked() {
@@ -2134,10 +2148,10 @@ let (ssh, serial, local) =
                             .filter(|s| in_group(&s.folder, folder) && s.is_ssh())
                             .count();
                         ui.heading(crate::lang::tr("Gateway for the whole group"));
-                        ui.label(format!(
+                        ui.label(crate::lang::msg(&format!(
                             "Sends all {count} SSH session(s) in \"{folder}\" and its subgroups \
                              through one server, or connects them directly."
-                        ));
+                        )));
                         let names: Vec<String> = self
                             .settings
                             .gateways
@@ -2189,11 +2203,11 @@ let (ssh, serial, local) =
                             .filter(|s| in_group(&s.folder, folder))
                             .count();
                         ui.heading(crate::lang::tr("Login for the whole group"));
-                        ui.label(format!(
+                        ui.label(crate::lang::msg(&format!(
                             "Sets the KeePass entry of all {count} SSH session(s) in \"{folder}\" \
                              and its subgroups. Change the password of that entry once, and \
                              every one of them uses it."
-                        ));
+                        )));
                         ui.add_space(4.0);
                         let entries = self
                             .keepass
@@ -2217,7 +2231,7 @@ let (ssh, serial, local) =
                                 ui.label(crate::lang::tr("Find"));
                                 ui.add(
                                     egui::TextEdit::singleline(search)
-                                        .hint_text("narrows the list below")
+                                        .hint_text(crate::lang::tr("narrows the list below"))
                                         .desired_width(270.0),
                                 );
                                 ui.end_row();
@@ -2259,7 +2273,7 @@ let (ssh, serial, local) =
                                             ui.selectable_value(
                                                 script,
                                                 "keep".to_string(),
-                                                "Keep as it is",
+                                                crate::lang::tr("Keep as it is"),
                                             );
                                             ui.selectable_value(script, String::new(), crate::lang::tr("Nothing"));
                                             for (id, label) in &scripts {
@@ -2320,7 +2334,7 @@ let (ssh, serial, local) =
                             return;
                         };
                         ui.heading(found.manifest.name.as_str());
-                        ui.label(format!("Connecting to {}", session.name));
+                        ui.label(crate::lang::msg(&format!("Connecting to {}", session.name)));
                         let mut enter = false;
                         let active: Vec<bool> = (0..values.len())
                             .map(|i| found.field_active(i, values))
@@ -2543,7 +2557,7 @@ let (ssh, serial, local) =
         };
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.strong(format!("{} settings", plugin.label()));
+            ui.strong(crate::lang::msg(&format!("{} settings", plugin.label())));
             // The values as they stand, to tell which fields apply.
             let mut now: Vec<Zeroizing<String>> = plugin
                 .manifest
@@ -2625,7 +2639,7 @@ let (ssh, serial, local) =
                                             .unwrap_or_default();
                                         ui.add(
                                             egui::TextEdit::singleline(&mut filter)
-                                                .hint_text("find")
+                                                .hint_text(crate::lang::tr("find"))
                                                 .desired_width(220.0),
                                         );
                                         let wanted = filter.to_lowercase();
@@ -2633,7 +2647,7 @@ let (ssh, serial, local) =
                                         ui.selectable_value(
                                             &mut draft.script_entry,
                                             String::new(),
-                                            "None",
+                                            crate::lang::tr("None"),
                                         );
                                         for e in &entries {
                                             let text = format!("{} ({})", e.title, e.user);
@@ -2679,7 +2693,7 @@ let (ssh, serial, local) =
                             .desired_width(170.0),
                     );
                     egui::ComboBox::from_id_salt("serial ports")
-                        .selected_text("Found")
+                        .selected_text(crate::lang::tr("Found"))
                         .width(80.0)
                         .show_ui(ui, |ui| {
                             let ports = crate::serial::ports();
@@ -2702,7 +2716,7 @@ let (ssh, serial, local) =
                         draft.baud = digits.parse().unwrap_or(0).min(10_000_000);
                     }
                     egui::ComboBox::from_id_salt("serial baud")
-                        .selected_text("List")
+                        .selected_text(crate::lang::tr("List"))
                         .width(46.0)
                         .show_ui(ui, |ui| {
                             for baud in crate::serial::BAUDS {
@@ -2776,7 +2790,7 @@ let (ssh, serial, local) =
                 ui.add(
                     egui::TextEdit::singleline(&mut **database_password)
                         .password(true)
-                        .hint_text("database password")
+                        .hint_text(crate::lang::tr("database password"))
                         .desired_width(200.0),
                 );
                 if crate::ui::primary(ui, crate::lang::tr("Unlock")).clicked() {
@@ -2809,7 +2823,7 @@ let (ssh, serial, local) =
             text
         };
         let current = if draft.keepass_entry.is_empty() {
-            "None".to_string()
+            crate::lang::tr("None").to_string()
         } else {
             entries
                 .iter()
@@ -2824,7 +2838,7 @@ let (ssh, serial, local) =
                 ui.label(crate::lang::tr("Find"));
                 let found = ui.add(
                     egui::TextEdit::singleline(search)
-                        .hint_text("narrows the list below")
+                        .hint_text(crate::lang::tr("narrows the list below"))
                         .desired_width(270.0),
                 );
                 if found.changed() && !search.is_empty() {
@@ -2873,7 +2887,7 @@ let (ssh, serial, local) =
                     "leave empty to keep it"
                 };
                 // Per field and per entry: another entry, Save, Cancel or 15 s hide it.
-                let show = egui::Id::new("xtemir reveal draft password");
+                let show = egui::Id::unique("xtemir reveal draft password");
                 let mut state = ui
                     .data(|d| d.get_temp::<(String, crate::reveal::Reveal)>(show))
                     .filter(|(entry, _)| *entry == draft.keepass_entry)
@@ -2885,7 +2899,7 @@ let (ssh, serial, local) =
                         writable,
                         egui::TextEdit::singleline(&mut **new_password)
                             .password(!visible)
-                            .hint_text(hint)
+                            .hint_text(crate::lang::tr(hint))
                             .desired_width(270.0 - 30.0),
                     );
                     if ui
@@ -2943,7 +2957,8 @@ fn is_putty_key(path: &str) -> bool {
 
 /// Lets the user pick a private key file; starts in `~/.ssh` when it exists.
 fn pick_key_file() -> Option<String> {
-    let mut dialog = rfd::FileDialog::new().set_title("Choose an OpenSSH private key");
+    let mut dialog =
+        rfd::FileDialog::new().set_title(crate::lang::tr("Choose an OpenSSH private key"));
     if let Some(dirs) = directories::UserDirs::new() {
         let ssh = dirs.home_dir().join(".ssh");
         dialog = dialog.set_directory(if ssh.is_dir() {
@@ -2963,7 +2978,9 @@ pub fn otp_key_ui(ui: &mut egui::Ui, key: &mut Zeroizing<String>) {
         ui.add(
             egui::TextEdit::singleline(&mut **key)
                 .password(true)
-                .hint_text("paste the key, or leave empty to keep the saved one")
+                .hint_text(crate::lang::tr(
+                    "paste the key, or leave empty to keep the saved one",
+                ))
                 .desired_width(300.0),
         );
     });
@@ -2973,7 +2990,10 @@ pub fn otp_key_ui(ui: &mut egui::Ui, key: &mut Zeroizing<String>) {
     match crate::totp::Import::parse(key) {
         Ok(parsed) => {
             let code = parsed.code_now().map(|c| c.to_string()).unwrap_or_default();
-            ui.weak(format!("{}. Code now: {code}", parsed.describe()));
+            ui.weak(crate::lang::msg(&format!(
+                "{}. Code now: {code}",
+                parsed.describe()
+            )));
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs(1));
         }

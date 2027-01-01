@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::{App, Content, Phase};
 use crate::lang::tr;
+use crate::options::widgets::{card_begin, card_end, helper, row, switch};
 use collect::{Collector, MountKind, Shared, Snapshot, lock};
 use theme::{Level, StatusTheme};
 
@@ -139,7 +140,7 @@ pub fn button(ui: &mut egui::Ui, size: f32, color: Color32, tip: &str, active: b
         p.circle_filled(
             egui::pos2(rect.right() - 4.0, rect.top() + 4.0),
             2.5,
-            Color32::from_rgb(0x3f, 0xb9, 0x50),
+            crate::theme::ok(),
         );
     }
     response.clicked()
@@ -1012,9 +1013,10 @@ pub fn page(ui: &mut egui::Ui, cfg: &mut StatusSettings, live: &mut theme::Live)
         return;
     }
     ui.add_space(6.0);
-    ui.label(RichText::new(tr("Reading")).strong());
-    ui.horizontal(|ui| {
-        ui.label(tr("Update every"));
+    let outer = ui;
+    let mut card = card_begin(outer, "Reading");
+    let ui = &mut card.content_ui;
+    row(ui, &tr("Update every"), |ui| {
         egui::ComboBox::from_id_salt("status page interval")
             .selected_text(format!("{} s", cfg.interval))
             .show_ui(ui, |ui| {
@@ -1023,16 +1025,26 @@ pub fn page(ui: &mut egui::Ui, cfg: &mut StatusSettings, live: &mut theme::Live)
                 }
             });
     });
-    ui.weak(tr("SSH: a second connection to the host reads /proc and the mounts. Saved passwords are used; without one only keys work."));
-    ui.add_space(6.0);
-    crate::menu::check(
+    helper(
+        ui,
+        tr(
+            "SSH: a second connection to the host reads /proc and the mounts. Saved passwords are used; without one only keys work.",
+        ),
+    );
+    switch(
         ui,
         &mut cfg.pinned,
         tr("Keep the banner on top of every SSH tab"),
     );
-    ui.add_space(8.0);
-    ui.label(RichText::new(tr("What it shows and how it looks")).strong());
-    ui.weak(tr("Metrics, their order, your own commands, colours and warning levels are in status_theme.toml. Edit and save: the banner follows."));
+    card_end(card, outer);
+    let mut card = card_begin(outer, "What it shows and how it looks");
+    let ui = &mut card.content_ui;
+    helper(
+        ui,
+        tr(
+            "Metrics, their order, your own commands, colours and warning levels are in status_theme.toml. Edit and save: the banner follows.",
+        ),
+    );
     ui.horizontal(|ui| {
         if ui.button(tr("Open theme file")).clicked() {
             let _ = crate::files::view::open_default(live.path());
@@ -1041,11 +1053,12 @@ pub fn page(ui: &mut egui::Ui, cfg: &mut StatusSettings, live: &mut theme::Live)
             live.reset();
         }
     });
-    ui.weak(live.path().display().to_string());
+    helper(ui, live.path().display().to_string());
     if let Some(e) = &live.error {
         ui.colored_label(
             ui.visuals().error_fg_color,
-            format!("status_theme.toml: {e}"),
+            crate::lang::msg(&format!("status_theme.toml: {e}")),
         );
     }
+    card_end(card, outer);
 }

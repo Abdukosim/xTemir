@@ -23,14 +23,7 @@ fn radius(ctx: &egui::Context) -> CornerRadius {
     CornerRadius::same((skin.radius * 0.6).round().clamp(3.0, 10.0) as u8)
 }
 
-fn on(fill: Color32) -> Color32 {
-    let l = 0.299 * fill.r() as f32 + 0.587 * fill.g() as f32 + 0.114 * fill.b() as f32;
-    if l > 150.0 {
-        Color32::BLACK
-    } else {
-        Color32::WHITE
-    }
-}
+use crate::theme::on;
 
 /// A button of the given kind.
 pub fn styled<'a>(
@@ -164,7 +157,7 @@ pub fn icon_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response
         egui::StrokeKind::Inside,
     );
     let color = if matches!(glyph, Glyph::Cross) && response.hovered() {
-        Color32::from_rgb(0xe5, 0x48, 0x4d)
+        crate::theme::error()
     } else {
         ui.visuals().text_color()
     };
@@ -219,8 +212,9 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
         };
         ui.painter().rect_filled(track, 8.5, fill);
         let x = if *on { track.right() - 8.5 } else { track.left() + 8.5 };
-        ui.painter().circle_filled(egui::pos2(x, track.center().y), 6.5, Color32::WHITE);
-        ui.label(text);
+        let knob = if *on { crate::theme::on(fill) } else { ui.visuals().weak_text_color() };
+        ui.painter().circle_filled(egui::pos2(x, track.center().y), 6.5, knob);
+        ui.label(crate::lang::msg(text));
         response
     });
     let mut response = ui.interact(
@@ -240,7 +234,7 @@ pub fn icon_text_button(ui: &mut egui::Ui, glyph: Glyph, text: &str, danger: boo
     let width = 34.0 + 7.0 * text.chars().count() as f32;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
     let visuals = ui.style().interact(&response);
-    let red = Color32::from_rgb(0xe5, 0x48, 0x4d);
+    let red = crate::theme::error();
     let stroke = if danger { red.gamma_multiply(0.6) } else { ui.visuals().widgets.noninteractive.bg_stroke.color };
     let fill = if response.hovered() { visuals.bg_fill } else if danger { red.gamma_multiply(0.10) } else { Color32::TRANSPARENT };
     ui.painter().rect(rect, 5.0, fill, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);

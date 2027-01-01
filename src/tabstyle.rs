@@ -86,7 +86,8 @@ impl TabBarSettings {
     }
 }
 
-/// Colours of the tabs, read from `tabs_theme.toml` (every key is optional).
+/// Colours of the tabs as they are drawn: those of the theme, with the ones of
+/// `tabs_theme.toml` over them.
 #[derive(Clone, PartialEq)]
 pub struct TabTheme {
     pub bar: Color32,
@@ -107,32 +108,6 @@ pub struct TabTheme {
     pub radius: f32,
 }
 
-fn rgb(c: u32) -> Color32 {
-    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
-}
-
-impl Default for TabTheme {
-    fn default() -> Self {
-        Self {
-            bar: rgb(0x211c18),
-            tab: rgb(0x2e2721),
-            active: rgb(0x3e342b),
-            hover: rgb(0x342c25),
-            text: rgb(0xe8dccd),
-            dim: rgb(0xa09486),
-            accent: rgb(0xe8943c),
-            prod: rgb(0xe25448),
-            border: rgb(0x463c32),
-            ssh: rgb(0x78be8c),
-            rdp: rgb(0x6ea0e6),
-            vnc: rgb(0xbe8cdc),
-            terminal: rgb(0xdcbe64),
-            other: rgb(0x9aa5b1),
-            radius: 6.0,
-        }
-    }
-}
-
 impl TabTheme {
     /// Colour of a protocol label such as `SSH`.
     pub fn proto_color(&self, label: &str) -> Color32 {
@@ -146,6 +121,53 @@ impl TabTheme {
     }
 }
 
+/// What `tabs_theme.toml` sets; `None` follows the theme.
+#[derive(Clone, PartialEq, Default)]
+pub struct TabColors {
+    bar: Option<Color32>,
+    tab: Option<Color32>,
+    active: Option<Color32>,
+    hover: Option<Color32>,
+    text: Option<Color32>,
+    dim: Option<Color32>,
+    accent: Option<Color32>,
+    prod: Option<Color32>,
+    border: Option<Color32>,
+    ssh: Option<Color32>,
+    rdp: Option<Color32>,
+    vnc: Option<Color32>,
+    terminal: Option<Color32>,
+    other: Option<Color32>,
+    radius: Option<f32>,
+}
+
+impl TabColors {
+    /// The colours to draw with on a theme.
+    pub fn on(&self, p: &crate::theme::Palette) -> TabTheme {
+        let mix = |t: f32| p.panel.lerp_to_gamma(p.text, t);
+        TabTheme {
+            bar: self.bar.unwrap_or(p.panel),
+            tab: self.tab.unwrap_or(mix(0.05)),
+            active: self.active.unwrap_or(
+                p.panel
+                    .lerp_to_gamma(p.accent, if p.dark { 0.2 } else { 0.16 }),
+            ),
+            hover: self.hover.unwrap_or(mix(0.1)),
+            text: self.text.unwrap_or(p.text),
+            dim: self.dim.unwrap_or(p.weak_text),
+            accent: self.accent.unwrap_or(p.accent),
+            prod: self.prod.unwrap_or(p.error),
+            border: self.border.unwrap_or(p.line),
+            ssh: self.ssh.unwrap_or(p.accent),
+            rdp: self.rdp.unwrap_or(p.ok),
+            vnc: self.vnc.unwrap_or(p.info),
+            terminal: self.terminal.unwrap_or(p.warn),
+            other: self.other.unwrap_or(p.weak_text),
+            radius: self.radius.unwrap_or(6.0),
+        }
+    }
+}
+
 pub const THEME_FILE: &str = "tabs_theme.toml";
 
 pub fn theme_path(sessions: &Path) -> PathBuf {
@@ -154,31 +176,46 @@ pub fn theme_path(sessions: &Path) -> PathBuf {
 
 /// The file with every key, to start from.
 pub fn template() -> String {
-    let t = TabTheme::default();
-    let hex = |c: Color32| format!("\"#{:02x}{:02x}{:02x}\"", c.r(), c.g(), c.b());
-    format!(
-        "# Colours of the tab bar (Options > Window > Tab bar). Every key is optional;\n\
-         # a missing one keeps the value shown here. Colours are #rrggbb.\n\
-         bar = {}\ntab = {}\nactive = {}\nhover = {}\ntext = {}\ndim = {}\n\
-         accent = {}\nprod = {}\nborder = {}\n\n# Protocol labels\nssh = {}\nrdp = {}\n\
-         vnc = {}\nterminal = {}\nother = {}\n\n# Corner radius (Boxed, Compact)\nradius = {}\n",
-        hex(t.bar),
-        hex(t.tab),
-        hex(t.active),
-        hex(t.hover),
-        hex(t.text),
-        hex(t.dim),
-        hex(t.accent),
-        hex(t.prod),
-        hex(t.border),
-        hex(t.ssh),
-        hex(t.rdp),
-        hex(t.vnc),
-        hex(t.terminal),
-        hex(t.other),
-        t.radius
+    String::from(
+        "# Colours of the tab bar (Options > Window > Tab bar). Every key is optional.\n\
+         # Colours are \"#rrggbb\"; \"\" means automatic (follows the theme).\n\
+         bar = \"\"\n\
+         tab = \"\"\n\
+         active = \"\"\n\
+         hover = \"\"\n\
+         text = \"\"\n\
+         dim = \"\"\n\
+         accent = \"\"\n\
+         prod = \"\"\n\
+         border = \"\"\n\
+         \n# Protocol labels\n\
+         ssh = \"\"\n\
+         rdp = \"\"\n\
+         vnc = \"\"\n\
+         terminal = \"\"\n\
+         other = \"\"\n\
+         \n# Corner radius (Boxed, Compact)\nradius = 6\n",
     )
 }
+
+/// The fixed colours that older versions wrote into the file by themselves.
+/// Nobody chose them, so they count as automatic.
+const OLD_DEFAULTS: &[(&str, &str)] = &[
+    ("bar", "#211c18"),
+    ("tab", "#2e2721"),
+    ("active", "#3e342b"),
+    ("hover", "#342c25"),
+    ("text", "#e8dccd"),
+    ("dim", "#a09486"),
+    ("accent", "#e8943c"),
+    ("prod", "#e25448"),
+    ("border", "#463c32"),
+    ("ssh", "#78be8c"),
+    ("rdp", "#6ea0e6"),
+    ("vnc", "#be8cdc"),
+    ("terminal", "#dcbe64"),
+    ("other", "#9aa5b1"),
+];
 
 #[derive(Deserialize, Default)]
 struct ThemeFile {
@@ -199,47 +236,49 @@ struct ThemeFile {
     radius: Option<f32>,
 }
 
-fn parse(text: &str) -> Result<TabTheme, String> {
+fn parse(text: &str) -> Result<TabColors, String> {
     let f: ThemeFile = toml::from_str(text).map_err(|e| e.to_string())?;
-    let mut t = TabTheme::default();
-    let set = |slot: &mut Color32, v: &Option<String>, key: &str| -> Result<(), String> {
-        if let Some(v) = v {
-            *slot = crate::tabcolor::parse(v)
-                .ok_or_else(|| format!("{key}: \"{v}\" is not a colour like #rrggbb"))?;
+    let read = |v: &Option<String>, key: &str| -> Result<Option<Color32>, String> {
+        let Some(v) = v.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+            return Ok(None);
+        };
+        if OLD_DEFAULTS.contains(&(key, v.to_lowercase().as_str())) {
+            return Ok(None);
         }
-        Ok(())
+        crate::tabcolor::parse(v)
+            .map(Some)
+            .ok_or_else(|| format!("{key}: \"{v}\" is not a colour like #rrggbb"))
     };
-    set(&mut t.bar, &f.bar, "bar")?;
-    set(&mut t.tab, &f.tab, "tab")?;
-    set(&mut t.active, &f.active, "active")?;
-    set(&mut t.hover, &f.hover, "hover")?;
-    set(&mut t.text, &f.text, "text")?;
-    set(&mut t.dim, &f.dim, "dim")?;
-    set(&mut t.accent, &f.accent, "accent")?;
-    set(&mut t.prod, &f.prod, "prod")?;
-    set(&mut t.border, &f.border, "border")?;
-    set(&mut t.ssh, &f.ssh, "ssh")?;
-    set(&mut t.rdp, &f.rdp, "rdp")?;
-    set(&mut t.vnc, &f.vnc, "vnc")?;
-    set(&mut t.terminal, &f.terminal, "terminal")?;
-    set(&mut t.other, &f.other, "other")?;
-    if let Some(r) = f.radius {
-        t.radius = r.clamp(0.0, 20.0);
-    }
-    Ok(t)
+    Ok(TabColors {
+        bar: read(&f.bar, "bar")?,
+        tab: read(&f.tab, "tab")?,
+        active: read(&f.active, "active")?,
+        hover: read(&f.hover, "hover")?,
+        text: read(&f.text, "text")?,
+        dim: read(&f.dim, "dim")?,
+        accent: read(&f.accent, "accent")?,
+        prod: read(&f.prod, "prod")?,
+        border: read(&f.border, "border")?,
+        ssh: read(&f.ssh, "ssh")?,
+        rdp: read(&f.rdp, "rdp")?,
+        vnc: read(&f.vnc, "vnc")?,
+        terminal: read(&f.terminal, "terminal")?,
+        other: read(&f.other, "other")?,
+        radius: f.radius.map(|r| r.clamp(0.0, 20.0)),
+    })
 }
 
 /// Reads the colours file (it is written with the defaults when missing).
 /// The second value is a problem to show; the defaults are used then.
-pub fn load(path: &Path) -> (TabTheme, Option<String>) {
+pub fn load(path: &Path) -> (TabColors, Option<String>) {
     match std::fs::read_to_string(path) {
         Ok(text) => match parse(&text) {
             Ok(t) => (t, None),
-            Err(e) => (TabTheme::default(), Some(format!("{THEME_FILE}: {e}"))),
+            Err(e) => (TabColors::default(), Some(format!("{THEME_FILE}: {e}"))),
         },
         Err(_) => {
             let _ = std::fs::write(path, template());
-            (TabTheme::default(), None)
+            (TabColors::default(), None)
         }
     }
 }
@@ -263,16 +302,25 @@ pub fn proto_label(session: &crate::config::Session, plugin_label: Option<&str>)
 mod tests {
     use super::*;
 
+    fn nord() -> crate::theme::Palette {
+        crate::theme::palette("nord", &Default::default())
+    }
+
     #[test]
-    fn template_parses_back() {
-        assert!(parse(&template()).unwrap() == TabTheme::default());
+    fn the_template_and_the_old_defaults_follow_the_theme() {
+        assert_eq!(parse(&template()).unwrap().on(&nord()).bar, nord().panel);
+        let old: String = OLD_DEFAULTS
+            .iter()
+            .map(|(k, v)| format!("{k} = \"{v}\"\n"))
+            .collect();
+        assert!(parse(&old).unwrap() == TabColors::default());
     }
 
     #[test]
     fn partial_file_and_bad_colour() {
-        let t = parse("accent = \"#ff0000\"").unwrap();
+        let t = parse("accent = \"#ff0000\"").unwrap().on(&nord());
         assert_eq!(t.accent, Color32::from_rgb(255, 0, 0));
-        assert_eq!(t.bar, TabTheme::default().bar);
+        assert_eq!(t.bar, nord().panel);
         assert!(parse("accent = \"red\"").is_err());
     }
 }

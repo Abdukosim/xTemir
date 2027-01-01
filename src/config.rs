@@ -901,15 +901,28 @@ pub fn parse_hex(text: &str) -> Option<eframe::egui::Color32> {
 /// The colour of a tag chip: set in Options > Window > Tags, else PROD red,
 /// TEST/STAGING amber, DEV green.
 pub fn tag_color(tag: &str) -> eframe::egui::Color32 {
-    use eframe::egui::Color32;
-    if let Some(c) = tag_def(tag).and_then(|d| parse_hex(&d.color)) {
-        return c;
+    if let Some(def) = tag_def(tag) {
+        return def_color(&def);
     }
+    let p = crate::theme::current();
     match tag {
-        "PROD" | "PRODUCTION" => Color32::from_rgb(0xe5, 0x48, 0x4d),
-        "TEST" | "STAGING" | "BACKUP" => Color32::from_rgb(0xe8, 0xa3, 0x17),
-        "DEV" => Color32::from_rgb(0x36, 0xb5, 0xa8),
-        _ => Color32::from_rgb(0x6b, 0x8c, 0xd6),
+        "PROD" | "PRODUCTION" => p.error,
+        "TEST" | "STAGING" | "BACKUP" => p.warn,
+        "DEV" => p.ok,
+        _ => p.accent,
+    }
+}
+
+/// The colour of a tag as it is set up. The three colours that the program
+/// puts in by itself take the red, amber and green of the theme, so that they
+/// can be read on light and dark themes alike.
+pub fn def_color(def: &crate::settings::TagDef) -> eframe::egui::Color32 {
+    let p = crate::theme::current();
+    match def.color.trim().to_ascii_lowercase().as_str() {
+        "#e5484d" => p.error,
+        "#e8a317" => p.warn,
+        "#36b5a8" => p.ok,
+        other => parse_hex(other).unwrap_or(p.accent),
     }
 }
 

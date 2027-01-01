@@ -18,7 +18,7 @@ use suppaftp::{FtpStream, ImplFtpStream, RustlsConnector, RustlsFtpStream, TlsSt
 
 use crate::config::Session;
 use crate::files::protocol::{
-    Attributes, Choice, Conflict, Entry, FileEvent, Job, Outcome, Progress, Stop, join,
+    Attributes, Choice, Conflict, Entry, FileEvent, Job, Outcome, Progress, Stop, go_on, join,
     local_stamp, parent, safe_local_name,
 };
 use crate::files::session::{Answer, Reply, Request, decider};
@@ -39,6 +39,19 @@ struct Ftp<T: TlsStream> {
 fn seconds(t: std::time::SystemTime) -> u32 {
     t.duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as u32)
+}
+
+/// How many bytes before the cut are compared before a copy goes on.
+const TAIL: u64 = 64 * 1024;
+
+/// The last bytes (`TAIL` at most) of the first `len` bytes of a file.
+fn file_tail(path: &Path, len: u64) -> Result<Vec<u8>> {
+    let size = len.min(TAIL);
+    let mut file = std::fs::File::open(path)?;
+    file.seek(SeekFrom::Start(len - size))?;
+    let mut tail = vec![0u8; size as usize];
+    file.read_exact(&mut tail)?;
+    Ok(tail)
 }
 
 fn last(path: &str) -> &str {
@@ -162,6 +175,19 @@ impl<T: TlsStream> Ftp<T> {
             }
             anyhow!("{e}")
         })
+    }
+
+    /// Ends a transfer before its end: the data socket is closed already and
+    /// the server has told so, with an error or not. ABOR is not sent: servers
+    /// like vsftpd answer it twice, and the connection would be lost.
+    fn cut(&mut self, ended: suppaftp::FtpResult<()>) -> Result<()> {
+        match ended {
+            Ok(()) | Err(suppaftp::FtpError::UnexpectedResponse(_)) => Ok(()),
+            Err(e) => {
+                self.broken = true;
+                Err(e.into())
+            }
+        }
     }
 
     fn listing(&mut self, dir: &str) -> Result<Vec<Entry>> {
@@ -298,15 +324,18 @@ impl<T: TlsStream> Ftp<T> {
         let mut entries = self.listing(remote)?;
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in entries {
+            if crate::files::session::excluded(&entry.name) {
+                continue;
+            }
             let inner = format!("{name}/{}", entry.name);
-            self.scan_remote(
-                &join(remote, &entry.name),
-                &inner,
-                progress,
-                out,
-                counting,
-                depth + 1,
-            )?;
+            let child = join(remote, &entry.name);
+            let scanned = self.scan_remote(&child, &inner, progress, out, counting, depth + 1);
+            // What cannot be read is told when its turn comes.
+            if let Err(e) = scanned
+                && (self.broken || e.is::<Stop>())
+            {
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -345,6 +374,27 @@ impl<T: TlsStream> Ftp<T> {
         }
     }
 
+    /// Whether the part on the server ends with the same bytes as this file
+    /// has there: only then can an upload go on from it.
+    fn same_tail(&mut self, file: &mut std::fs::File, part: &str, have: u64) -> Result<bool> {
+        let size = have.min(TAIL);
+        file.seek(SeekFrom::Start(have - size))?;
+        let mut ours = vec![0u8; size as usize];
+        file.read_exact(&mut ours)?;
+        let done = self.c.resume_transfer((have - size) as usize);
+        self.io(done)?;
+        let opened = self.c.retr_as_stream(part);
+        let mut stream = self.io(opened)?;
+        let mut theirs = Vec::new();
+        if let Err(e) = (&mut stream).take(size + 1).read_to_end(&mut theirs) {
+            self.broken = true;
+            return Err(e.into());
+        }
+        let finished = stream.finish();
+        self.io(finished)?;
+        Ok(ours == theirs)
+    }
+
     fn download_file(&mut self, remote: &str, local: &Path, progress: &mut Progress) -> Result<()> {
         progress.start_file();
         let total = self.stat(remote)?.map_or(0, |a| a.size);
@@ -352,10 +402,33 @@ impl<T: TlsStream> Ftp<T> {
         part.push(".part");
         let part = PathBuf::from(part);
         // A part that an earlier download left is gone on from.
-        let have = match std::fs::metadata(&part) {
+        let mut have = match std::fs::metadata(&part) {
             Ok(m) if m.is_file() && m.len() > 0 && m.len() < total => m.len(),
             _ => 0,
         };
+        // The last bytes of the part are read again: when the file on the
+        // server is another one by now, it is fetched from the start.
+        let tail = if have > 0 {
+            file_tail(&part, have)?
+        } else {
+            Vec::new()
+        };
+        if have > 0 {
+            let done = self.c.resume_transfer((have - tail.len() as u64) as usize);
+            self.io(done)?;
+        }
+        let opened = self.c.retr_as_stream(remote);
+        let mut stream = self.io(opened)?;
+        if have > 0 {
+            let mut theirs = vec![0u8; tail.len()];
+            if stream.read_exact(&mut theirs).is_err() || theirs != tail {
+                have = 0;
+                let ended = stream.finish();
+                self.cut(ended)?;
+                let opened = self.c.retr_as_stream(remote);
+                stream = self.io(opened)?;
+            }
+        }
         progress.event(FileEvent::Start(
             Job {
                 local: local.to_path_buf(),
@@ -365,12 +438,6 @@ impl<T: TlsStream> Ftp<T> {
             },
             have,
         ));
-        if have > 0 {
-            let done = self.c.resume_transfer(have as usize);
-            self.io(done)?;
-        }
-        let opened = self.c.retr_as_stream(remote);
-        let mut stream = self.io(opened)?;
         let mut file = OpenOptions::new()
             .create(true)
             .write(true)
@@ -400,10 +467,8 @@ impl<T: TlsStream> Ftp<T> {
         drop(file);
         if let Err(e) = result {
             if !self.broken {
-                let aborted = self.c.abort(stream);
-                if aborted.is_err() {
-                    self.broken = true;
-                }
+                let ended = stream.finish();
+                let _ = self.cut(ended);
             }
             if std::fs::metadata(&part).is_ok_and(|m| m.len() == 0) {
                 let _ = std::fs::remove_file(&part);
@@ -430,7 +495,14 @@ impl<T: TlsStream> Ftp<T> {
         let total = file.metadata()?.len();
         let part = format!("{remote}.part");
         let have = match self.stat(&part)? {
-            Some(a) if !a.is_dir() && a.size > 0 && a.size < total => a.size,
+            Some(a)
+                if !a.is_dir()
+                    && a.size > 0
+                    && a.size < total
+                    && self.same_tail(&mut file, &part, a.size)? =>
+            {
+                a.size
+            }
             Some(a) if !a.is_dir() => {
                 let gone = self.c.rm(&part);
                 self.io(gone)?;
@@ -475,10 +547,8 @@ impl<T: TlsStream> Ftp<T> {
         };
         if let Err(e) = result {
             if !self.broken {
-                let aborted = self.c.abort(stream);
-                if aborted.is_err() {
-                    self.broken = true;
-                }
+                let ended = stream.finish();
+                let _ = self.cut(ended);
             }
             self.changed(&part);
             return Err(e);
@@ -561,8 +631,22 @@ impl<T: TlsStream> Ftp<T> {
         let mut entries = self.listing(remote)?;
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in entries {
+            if crate::files::session::excluded(&entry.name) {
+                continue;
+            }
             let child = join(remote, &entry.name);
-            skipped += self.download_at(&child, &entry.name, &local, progress, depth + 1)?;
+            match self.download_at(&child, &entry.name, &local, progress, depth + 1) {
+                Ok(n) => skipped += n,
+                Err(e) => {
+                    let job = Job {
+                        local: local.join(&entry.name),
+                        remote: child,
+                        upload: false,
+                        size: entry.attributes.size,
+                    };
+                    go_on(e, self.broken, job, progress)?;
+                }
+            }
         }
         Ok(skipped)
     }
@@ -622,8 +706,9 @@ impl<T: TlsStream> Ftp<T> {
                         let name = last(&remote).to_string();
                         let taken: Vec<String> =
                             self.listing(&dir)?.into_iter().map(|e| e.name).collect();
-                        let renamed =
-                            crate::files::protocol::another_name(&name, |c| !taken.iter().any(|t| t == c));
+                        let renamed = crate::files::protocol::another_name(&name, |c| {
+                            !taken.iter().any(|t| t == c)
+                        });
                         remote = join(&dir, &renamed);
                         job.remote = remote.clone();
                     }
@@ -645,6 +730,7 @@ impl<T: TlsStream> Ftp<T> {
         for entry in std::fs::read_dir(local)? {
             let entry = entry?;
             match entry.file_name().into_string() {
+                Ok(name) if crate::files::session::excluded(&name) => {}
                 Ok(name) if !entry.file_type()?.is_symlink() => names.push(name),
                 _ => skipped += 1,
             }
@@ -652,7 +738,19 @@ impl<T: TlsStream> Ftp<T> {
         names.sort();
         for name in names {
             let to = join(remote, &name);
-            skipped += self.upload_at(&local.join(&name), &to, progress, depth + 1)?;
+            let from = local.join(&name);
+            match self.upload_at(&from, &to, progress, depth + 1) {
+                Ok(n) => skipped += n,
+                Err(e) => {
+                    let job = Job {
+                        local: from,
+                        remote: to,
+                        upload: true,
+                        size: 0,
+                    };
+                    go_on(e, self.broken, job, progress)?;
+                }
+            }
         }
         Ok(skipped)
     }
@@ -746,7 +844,14 @@ impl<T: TlsStream> Ftp<T> {
                         .file_name()
                         .and_then(|n| n.to_str())
                         .context("file name is not valid text")?;
-                    crate::files::protocol::scan_local(file, name, &mut progress, &mut all, &mut counting, 0)?;
+                    crate::files::protocol::scan_local(
+                        file,
+                        name,
+                        &mut progress,
+                        &mut all,
+                        &mut counting,
+                        0,
+                    )?;
                     targets.push((file.clone(), join(&to, name)));
                 }
                 send(Reply::Total(all));

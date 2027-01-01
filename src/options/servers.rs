@@ -275,7 +275,7 @@ impl App {
                 ui.end_row();
             });
         if !st.error.is_empty() {
-            ui.colored_label(ui.visuals().error_fg_color, &st.error);
+            ui.colored_label(ui.visuals().error_fg_color, crate::lang::msg(&st.error));
         } else if st.saved {
             helper(ui, crate::lang::tr("Saved"));
         }
