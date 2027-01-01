@@ -1584,9 +1584,9 @@ impl SftpView {
                                     ui.end_row();
                                     for g in groups.iter().rev() {
                                         let color = match g.result() {
-                                            "OK" => GREEN,
-                                            "Cut off" => ORANGE,
-                                            _ => RED,
+                                            "OK" => crate::theme::ok(),
+                                            "Cut off" => crate::theme::warn(),
+                                            _ => crate::theme::error(),
                                         };
                                         ui.weak(&g.when);
                                         ui.weak(&g.host);
@@ -1655,7 +1655,7 @@ impl SftpView {
         if export {
             let csv = crate::files::queue::to_csv(&rows);
             if let Some(file) = rfd::FileDialog::new()
-                .set_title("Save the transfer log")
+                .set_title(crate::lang::tr("Save the transfer log"))
                 .set_file_name("transfer-log.csv")
                 .save_file()
                 && let Err(e) = std::fs::write(&file, csv)
