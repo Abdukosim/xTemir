@@ -128,6 +128,8 @@ pub struct Transfer {
     pub names: Vec<String>,
     /// Number of files that are over (done, kept, skipped or failed).
     pub over: usize,
+    /// Number of files that got through whole (done or kept).
+    pub whole: usize,
     /// Number of files left as they were (identical).
     pub kept: usize,
     /// Sizes came from the count; not from the files that start.
@@ -160,6 +162,7 @@ impl Transfer {
             counting: Some(0),
             names: Vec::new(),
             over: 0,
+            whole: 0,
             kept: 0,
             scanned: false,
         }
@@ -275,6 +278,9 @@ impl Transfer {
                     self.kept += 1;
                 }
                 let whole = matches!(state, State::Done | State::Kept);
+                if whole {
+                    self.whole += 1;
+                }
                 self.finished_bytes += if whole { job.size } else { done };
                 let Some((row, inside)) = self.row_of(&job) else {
                     return Some((job, state, done));
@@ -474,6 +480,15 @@ impl Transfer {
             .filter(|r| matches!(r.state, State::Done | State::Kept))
             .count();
         (done, all)
+    }
+
+    /// Files through whole, and files in all (the files inside folders
+    /// count one by one, not the folders).
+    pub fn file_counts(&self) -> (usize, usize) {
+        let all = self
+            .total_files()
+            .unwrap_or_else(|| self.over.max(self.rows.iter().filter(|r| !r.child).count()));
+        (self.whole, all.max(self.whole))
     }
 
     /// Files and folders that did not get through.
