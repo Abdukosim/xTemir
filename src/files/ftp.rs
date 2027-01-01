@@ -17,11 +17,11 @@ use suppaftp::list::ListParser;
 use suppaftp::{FtpStream, ImplFtpStream, RustlsConnector, RustlsFtpStream, TlsStream};
 
 use crate::config::Session;
-use crate::sftp::{
+use crate::files::protocol::{
     Attributes, Choice, Conflict, Entry, FileEvent, Job, Outcome, Progress, Stop, join,
     local_stamp, parent, safe_local_name,
 };
-use crate::transfer::{Answer, Reply, Request, decider};
+use crate::files::session::{Answer, Reply, Request, decider};
 
 /// Folders deeper than this are not followed.
 const MAX_DEPTH: usize = 64;
@@ -237,8 +237,8 @@ impl<T: TlsStream> Ftp<T> {
         for entry in self.listing(dir)? {
             let path = join(dir, &entry.name);
             let folder = entry.attributes.is_dir();
-            if crate::sftp::name_matches(&entry.name, pattern) {
-                if out.len() >= crate::sftp::FIND_LIMIT {
+            if crate::files::protocol::name_matches(&entry.name, pattern) {
+                if out.len() >= crate::files::protocol::FIND_LIMIT {
                     return Ok(true);
                 }
                 out.push((path.clone(), folder, entry.attributes.size));
@@ -542,7 +542,7 @@ impl<T: TlsStream> Ftp<T> {
                         }
                     }
                     Choice::Rename => {
-                        let renamed = crate::sftp::another_name(name, |n| {
+                        let renamed = crate::files::protocol::another_name(name, |n| {
                             local_dir.join(n).symlink_metadata().is_err()
                         });
                         local = local_dir.join(renamed);
@@ -623,7 +623,7 @@ impl<T: TlsStream> Ftp<T> {
                         let taken: Vec<String> =
                             self.listing(&dir)?.into_iter().map(|e| e.name).collect();
                         let renamed =
-                            crate::sftp::another_name(&name, |c| !taken.iter().any(|t| t == c));
+                            crate::files::protocol::another_name(&name, |c| !taken.iter().any(|t| t == c));
                         remote = join(&dir, &renamed);
                         job.remote = remote.clone();
                     }
@@ -666,7 +666,7 @@ impl<T: TlsStream> Ftp<T> {
         send: &dyn Fn(Reply),
     ) -> Result<()> {
         let mut last_report = Instant::now();
-        let mut pacer = crate::transfer::Pacer::new(cancel, pause);
+        let mut pacer = crate::files::session::Pacer::new(cancel, pause);
         let mut report = |name: &str, done: u64, total: u64| {
             pacer.pace(name, done);
             if last_report.elapsed() > Duration::from_millis(100) || done == total {
@@ -746,7 +746,7 @@ impl<T: TlsStream> Ftp<T> {
                         .file_name()
                         .and_then(|n| n.to_str())
                         .context("file name is not valid text")?;
-                    crate::sftp::scan_local(file, name, &mut progress, &mut all, &mut counting, 0)?;
+                    crate::files::protocol::scan_local(file, name, &mut progress, &mut all, &mut counting, 0)?;
                     targets.push((file.clone(), join(&to, name)));
                 }
                 send(Reply::Total(all));
@@ -791,10 +791,10 @@ impl<T: TlsStream> Ftp<T> {
             }
             Request::Read(path) => {
                 let size = self.stat(&path)?.map_or(0, |a| a.size);
-                if size > crate::sftp::EDIT_LIMIT {
+                if size > crate::files::protocol::EDIT_LIMIT {
                     bail!(
                         "the file is larger than {} MB",
-                        crate::sftp::EDIT_LIMIT / (1024 * 1024)
+                        crate::files::protocol::EDIT_LIMIT / (1024 * 1024)
                     );
                 }
                 let got = self.c.retr_as_buffer(&path);

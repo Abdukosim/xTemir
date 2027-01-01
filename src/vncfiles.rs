@@ -15,7 +15,7 @@
 use eframe::egui::{self, Align, Layout, RichText};
 
 use crate::lang::tr;
-use crate::sftp_view::size_text;
+use crate::files::view::size_text;
 
 struct Entry {
     dir: bool,

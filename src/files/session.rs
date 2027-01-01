@@ -12,8 +12,8 @@ use eframe::egui;
 
 use crate::config::Session;
 use crate::offer::{self, Offer};
-use crate::sftp::{self, Client, Entry, FileEvent, Outcome, Progress};
-pub use crate::sftp::{Choice, Conflict};
+use crate::files::protocol::{self as sftp, Client, Entry, FileEvent, Outcome, Progress};
+pub use crate::files::protocol::{Choice, Conflict};
 use crate::ssh;
 
 #[derive(Clone)]
@@ -518,7 +518,7 @@ impl Connection {
                 let _ = sender.send(reply);
                 ctx.request_repaint();
             };
-            let result = crate::ftp::serve(
+            let result = crate::files::ftp::serve(
                 &session,
                 password,
                 queue,

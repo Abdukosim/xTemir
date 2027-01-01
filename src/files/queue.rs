@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::sftp::{FileEvent, Job, Outcome};
+use crate::files::protocol::{FileEvent, Job, Outcome};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
@@ -353,7 +353,7 @@ impl Transfer {
             };
             let at = self.started.elapsed().as_secs_f32();
             self.samples.push((at, self.speed as f32));
-            let keep = crate::transfer::graph_minutes().max(5) as f32 * 60.0;
+            let keep = crate::files::session::graph_minutes().max(5) as f32 * 60.0;
             self.samples.retain(|s| s.0 >= at - keep);
             self.window_start = Instant::now();
             self.window_bytes = 0;
