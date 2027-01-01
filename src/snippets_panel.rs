@@ -84,14 +84,9 @@ impl App {
         };
         let r = panel.show(ui, |ui| {
             ui.horizontal(|ui| {
-                let arrow = if open { "▾" } else { "▸" };
-                let title = RichText::new(format!("{arrow} {}", crate::lang::tr("SNIPPETS")))
-                    .strong()
-                    .color(accent(ui));
-                if ui
-                    .add(egui::Label::new(title).sense(egui::Sense::click()))
-                    .clicked()
-                {
+                let dir = if open { crate::ui::Tri::Down } else { crate::ui::Tri::Right };
+                let title = RichText::new(crate::lang::tr("SNIPPETS")).strong();
+                if crate::ui::triangle_text(ui, dir, title, accent(ui)).clicked() {
                     toggle = true;
                 }
                 if open {
@@ -103,12 +98,13 @@ impl App {
                     });
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let text = if open { "▾ collapse" } else { "▴ expand" };
-                    if ui
-                        .add(
-                            egui::Label::new(RichText::new(crate::lang::tr(text)).weak())
-                                .sense(egui::Sense::click()),
-                        )
+                    let (text, dir) = if open {
+                        ("collapse", crate::ui::Tri::Down)
+                    } else {
+                        ("expand", crate::ui::Tri::Up)
+                    };
+                    let weak = ui.visuals().weak_text_color();
+                    if crate::ui::triangle_text(ui, dir, RichText::new(crate::lang::tr(text)), weak)
                         .clicked()
                     {
                         toggle = true;
@@ -194,7 +190,7 @@ impl App {
                                     });
                                 };
                                 for g in groups {
-                                    ui.label(RichText::new(format!("▸ {g}")).strong().color(accent(ui)));
+                                    ui.label(RichText::new(format!("> {g}")).strong().color(accent(ui)));
                                     for r in &list {
                                         if let Some((gg, n)) = r.snippet.name.split_once('/')
                                             && gg == g
