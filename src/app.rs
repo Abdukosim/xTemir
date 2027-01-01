@@ -6085,9 +6085,6 @@ impl eframe::App for App {
         let rdp_full = crate::frames::take_full();
         if !rdp_full && self.status_bar_wanted() {
             egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &mut actions));
-            if self.snippets_panel_wanted() {
-                self.snippets_panel(ui, &mut actions);
-            }
         }
         let right = self.settings.manager_right;
         let side_panel = |id: &str| {
@@ -6114,6 +6111,10 @@ impl eframe::App for App {
                 .resizable(false)
                 .frame(egui::Frame::new().fill(ui.visuals().faint_bg_color))
                 .show(ui, |ui| self.rail(ui, &mut actions));
+        }
+        // After the sessions list: it lies under the terminal only.
+        if !rdp_full && self.status_bar_wanted() && self.snippets_panel_wanted() {
+            self.snippets_panel(ui, &mut actions);
         }
         if !self.tabs.is_empty() && !rdp_full {
             let side = self.settings.tab_bar;

@@ -897,7 +897,7 @@ impl Default for Settings {
             gateways: Vec::new(),
             snippets: Vec::new(),
             snippets_open: false,
-            snippets_height: 230.0,
+            snippets_height: 206.0,
             plugins_enabled: Vec::new(),
             sessions_enabled: true,
             local_shell: String::new(),
