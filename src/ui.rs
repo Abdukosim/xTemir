@@ -93,3 +93,50 @@ pub fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
         .shadow(v.window_shadow)
         .inner_margin(Margin::same(18))
 }
+
+/// Where a drawn triangle points.
+#[derive(Clone, Copy)]
+pub enum Tri {
+    Up,
+    Down,
+    Right,
+}
+
+/// A small triangle drawn as a shape (no font glyph: some fonts lack them).
+pub fn triangle(ui: &mut egui::Ui, dir: Tri, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+    let c = rect.center();
+    let h = 4.0;
+    let points = match dir {
+        Tri::Up => vec![c + egui::vec2(-h, 2.5), c + egui::vec2(h, 2.5), c + egui::vec2(0.0, -3.0)],
+        Tri::Down => vec![c + egui::vec2(-h, -2.5), c + egui::vec2(h, -2.5), c + egui::vec2(0.0, 3.0)],
+        Tri::Right => vec![c + egui::vec2(-2.5, -h), c + egui::vec2(-2.5, h), c + egui::vec2(3.0, 0.0)],
+    };
+    ui.painter().add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+}
+
+/// A clickable line: a drawn triangle and a text.
+pub fn triangle_text(ui: &mut egui::Ui, dir: Tri, text: egui::RichText, color: Color32) -> egui::Response {
+    let inner = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
+        triangle(ui, dir, color);
+        ui.label(text.color(color));
+    });
+    ui.interact(
+        inner.response.rect,
+        inner.response.id.with("click"),
+        egui::Sense::click(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Runs `add` in a child of `ui` that keeps to `rect` (contents are clipped to it).
+pub fn in_rect(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui)) {
+    let builder = egui::UiBuilder::new()
+        .max_rect(rect)
+        .layout(egui::Layout::top_down(egui::Align::Min));
+    ui.scope_builder(builder, |ui| {
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+        add(ui);
+    });
+}

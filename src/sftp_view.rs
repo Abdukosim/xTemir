@@ -2830,9 +2830,18 @@ impl SftpView {
                 event = Some(ViewEvent::Terminal);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = format!("⇅ {}", crate::lang::tr("Transfers & Queue"));
-                if ui
-                    .selectable_label(self.queue_panel, label)
+                let color = if self.queue_panel {
+                    crate::menu::accent()
+                } else {
+                    ui.visuals().text_color()
+                };
+                let dir = if self.queue_panel {
+                    crate::ui::Tri::Down
+                } else {
+                    crate::ui::Tri::Up
+                };
+                let text = egui::RichText::new(crate::lang::tr("Transfers & Queue"));
+                if crate::ui::triangle_text(ui, dir, text, color)
                     .on_hover_text(crate::lang::tr("Show or hide the Transfers & Queue panel"))
                     .clicked()
                 {
@@ -3512,11 +3521,18 @@ impl SftpView {
             let middle = 52.0;
             let width = ((ui.available_width() - middle - 2.0 * gap) / 2.0).max(100.0);
             let height = ui.available_height();
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui(egui::vec2(width, height), |ui| {
+            let area = ui.available_rect_before_wrap();
+            let cell = |x: f32, w: f32| {
+                egui::Rect::from_min_size(egui::pos2(x, area.top()), egui::vec2(w, height))
+            };
+            let left = cell(area.left(), width);
+            let mid = cell(left.right() + gap, middle);
+            let right = cell(mid.right() + gap, width);
+            {
+                crate::ui::in_rect(ui, left, |ui| {
                     self.show_pane(ui, Side::Local, &mut commands);
                 });
-                ui.allocate_ui(egui::vec2(middle, height), |ui| {
+                crate::ui::in_rect(ui, mid, |ui| {
                     ui.set_width(middle);
                     ui.vertical_centered(|ui| {
                         ui.add_space((height / 2.0 - 50.0).max(0.0));
@@ -3537,10 +3553,10 @@ impl SftpView {
                         }
                     });
                 });
-                ui.allocate_ui(egui::vec2(width, height), |ui| {
+                crate::ui::in_rect(ui, right, |ui| {
                     self.show_pane(ui, Side::Remote, &mut commands);
                 });
-            });
+            }
         });
         if let Some(side) = arrow
             && self.prompt.is_none()
@@ -4700,7 +4716,7 @@ fn queue_panel(
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .button("✕")
+                .button("×")
                 .on_hover_text(crate::lang::tr("Hide the panel"))
                 .clicked()
             {
@@ -4763,9 +4779,16 @@ fn queue_panel(
     let height = ui.available_height().max(90.0);
     let gap = ui.spacing().item_spacing.x;
     let free = width - 3.0 * gap;
-    ui.horizontal_top(|ui| {
+    let area = ui.available_rect_before_wrap();
+    let cell = |x: f32, w: f32| {
+        egui::Rect::from_min_size(egui::pos2(x, area.top()), egui::vec2(w, height))
+    };
+    let c1 = cell(area.left(), free * 0.42);
+    let c2 = cell(c1.right() + gap, free * 0.32);
+    let c3 = cell(c2.right() + gap, free * 0.26);
+    {
         // The files of the chosen tab.
-        ui.allocate_ui(egui::vec2(free * 0.42, height), |ui| {
+        crate::ui::in_rect(ui, c1, |ui| {
             ui.set_width(free * 0.42);
             let list = &lists[(*tab as usize).min(3)];
             egui::ScrollArea::vertical()
@@ -4804,11 +4827,11 @@ fn queue_panel(
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
-                                                    if ui.small_button("✕").on_hover_text(crate::lang::tr("Cancel")).clicked() {
+                                                    if ui.small_button("×").on_hover_text(crate::lang::tr("Cancel")).clicked() {
                                                         cmd = Some(TransferCmd::Cancel);
                                                     }
                                                     let paused = t.is_some_and(|t| t.paused);
-                                                    if ui.small_button(if paused { "▶" } else { "⏸" }).clicked() {
+                                                    if ui.small_button(if paused { ">" } else { "||" }).clicked() {
                                                         cmd = Some(TransferCmd::Pause);
                                                     }
                                                 },
@@ -4867,7 +4890,7 @@ fn queue_panel(
                                         };
                                         ui.add(
                                             egui::Label::new(format!(
-                                                "✔ {} · {} · {what}",
+                                                "{} · {} · {what}",
                                                 row.name,
                                                 row.size.map(size_text).unwrap_or_default()
                                             ))
@@ -4878,7 +4901,7 @@ fn queue_panel(
                                         ui.horizontal(|ui| {
                                             ui.add(
                                                 egui::Label::new(
-                                                    egui::RichText::new(format!("✖ {}", row.name)).color(RED),
+                                                    egui::RichText::new(format!("× {}", row.name)).color(RED),
                                                 )
                                                 .truncate(),
                                             );
@@ -4910,7 +4933,7 @@ fn queue_panel(
         });
 
         // The speed graph.
-        ui.allocate_ui(egui::vec2(free * 0.32, height), |ui| {
+        crate::ui::in_rect(ui, c2, |ui| {
             ui.set_width(free * 0.32);
             ui.label(
                 egui::RichText::new(crate::lang::tr("Visual Progress & Speed Control"))
@@ -4935,7 +4958,7 @@ fn queue_panel(
         });
 
         // The ring with the progress, and the limit switch.
-        ui.allocate_ui(egui::vec2(free * 0.26, height), |ui| {
+        crate::ui::in_rect(ui, c3, |ui| {
             ui.set_width(free * 0.26);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -5008,7 +5031,7 @@ fn queue_panel(
                 });
             });
         });
-    });
+    }
     cmd
 }
 
