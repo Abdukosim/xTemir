@@ -594,6 +594,10 @@ pub struct SftpView {
     /// The window with the history of every file.
     show_log: bool,
     log_filter: u8,
+    /// The log window: text to search, every server, one line per transfer.
+    log_search: String,
+    log_all: bool,
+    log_grouped: bool,
     /// Files that ended, not written to disk yet.
     log_pending: Vec<crate::files::queue::Entry>,
     /// What is on disk, read when the window opens.
@@ -1115,6 +1119,9 @@ impl SftpView {
             show_history: false,
             show_log: false,
             log_filter: 0,
+            log_search: String::new(),
+            log_all: false,
+            log_grouped: false,
             log_pending: Vec::new(),
             log_view: Vec::new(),
             file_started: None,
@@ -1382,37 +1389,61 @@ impl SftpView {
                 .log_path()
                 .map(|p| crate::files::queue::Log::load(&p).entries)
                 .unwrap_or_default();
-            let host = self.audit_host.clone();
-            self.log_view.retain(|e| e.host == host);
         }
     }
 
-    /// The history of every file moved with this server: what went, what was
-    /// left alone, what did not get through and why. It stays after closing.
+    /// The transfer log: every file moved, what went, what was left alone,
+    /// what did not get through and why. Search, filter, one line per
+    /// transfer, CSV export. It stays on disk after closing.
     fn show_log_window(&mut self, ctx: &egui::Context) {
         if !self.show_log {
             return;
         }
         let mut open = true;
         let mut clear = false;
+        let mut export = false;
         let mut filter = self.log_filter;
+        let (mut all, mut grouped) = (self.log_all, self.log_grouped);
+        let mut search = std::mem::take(&mut self.log_search);
+        let host = self.audit_host.clone();
+        let needle = search.trim().to_lowercase();
         let rows: Vec<&crate::files::queue::Entry> = self
             .log_view
             .iter()
             .chain(self.log_pending.iter())
+            .filter(|e| all || e.host == host)
             .filter(|e| match filter {
                 1 => e.state == "done",
                 2 => matches!(e.state.as_str(), "kept" | "skipped"),
                 3 => matches!(e.state.as_str(), "failed" | "interrupted"),
                 _ => true,
             })
+            .filter(|e| {
+                needle.is_empty()
+                    || e.name().to_lowercase().contains(&needle)
+                    || e.host.to_lowercase().contains(&needle)
+                    || e.reason.to_lowercase().contains(&needle)
+                    || e.top.to_lowercase().contains(&needle)
+            })
             .collect();
-        egui::Window::new(crate::lang::tr("Transfer history"))
+        let groups = if grouped {
+            crate::files::queue::group_entries(&rows)
+        } else {
+            Vec::new()
+        };
+        egui::Window::new(crate::lang::tr("Transfer log"))
             .open(&mut open)
-            .default_size([780.0, 420.0])
+            .default_size([860.0, 460.0])
             .resizable(true)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    search_box(
+                        ui,
+                        &mut search,
+                        &crate::lang::tr("Search the log…"),
+                        egui::Id::unique("sftp log search"),
+                        220.0,
+                    );
                     for (i, name) in ["All", "Moved", "Left alone", "Not moved"]
                         .iter()
                         .enumerate()
@@ -1424,23 +1455,96 @@ impl SftpView {
                             filter = i as u8;
                         }
                     }
+                });
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(!grouped, crate::lang::tr("Files"))
+                        .clicked()
+                    {
+                        grouped = false;
+                    }
+                    if ui
+                        .selectable_label(grouped, crate::lang::tr("Transfers"))
+                        .clicked()
+                    {
+                        grouped = true;
+                    }
+                    ui.separator();
+                    if ui
+                        .selectable_label(!all, crate::lang::tr("This server"))
+                        .clicked()
+                    {
+                        all = false;
+                    }
+                    if ui
+                        .selectable_label(all, crate::lang::tr("All servers"))
+                        .clicked()
+                    {
+                        all = true;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button(crate::lang::tr("Clear")).clicked() {
                             clear = true;
                         }
-                        ui.weak(format!("{} {}", rows.len(), crate::lang::tr("files")));
+                        if ui
+                            .add_enabled(!rows.is_empty(), egui::Button::new(crate::lang::tr("Export CSV…")))
+                            .clicked()
+                        {
+                            export = true;
+                        }
+                        ui.weak(format!(
+                            "{} {}",
+                            if grouped { groups.len() } else { rows.len() },
+                            crate::lang::tr(if grouped { "transfers" } else { "files" })
+                        ));
                     });
                 });
                 ui.separator();
                 egui::ScrollArea::both()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        if grouped {
+                            egui::Grid::new("transfer log groups")
+                                .num_columns(7)
+                                .striped(true)
+                                .spacing([14.0, 4.0])
+                                .show(ui, |ui| {
+                                    for h in ["Time", "Server", "", "Item", "Files", "Size", "Result"] {
+                                        ui.label(egui::RichText::new(crate::lang::tr(h)).strong().weak());
+                                    }
+                                    ui.end_row();
+                                    for g in groups.iter().rev() {
+                                        let color = match g.result() {
+                                            "OK" => GREEN,
+                                            "Cut off" => ORANGE,
+                                            _ => RED,
+                                        };
+                                        ui.weak(&g.when);
+                                        ui.weak(&g.host);
+                                        ui.label(if g.upload { "▲" } else { "▼" });
+                                        ui.label(&g.name);
+                                        ui.label(if g.folder {
+                                            g.files.to_string()
+                                        } else {
+                                            String::new()
+                                        });
+                                        ui.label(size_text(g.size));
+                                        let mut text = crate::lang::tr(g.result());
+                                        if g.failed > 0 {
+                                            text += &format!(" ({})", g.failed);
+                                        }
+                                        ui.colored_label(color, text);
+                                        ui.end_row();
+                                    }
+                                });
+                            return;
+                        }
                         egui::Grid::new("transfer history grid")
-                            .num_columns(6)
+                            .num_columns(7)
                             .striped(true)
                             .spacing([14.0, 4.0])
                             .show(ui, |ui| {
-                                for h in ["Time", "", "File", "Size", "Result", "Took"] {
+                                for h in ["Time", "Server", "", "File", "Size", "Result", "Took"] {
                                     ui.label(
                                         egui::RichText::new(crate::lang::tr(h)).strong().weak(),
                                     );
@@ -1455,6 +1559,7 @@ impl SftpView {
                                         _ => ("Not moved", RED),
                                     };
                                     ui.weak(&e.when);
+                                    ui.weak(&e.host);
                                     ui.label(if e.upload { "▲" } else { "▼" });
                                     ui.label(e.name()).on_hover_text(format!(
                                         "{}\n{}",
@@ -1478,12 +1583,36 @@ impl SftpView {
                             });
                     });
             });
+        if export {
+            let csv = crate::files::queue::to_csv(&rows);
+            if let Some(file) = rfd::FileDialog::new()
+                .set_title("Save the transfer log")
+                .set_file_name("transfer-log.csv")
+                .save_file()
+                && let Err(e) = std::fs::write(&file, csv)
+            {
+                self.fail(format!("cannot save the log: {e}"));
+            }
+        }
         self.log_filter = filter;
+        self.log_search = search;
+        self.log_all = all;
+        self.log_grouped = grouped;
         if clear {
+            let everything = self.log_all;
             self.log_pending.clear();
-            self.log_view.clear();
+            let host = self.audit_host.clone();
+            if everything {
+                self.log_view.clear();
+            } else {
+                self.log_view.retain(|e| e.host != host);
+            }
             if let Some(path) = self.log_path() {
-                crate::files::queue::Log::clear(&path, &self.audit_host);
+                if everything {
+                    crate::files::queue::Log::clear_all(&path);
+                } else {
+                    crate::files::queue::Log::clear(&path, &host);
+                }
             }
         }
         if !open {
@@ -1974,8 +2103,13 @@ impl SftpView {
                             .file_started
                             .take()
                             .map_or_else(Default::default, |s| s.elapsed());
-                        let entry =
+                        let mut entry =
                             crate::files::queue::Entry::new(&self.audit_host, &job, &outcome, 0, took);
+                        entry.batch.clone_from(&t.started_full);
+                        if let Some((top, inside)) = t.top_of(&job) {
+                            entry.top = top;
+                            entry.folder = inside;
+                        }
                         self.log_pending.push(entry);
                     }
                     if let Some((job, state, done)) = t.event(event) {
@@ -2871,7 +3005,7 @@ impl SftpView {
                 for (key, label, command) in [
                     ("Upload", "Upload", FilesMenu::Upload),
                     ("Download", "Download", FilesMenu::Download),
-                    ("Refresh", "Transfers history", FilesMenu::Transfers),
+                    ("Refresh", "Transfer log", FilesMenu::Transfers),
                     ("Reconnect", "Resume interrupted", FilesMenu::ResumeAll),
                     (
                         "Connection Log",
