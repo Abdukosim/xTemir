@@ -3331,8 +3331,8 @@ impl SftpView {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs(20));
         }
-        if self.queue_panel && self.transfer.is_some() {
-            // The Transfers & Queue panel shows it.
+        if self.transfer.is_some() {
+            // The Transfers & Queue panel shows it; hidden, the transfer goes on unseen.
         } else if let Some(t) = &self.transfer {
             cmd = if t.is_running() {
                 transfer_panel(ui, t)
@@ -4725,14 +4725,17 @@ fn queue_panel(
             let mut mb = if limit_kbps > 0 { limit_kbps } else { last_limit } as f64 / 1024.0;
             if ui
                 .add(
-                    egui::Slider::new(&mut mb, 0.1..=100.0)
+                    egui::Slider::new(&mut mb, 0.01..=100.0)
                         .logarithmic(true)
                         .max_decimals(1)
                         .suffix(" MB/s"),
                 )
                 .changed()
             {
-                cmd = Some(TransferCmd::Limit(((mb * 1024.0) as u32).max(1)));
+                let kbps = ((mb * 1024.0) as u32).max(1);
+                if kbps != limit_kbps {
+                    cmd = Some(TransferCmd::Limit(kbps));
+                }
             }
             ui.weak(crate::lang::tr("Max Speed"));
             ui.weak(crate::lang::tr("or"));
@@ -4831,19 +4834,35 @@ fn queue_panel(
                                                         cmd = Some(TransferCmd::Cancel);
                                                     }
                                                     let paused = t.is_some_and(|t| t.paused);
-                                                    if ui.small_button(if paused { ">" } else { "||" }).clicked() {
+                                                    if ui
+                                                        .small_button(crate::lang::tr(if paused { "Resume" } else { "Pause" }))
+                                                        .clicked()
+                                                    {
                                                         cmd = Some(TransferCmd::Pause);
+                                                    }
+                                                    if !row.folder
+                                                        && ui
+                                                            .small_button(crate::lang::tr("Skip"))
+                                                            .on_hover_text(crate::lang::tr(
+                                                                "Leave this file for now and go on with the next one; it can be resumed later",
+                                                            ))
+                                                            .clicked()
+                                                    {
+                                                        cmd = Some(TransferCmd::SkipFile);
                                                     }
                                                 },
                                             );
                                         });
                                         big_bar(ui, fraction, 8.0, true);
                                         ui.horizontal(|ui| {
-                                            let total = row.size.unwrap_or(0);
+                                            let (have, total) = match t {
+                                                Some(t) if row.folder => (t.done_bytes(), t.total_bytes()),
+                                                _ => (row.done, row.size.unwrap_or(0)),
+                                            };
                                             ui.weak(
                                                 egui::RichText::new(format!(
                                                     "{} / {} ({:.0}%)",
-                                                    size_text(row.done),
+                                                    size_text(have),
                                                     size_text(total),
                                                     fraction * 100.0
                                                 ))
@@ -4857,13 +4876,12 @@ fn queue_panel(
                                                             .eta()
                                                             .map(|s| format!(" · ETA {}", duration_text(s)))
                                                             .unwrap_or_default();
-                                                        ui.weak(
-                                                            egui::RichText::new(format!(
-                                                                "{}/s{eta}",
-                                                                size_text(t.speed as u64)
-                                                            ))
-                                                            .small(),
-                                                        );
+                                                        let text = if t.paused {
+                                                            crate::lang::tr("Paused")
+                                                        } else {
+                                                            format!("{}/s{eta}", size_text(t.speed as u64))
+                                                        };
+                                                        ui.weak(egui::RichText::new(text).small());
                                                     },
                                                 );
                                             }
@@ -5012,14 +5030,17 @@ fn queue_panel(
                     if ui
                         .add(
                             egui::DragValue::new(&mut mb)
-                                .range(0.1..=10_000.0)
+                                .range(0.01..=10_000.0)
                                 .speed(0.1)
                                 .max_decimals(1)
                                 .suffix(" MB/s"),
                         )
                         .changed()
                     {
-                        cmd = Some(TransferCmd::Limit(((mb * 1024.0) as u32).max(1)));
+                        let kbps = ((mb * 1024.0) as u32).max(1);
+                if kbps != limit_kbps {
+                    cmd = Some(TransferCmd::Limit(kbps));
+                }
                     }
                     let mut on = limit_kbps > 0;
                     if ui
