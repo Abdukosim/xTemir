@@ -134,6 +134,8 @@ pub struct Transfer {
     pub whole: usize,
     /// Number of files left as they were (identical).
     pub kept: usize,
+    /// The files are over and the other side is looked at.
+    pub checking: bool,
     /// Sizes came from the count; not from the files that start.
     scanned: bool,
 }
@@ -167,6 +169,7 @@ impl Transfer {
             started_full: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             whole: 0,
             kept: 0,
+            checking: false,
             scanned: false,
         }
     }
@@ -429,6 +432,46 @@ impl Transfer {
         }
     }
 
+    /// A file that was told to be done is missing on the other side, or not
+    /// whole.
+    pub fn not_whole(&mut self, job: &Job, why: &str) {
+        let Some((row, inside)) = self.row_of(job) else {
+            return;
+        };
+        self.whole = self.whole.saturating_sub(1);
+        if !inside {
+            self.rows[row].state = State::Failed;
+            self.rows[row].error = why.to_string();
+            return;
+        }
+        let mut child = Row::new(
+            &self.inner_name(row, job),
+            job.local.clone(),
+            job.remote.clone(),
+            false,
+            Some(job.size),
+        );
+        child.child = true;
+        child.state = State::Failed;
+        child.error = why.to_string();
+        self.rows.insert(row + 1, child);
+        let r = &mut self.rows[row];
+        r.files_done = r.files_done.saturating_sub(1);
+        if r.state != State::Running {
+            let took = r.took;
+            self.close_folder(row);
+            self.rows[row].took = took;
+        }
+    }
+
+    /// Number of files that did not get through.
+    pub fn missed(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|r| !r.folder && !matches!(r.state, State::Done | State::Kept))
+            .count()
+    }
+
     /// Bytes so far, of all files.
     pub fn done_bytes(&self) -> u64 {
         self.finished_bytes + self.current.as_ref().map_or(0, |c| c.done)
@@ -564,6 +607,16 @@ impl Store {
     pub fn forget(&mut self, host: &str, local: &Path, remote: &str) {
         self.entries
             .retain(|e| !(e.host == host && e.local == local && e.remote == remote));
+    }
+
+    /// A folder got through whole: nothing in it is left to resume.
+    pub fn forget_folder(&mut self, host: &str, local: &Path, remote: &str) {
+        let inside = format!("{}/", remote.trim_end_matches('/'));
+        self.entries.retain(|e| {
+            !(e.host == host
+                && e.local.starts_with(local)
+                && (e.remote == remote || e.remote.starts_with(&inside)))
+        });
     }
 
     pub fn of(&self, host: &str) -> Vec<Saved> {
@@ -872,6 +925,43 @@ mod tests {
         assert_eq!(t.rows[3].state, State::Interrupted);
         assert_eq!(t.counts(), (1, 3));
         assert_eq!(t.errors(), 1, "the folder is not counted, its file is");
+    }
+
+    #[test]
+    fn a_folder_with_a_file_that_is_not_there_is_not_done() {
+        let row = Row::new("web", "/l/web".into(), "/r/web".into(), true, None);
+        let mut t = Transfer::new(true, String::new(), String::new(), String::new(), vec![row]);
+        for name in ["a", "b"] {
+            let job = job(&format!("/l/web/{name}"), &format!("/r/web/{name}"), 5);
+            t.event(FileEvent::Start(job.clone(), 0));
+            t.event(FileEvent::End(job, Outcome::Done));
+        }
+        t.not_whole(&job("/l/web/b", "/r/web/b", 5), "gone");
+        t.finish(false);
+        assert_eq!(t.rows[0].state, State::Failed);
+        assert_eq!((t.rows[0].files_done, t.whole, t.missed()), (1, 1, 1));
+        assert_eq!((t.rows[1].name.as_str(), t.rows[1].error.as_str()), ("web/b", "gone"));
+    }
+
+    #[test]
+    fn a_folder_that_got_through_leaves_nothing_to_resume() {
+        let saved = |local: &str, remote: &str| Saved {
+            host: "h".into(),
+            upload: true,
+            local: local.into(),
+            remote: remote.into(),
+            folder: false,
+            size: 1,
+            done: 0,
+            when: String::new(),
+            reason: String::new(),
+        };
+        let mut store = Store::default();
+        store.add(saved("/l/web", "/r/web"));
+        store.add(saved("/l/web/a", "/r/web/a"));
+        store.add(saved("/l/web2", "/r/web2"));
+        store.forget_folder("h", Path::new("/l/web"), "/r/web");
+        assert_eq!(store.entries, [saved("/l/web2", "/r/web2")]);
     }
 
     #[test]

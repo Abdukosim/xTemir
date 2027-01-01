@@ -21,6 +21,7 @@ use crate::files::protocol::{
     Attributes, Choice, Conflict, Entry, FileEvent, Job, Outcome, Progress, Stop, go_on, join,
     local_stamp, parent, safe_local_name,
 };
+use crate::files::check::{Look, look};
 use crate::files::session::{Answer, Reply, Request, decider};
 
 /// Folders deeper than this are not followed.
@@ -163,6 +164,19 @@ fn run<T: TlsStream>(
     }
     let _ = ftp.c.quit();
     Ok(())
+}
+
+impl<T: TlsStream> Look for Ftp<T> {
+    fn names(&mut self, dir: &str) -> Result<Vec<Entry>> {
+        self.listing(dir)
+    }
+
+    fn size(&mut self, path: &str) -> Result<Option<u64>> {
+        // A line of a listing that cannot be read is no proof that the file
+        // is missing.
+        let found = self.stat(path)?.context("not in the listing")?;
+        Ok(Some(found.size))
+    }
 }
 
 impl<T: TlsStream> Ftp<T> {
@@ -773,9 +787,13 @@ impl<T: TlsStream> Ftp<T> {
             }
         };
         let failed = std::cell::Cell::new(0usize);
+        let whole = std::cell::RefCell::new(Vec::new());
         let mut files = |event: FileEvent| {
             if matches!(event, FileEvent::End(_, Outcome::Failed(_))) {
                 failed.set(failed.get() + 1);
+            }
+            if let FileEvent::End(job, outcome @ (Outcome::Done | Outcome::Kept)) = &event {
+                whole.borrow_mut().push((job.clone(), *outcome == Outcome::Kept));
             }
             send(Reply::File(event));
         };
@@ -834,6 +852,8 @@ impl<T: TlsStream> Ftp<T> {
                 for (path, name) in &items {
                     skipped += self.download_at(path, name, &to, &mut progress, 0)?;
                 }
+                send(Reply::Checking);
+                send(Reply::Checked(look(whole.take(), cancel, self)));
                 send(summary("Downloaded", items.len(), skipped));
             }
             Request::Upload { files, to, rules } => {
@@ -861,6 +881,9 @@ impl<T: TlsStream> Ftp<T> {
                 for (file, target) in &targets {
                     skipped += self.upload_at(file, target, &mut progress, 0)?;
                 }
+                send(Reply::Checking);
+                self.cache.clear();
+                send(Reply::Checked(look(whole.take(), cancel, self)));
                 send(summary("Uploaded", targets.len(), skipped));
             }
             Request::Find {

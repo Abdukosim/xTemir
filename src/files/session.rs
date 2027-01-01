@@ -11,6 +11,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use eframe::egui;
 
 use crate::config::Session;
+use crate::files::check::{Check, Look, look};
 use crate::files::protocol::{self as sftp, Client, Entry, FileEvent, Outcome, Progress};
 pub use crate::files::protocol::{Choice, Conflict};
 use crate::offer::{self, Offer};
@@ -325,6 +326,9 @@ pub enum Reply {
     ),
     /// The answer to `Request::Compare`.
     Compared(Vec<sftp::Diff>),
+    /// All files of a transfer are over; the other side is looked at.
+    Checking,
+    Checked(Check),
     Finished(String),
     Failed(String),
     Disconnected(String),
@@ -369,6 +373,16 @@ fn command(session: &Session, offer: Option<&Offer>, sudo: Option<&str>) -> Resu
 }
 
 type Sftp = Client<ChildStdout, ChildStdin>;
+
+impl Look for Sftp {
+    fn names(&mut self, dir: &str) -> Result<Vec<Entry>> {
+        self.list(dir)
+    }
+
+    fn size(&mut self, path: &str) -> Result<Option<u64>> {
+        Ok(self.stat(path)?.map(|a| a.size))
+    }
+}
 
 impl Connection {
     /// `sudo`: the sudo password and the path of the remote file server (empty:
@@ -580,9 +594,14 @@ fn handle(
     };
     // Files that failed in a transfer, for the closing words.
     let failed = std::cell::Cell::new(0usize);
+    // Files that got through, for the look at the other side.
+    let whole = std::cell::RefCell::new(Vec::new());
     let mut files = |event: FileEvent| {
         if matches!(event, FileEvent::End(_, Outcome::Failed(_))) {
             failed.set(failed.get() + 1);
+        }
+        if let FileEvent::End(job, outcome @ (Outcome::Done | Outcome::Kept)) = &event {
+            whole.borrow_mut().push((job.clone(), *outcome == Outcome::Kept));
         }
         send(Reply::File(event));
     };
@@ -646,6 +665,8 @@ fn handle(
             for (path, name) in &items {
                 skipped += client.download(path, name, &to, &mut progress)?;
             }
+            send(Reply::Checking);
+            send(Reply::Checked(look(whole.take(), cancel, client)));
             send(summary("Downloaded", items.len(), skipped));
         }
         Request::Upload { files, to, rules } => {
@@ -666,6 +687,8 @@ fn handle(
             for (file, target) in &targets {
                 skipped += client.upload(file, target, &mut progress)?;
             }
+            send(Reply::Checking);
+            send(Reply::Checked(look(whole.take(), cancel, client)));
             send(summary("Uploaded", targets.len(), skipped));
         }
         Request::Find {
@@ -689,6 +712,8 @@ fn handle(
                 .collect();
             send(Reply::Total(names));
             let deleted = client.sync(&local, &remote, &ops, &mut progress)?;
+            send(Reply::Checking);
+            send(Reply::Checked(look(whole.take(), cancel, client)));
             let mut text = summary("Synchronised", ops.len() - deleted, 0);
             if deleted > 0
                 && let Reply::Finished(t) = &mut text
