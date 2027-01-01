@@ -666,7 +666,7 @@ impl<T: TlsStream> Ftp<T> {
         send: &dyn Fn(Reply),
     ) -> Result<()> {
         let mut last_report = Instant::now();
-        let mut pacer = crate::transfer::Pacer::new(cancel);
+        let mut pacer = crate::transfer::Pacer::new(cancel, pause);
         let mut report = |name: &str, done: u64, total: u64| {
             pacer.pace(name, done);
             if last_report.elapsed() > Duration::from_millis(100) || done == total {

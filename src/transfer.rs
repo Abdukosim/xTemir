@@ -254,6 +254,7 @@ pub fn set_limit(bytes_per_second: u64) {
 /// being moved, it waits as long as the limit needs.
 pub struct Pacer<'a> {
     cancel: &'a AtomicBool,
+    pause: &'a AtomicBool,
     started: Instant,
     moved: u64,
     limit: u64,
@@ -262,9 +263,10 @@ pub struct Pacer<'a> {
 }
 
 impl<'a> Pacer<'a> {
-    pub fn new(cancel: &'a AtomicBool) -> Self {
+    pub fn new(cancel: &'a AtomicBool, pause: &'a AtomicBool) -> Self {
         Self {
             cancel,
+            pause,
             started: Instant::now(),
             moved: 0,
             limit: 0,
@@ -274,6 +276,14 @@ impl<'a> Pacer<'a> {
     }
 
     pub fn pace(&mut self, name: &str, done: u64) {
+        // Paused: stand still (the time spent does not count against the limit).
+        if self.pause.load(Ordering::Relaxed) {
+            let since = Instant::now();
+            while self.pause.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            self.started += since.elapsed();
+        }
         let delta = if name == self.name && done >= self.done {
             done - self.done
         } else {
@@ -571,7 +581,7 @@ fn handle(
     send: &dyn Fn(Reply),
 ) -> Result<()> {
     let mut last = Instant::now();
-    let mut pacer = Pacer::new(cancel);
+    let mut pacer = Pacer::new(cancel, pause);
     let mut report = |name: &str, done: u64, total: u64| {
         pacer.pace(name, done);
         if last.elapsed() > Duration::from_millis(250) || done == total {

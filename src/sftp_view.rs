@@ -4834,19 +4834,35 @@ fn queue_panel(
                                                         cmd = Some(TransferCmd::Cancel);
                                                     }
                                                     let paused = t.is_some_and(|t| t.paused);
-                                                    if ui.small_button(if paused { ">" } else { "||" }).clicked() {
+                                                    if ui
+                                                        .small_button(crate::lang::tr(if paused { "Resume" } else { "Pause" }))
+                                                        .clicked()
+                                                    {
                                                         cmd = Some(TransferCmd::Pause);
+                                                    }
+                                                    if !row.folder
+                                                        && ui
+                                                            .small_button(crate::lang::tr("Skip"))
+                                                            .on_hover_text(crate::lang::tr(
+                                                                "Leave this file for now and go on with the next one; it can be resumed later",
+                                                            ))
+                                                            .clicked()
+                                                    {
+                                                        cmd = Some(TransferCmd::SkipFile);
                                                     }
                                                 },
                                             );
                                         });
                                         big_bar(ui, fraction, 8.0, true);
                                         ui.horizontal(|ui| {
-                                            let total = row.size.unwrap_or(0);
+                                            let (have, total) = match t {
+                                                Some(t) if row.folder => (t.done_bytes(), t.total_bytes()),
+                                                _ => (row.done, row.size.unwrap_or(0)),
+                                            };
                                             ui.weak(
                                                 egui::RichText::new(format!(
                                                     "{} / {} ({:.0}%)",
-                                                    size_text(row.done),
+                                                    size_text(have),
                                                     size_text(total),
                                                     fraction * 100.0
                                                 ))
@@ -4860,13 +4876,12 @@ fn queue_panel(
                                                             .eta()
                                                             .map(|s| format!(" · ETA {}", duration_text(s)))
                                                             .unwrap_or_default();
-                                                        ui.weak(
-                                                            egui::RichText::new(format!(
-                                                                "{}/s{eta}",
-                                                                size_text(t.speed as u64)
-                                                            ))
-                                                            .small(),
-                                                        );
+                                                        let text = if t.paused {
+                                                            crate::lang::tr("Paused")
+                                                        } else {
+                                                            format!("{}/s{eta}", size_text(t.speed as u64))
+                                                        };
+                                                        ui.weak(egui::RichText::new(text).small());
                                                     },
                                                 );
                                             }
