@@ -375,6 +375,37 @@ pub fn args(session: &Session) -> Result<Vec<String>> {
     Ok(args)
 }
 
+/// `ssh` without a terminal and with `sh` reading commands from its input at
+/// the other end. `envs` hands over the saved login; without it only keys and
+/// the agent are tried, so that nothing asks on a terminal that is not there.
+pub fn sh_command(session: &Session, envs: Vec<(String, String)>) -> Result<std::process::Command> {
+    let mut args = args(session)?;
+    let host = args.pop().unwrap_or_default();
+    args.pop(); // "--"
+    args.retain(|a| a != "-t" && a != "-tt");
+    for option in [
+        "ClearAllForwardings=yes",
+        "ForwardX11=no",
+        "ConnectTimeout=15",
+        "ServerAliveInterval=15",
+        "ServerAliveCountMax=3",
+    ] {
+        args.extend(["-o".into(), option.into()]);
+    }
+    if envs.is_empty() {
+        args.extend(["-o".into(), "BatchMode=yes".into()]);
+    }
+    args.extend(["-T".into(), "--".into(), host, "sh".into(), "-s".into()]);
+    let mut command = std::process::Command::new("ssh");
+    command.args(&args).envs(envs);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    Ok(command)
+}
+
 /// The cipher choices of a session: (key, label, OpenSSH `Ciphers` list).
 pub const CIPHERS: &[(&str, &str, &str)] = &[
     ("", "Auto", ""),

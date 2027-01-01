@@ -5,7 +5,7 @@
 use eframe::egui;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -607,47 +607,21 @@ impl Collector {
         virtual_disks: bool,
         ctx: egui::Context,
     ) {
-        let mut args = match crate::ssh::args(session) {
-            Ok(a) => a,
+        let labels: Vec<String> = custom.iter().map(|c| c.0.clone()).collect();
+        let cmds: Vec<String> = custom.iter().map(|c| c.1.clone()).collect();
+        let text = script(interval, &cmds, virtual_disks, &session.os_type);
+
+        let mut command = match crate::ssh::sh_command(session, envs) {
+            Ok(c) => c,
             Err(e) => {
                 lock(&self.shared).error = Some(format!("{e:#}"));
                 return;
             }
         };
-        let host = args.pop().unwrap_or_default();
-        args.pop(); // "--"
-        let batch = envs.is_empty();
-        args.retain(|a| a != "-t" && a != "-tt");
-        for option in [
-            "ClearAllForwardings=yes",
-            "ForwardX11=no",
-            "ConnectTimeout=15",
-            "ServerAliveInterval=15",
-            "ServerAliveCountMax=3",
-        ] {
-            args.extend(["-o".into(), option.into()]);
-        }
-        if batch {
-            // No saved password to hand over: keys and the agent only.
-            args.extend(["-o".into(), "BatchMode=yes".into()]);
-        }
-        args.extend(["-T".into(), "--".into(), host, "sh".into(), "-s".into()]);
-        let labels: Vec<String> = custom.iter().map(|c| c.0.clone()).collect();
-        let cmds: Vec<String> = custom.iter().map(|c| c.1.clone()).collect();
-        let text = script(interval, &cmds, virtual_disks, &session.os_type);
-
-        let mut command = Command::new("ssh");
         command
-            .args(&args)
-            .envs(envs)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
         let mut child = match command.spawn() {
             Ok(c) => c,
             Err(e) => {
@@ -741,6 +715,7 @@ impl Collector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn block(cpu: &str, rx: u64, up: &str) -> Vec<String> {
         [

@@ -413,6 +413,10 @@ impl Default for HubSettings {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionsLook {
+    /// How the hosts are listed: 0 tree of groups, 1 compact list, 2 table.
+    pub view: u8,
+    /// The title, the search box and the two buttons at the top of the panel.
+    pub show_top: bool,
     /// 0 compact, 1 normal, 2 roomy.
     pub density: u8,
     /// The row of tag filter chips.
@@ -427,7 +431,8 @@ pub struct SessionsLook {
     pub tag_after: bool,
     /// The number of hosts at the right of a group header.
     pub show_counts: bool,
-    /// 0 name A-Z, 1 name Z-A, 2 by host address.
+    /// 0 name A-Z, 1 name Z-A, 2 by host address, 3 last connected,
+    /// 4 PROD first, 5 as saved, 6 by group.
     pub sort: u8,
     /// 0 connect, 1 open SFTP, 2 properties.
     pub dblclick: u8,
@@ -513,6 +518,8 @@ pub struct SessionsLook {
 impl Default for SessionsLook {
     fn default() -> Self {
         Self {
+            view: 0,
+            show_top: true,
             density: 1,
             tag_row: true,
             show_address: true,

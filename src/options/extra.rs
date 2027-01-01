@@ -2,7 +2,7 @@
 
 use eframe::egui;
 
-use super::widgets::{helper, row, seg, seg_group, slider, switch};
+use super::widgets::{accent, helper, row, seg, seg_group, slider, switch};
 use super::{options_card, page_title};
 use crate::app::App;
 use crate::settings::{AlgoPref, TagDef, TagRule};
@@ -400,6 +400,37 @@ impl App {
         page_title(ui, &crate::lang::tr("Sessions panel"));
         let before = self.settings.clone();
         let tr = crate::lang::tr;
+        options_card(ui, "View", |ui| {
+            let look = &mut self.settings.sessions_look;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+                for (n, name) in crate::sessions::VIEWS.into_iter().enumerate() {
+                    view_tile(ui, &mut look.view, n as u8, &tr(name));
+                }
+            });
+            helper(
+                ui,
+                tr("Also in the right-click menu of the empty space of the panel."),
+            );
+            switch(
+                ui,
+                &mut look.show_top,
+                tr("Title, search and buttons at the top"),
+            );
+            ui.add_enabled_ui(look.show_top, |ui| {
+                switch(
+                    ui,
+                    &mut look.show_total,
+                    tr("Number of hosts next to the title"),
+                );
+                switch(ui, &mut look.show_search, tr("Search bar"));
+                switch(
+                    ui,
+                    &mut look.show_quick,
+                    tr("+ Session and + Group buttons"),
+                );
+            });
+        });
         options_card(ui, "Layout", |ui| {
             let look = &mut self.settings.sessions_look;
             row(ui, &tr("Panel position"), |ui| {
@@ -442,17 +473,6 @@ impl App {
                     }
                 });
             });
-            switch(
-                ui,
-                &mut look.show_total,
-                tr("Number of hosts next to the title"),
-            );
-            switch(ui, &mut look.show_search, tr("Search bar"));
-            switch(
-                ui,
-                &mut look.show_quick,
-                tr("+ Session and + Group buttons"),
-            );
         });
         options_card(ui, "Rows", |ui| {
             let look = &mut self.settings.sessions_look;
@@ -699,6 +719,7 @@ impl App {
                     "Last connected",
                     "PROD first",
                     "As saved",
+                    "Group",
                 ]
                 .into_iter()
                 .enumerate()
@@ -836,6 +857,83 @@ impl App {
             }
         };
         self.dialog = Some(crate::dialogs::Dialog::Message(message));
+    }
+}
+
+/// One view of the Sessions panel as a small picture with its name.
+fn view_tile(ui: &mut egui::Ui, current: &mut u8, value: u8, name: &str) {
+    use egui::{Align2, FontId, Stroke, StrokeKind, pos2, vec2};
+    let on = *current == value;
+    let (rect, r) = ui.allocate_exact_size(vec2(148.0, 104.0), egui::Sense::click());
+    let v = ui.visuals();
+    let acc = accent(ui);
+    let weak = v.weak_text_color();
+    let edge = if on || r.hovered() {
+        acc
+    } else {
+        v.widgets.noninteractive.bg_stroke.color
+    };
+    let p = ui.painter();
+    p.rect(
+        rect,
+        8.0,
+        v.extreme_bg_color,
+        Stroke::new(if on { 2.0 } else { 1.0 }, edge),
+        StrokeKind::Inside,
+    );
+    let bar = |x: f32, y: f32, w: f32, color: egui::Color32| {
+        let min = rect.min + vec2(x, y);
+        p.rect_filled(egui::Rect::from_min_size(min, vec2(w, 4.0)), 2.0, color);
+    };
+    let dot = |x: f32, y: f32| {
+        p.circle_filled(rect.min + vec2(x, y + 2.0), 2.0, weak);
+    };
+    let soft = weak.gamma_multiply(0.5);
+    match value {
+        0 => {
+            // Two groups with their hosts below.
+            for (y, hosts) in [(12.0, 2), (48.0, 1)] {
+                bar(12.0, y, 56.0, acc);
+                for h in 0..hosts {
+                    let y = y + 12.0 * (h as f32 + 1.0);
+                    dot(26.0, y);
+                    bar(33.0, y, 64.0, weak);
+                }
+            }
+        }
+        1 => {
+            for (n, w) in [60.0, 78.0, 52.0, 70.0, 62.0, 46.0].into_iter().enumerate() {
+                let y = 12.0 + n as f32 * 10.0;
+                dot(14.0, y);
+                bar(21.0, y, w, weak);
+            }
+        }
+        _ => {
+            for (x, w) in [(12.0, 40.0), (66.0, 32.0), (110.0, 24.0)] {
+                bar(x, 12.0, w, acc);
+            }
+            let y = rect.top() + 21.0;
+            p.line_segment(
+                [pos2(rect.left() + 10.0, y), pos2(rect.right() - 10.0, y)],
+                Stroke::new(1.0, soft),
+            );
+            for n in 0..4 {
+                let y = 27.0 + n as f32 * 11.0;
+                bar(12.0, y, 44.0, weak);
+                bar(66.0, y, 36.0, soft);
+                bar(110.0, y, 24.0, soft);
+            }
+        }
+    }
+    p.text(
+        pos2(rect.center().x, rect.bottom() - 14.0),
+        Align2::CENTER_CENTER,
+        name,
+        FontId::proportional(12.5),
+        if on { acc } else { v.text_color() },
+    );
+    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        *current = value;
     }
 }
 

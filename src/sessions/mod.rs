@@ -110,6 +110,56 @@ fn draw_tags_right(
     if total == 0.0 { right } else { left }
 }
 
+/// The address of a host in the chosen form (`SessionsLook::ip_format`).
+fn shown_address(session: &crate::config::Session, format: u8) -> String {
+    match format {
+        0 => session.host.clone(),
+        1 if !session.user.is_empty() => format!("{}@{}", session.user, session.host),
+        1 => session.host.clone(),
+        _ if !session.user.is_empty() => {
+            format!("{}@{}:{}", session.user, session.host, session.port)
+        }
+        _ => format!("{}:{}", session.host, session.port),
+    }
+}
+
+/// The names of the views of the panel, by `SessionsLook::view`.
+pub const VIEWS: [&str; 3] = ["Tree", "Compact list", "Table"];
+
+/// Text on one line, cut with "…" at `width`.
+fn cut_text(
+    painter: &egui::Painter,
+    text: String,
+    font: egui::FontId,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    painter.layout_job(job)
+}
+
+/// The columns of the table (name, address and, in a wide panel, group) in a
+/// row: from the status dot to the ⋮ button.
+fn table_columns(row: egui::Rect) -> Vec<(f32, f32)> {
+    let (left, right) = (row.left() + 22.0, row.right() - 20.0);
+    let width = (right - left).max(0.0);
+    let parts: &[f32] = if width >= 250.0 {
+        &[0.44, 0.32, 0.24]
+    } else {
+        &[0.58, 0.42]
+    };
+    let mut x = left;
+    parts
+        .iter()
+        .map(|p| {
+            let from = x;
+            x += width * p;
+            (from, x - 6.0)
+        })
+        .collect()
+}
+
 /// A small label such as `RDP` or `SSH` in a thin frame, at `x`; returns the
 /// next free x.
 fn draw_badge(
@@ -226,7 +276,9 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                self.manager_title(ui, actions);
+                if self.settings.sessions_look.show_top {
+                    self.manager_title(ui, actions);
+                }
                 self.manager(ui, actions);
             });
         side_panel("sessions handle")
@@ -414,6 +466,13 @@ impl App {
         // The filter and the two buttons share one look: same height and
         // corners.
         self.sessions_theme.refresh(ui.ctx());
+        let show_top = self.settings.sessions_look.show_top;
+        if !show_top {
+            // Nobody could see or clear a filter whose controls are hidden.
+            self.filter.clear();
+            self.proto_filter = None;
+            self.fav_only = false;
+        }
         let th = self.sessions_theme.theme.clone();
         let height: f32 =
             th.controls.heights[usize::from(self.settings.sessions_look.controls_size.min(2))];
@@ -447,12 +506,18 @@ impl App {
                     visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.25);
                 visuals.extreme_bg_color = visuals.extreme_bg_color.gamma_multiply(0.9);
             }
-            if self.settings.sessions_look.show_search {
+            if show_top && self.settings.sessions_look.show_search {
                 ui.horizontal(|ui| {
                     let side = egui::vec2(height, height);
+                    // Only the tree has groups to fold.
+                    let buttons = if self.settings.sessions_look.view == 0 {
+                        2.0
+                    } else {
+                        1.0
+                    };
                     let room = ui.available_width()
-                        - side.x * 2.0
-                        - ui.spacing().item_spacing.x * 2.0
+                        - side.x * buttons
+                        - ui.spacing().item_spacing.x * buttons
                         - 4.0;
                     ui.add(
                         egui::TextEdit::singleline(&mut self.filter)
@@ -462,6 +527,9 @@ impl App {
                             .desired_width((room - 16.0).max(40.0)),
                     );
                     self.filter_button(ui, side);
+                    if buttons < 2.0 {
+                        return;
+                    }
                     let any_open = !self.groups_folded;
                     let tip = if any_open {
                         "Collapse all groups"
@@ -479,7 +547,7 @@ impl App {
                 });
                 ui.add_space(2.0);
             }
-            if self.settings.sessions_look.show_quick {
+            if show_top && self.settings.sessions_look.show_quick {
                 ui.horizontal(|ui| {
                     // Two equal halves; a little spare so a frame never pokes out.
                     let width = ((ui.available_width() - ui.spacing().item_spacing.x - 4.0) / 2.0)
@@ -588,11 +656,14 @@ impl App {
                             || self.tag_filter.is_some()
                             || self.fav_only
                             || self.proto_filter.is_some();
+                        let flat = self.settings.sessions_look.view != 0;
+                        // The list and the table have every host once.
                         let mut favorites: Vec<usize> = visible
                             .iter()
                             .copied()
                             .filter(|&i| {
-                                self.store.sessions[i].favorite
+                                !flat
+                                    && self.store.sessions[i].favorite
                                     && self.settings.sessions_look.show_favorites
                             })
                             .collect();
@@ -611,7 +682,9 @@ impl App {
                                 });
                             }
                         }
-                        if section(ui, "groups", &crate::lang::tr("GROUPS"), &th.section) {
+                        if flat {
+                            self.flat(ui, &folders, &visible, &mut order, actions);
+                        } else if section(ui, "groups", &crate::lang::tr("GROUPS"), &th.section) {
                             self.tree(ui, "", &folders, &visible, filtering, &mut order, actions);
                         }
                         self.order = order;
@@ -636,7 +709,9 @@ impl App {
                         if rest.clicked() {
                             self.clear_selection();
                         }
-                        if self.settings.sessions_look.drag_drop && drop_target(ui, &rest) {
+                        rest.context_menu(|ui| self.panel_menu(ui, actions));
+                        if !flat && self.settings.sessions_look.drag_drop && drop_target(ui, &rest)
+                        {
                             let moved = self.selected.iter().copied().collect();
                             actions.push(Action::Move(moved, String::new()));
                         }
@@ -1150,6 +1225,23 @@ impl App {
                 {
                     actions.push(Action::GroupLogin(folder.clone()));
                 }
+                let inside: Vec<_> = self
+                    .store
+                    .sessions
+                    .iter()
+                    .filter(|s| {
+                        s.is_ssh() && (&s.folder == folder || s.folder.starts_with(&prefix))
+                    })
+                    .cloned()
+                    .collect();
+                if crate::iconset::button(ui, "Snippet", "Run a script…", !inside.is_empty())
+                    .on_hover_text(crate::lang::tr(
+                        "Runs a snippet or a script on every SSH host of the group",
+                    ))
+                    .clicked()
+                {
+                    actions.push(Action::ScriptOnHosts(inside));
+                }
                 if !self.settings.gateways.is_empty()
                     && crate::iconset::button(
                         ui,
@@ -1175,6 +1267,15 @@ impl App {
             .copied()
             .filter(|&i| self.store.sessions[i].folder == parent)
             .collect();
+        self.sort_hosts(&mut here);
+        for i in here {
+            order.push(i);
+            self.session_row(ui, i, folders, actions);
+        }
+    }
+
+    /// Puts hosts in the order chosen in the settings.
+    fn sort_hosts(&self, here: &mut [usize]) {
         here.sort_by_key(|&i| (self.store.sessions[i].name.to_lowercase(), i));
         match self.settings.sessions_look.sort {
             1 => here.reverse(),
@@ -1196,11 +1297,118 @@ impl App {
             }),
             4 => here.sort_by_key(|&i| !self.store.sessions[i].has_prod_tag()),
             5 => here.sort(),
+            6 => here.sort_by_key(|&i| self.store.sessions[i].folder.to_lowercase()),
             _ => {}
         }
-        for i in here {
+    }
+
+    /// The compact list and the table: every host once, without groups.
+    fn flat(
+        &mut self,
+        ui: &mut egui::Ui,
+        folders: &[String],
+        visible: &HashSet<usize>,
+        order: &mut Vec<usize>,
+        actions: &mut Vec<Action>,
+    ) {
+        let mut hosts: Vec<usize> = visible.iter().copied().collect();
+        self.sort_hosts(&mut hosts);
+        if self.settings.sessions_look.view == 2 {
+            self.table_header(ui);
+        }
+        for i in hosts {
             order.push(i);
             self.session_row(ui, i, folders, actions);
+        }
+    }
+
+    /// The column titles of the table; a click sorts by that column.
+    fn table_header(&mut self, ui: &mut egui::Ui) {
+        let size = (self.settings.list_font_size - 2.0).max(9.0);
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), size + 10.0),
+            Sense::hover(),
+        );
+        let look = &self.settings.sessions_look;
+        let inner = rect.shrink2(egui::vec2(look.row_margin + 3.0, 0.0));
+        let mut sort = look.sort;
+        for (n, (from, to)) in table_columns(inner).into_iter().enumerate() {
+            let cell = egui::Rect::from_x_y_ranges(from..=to, rect.y_range());
+            let r = ui
+                .interact(cell, ui.scope_id().with(("column", n)), Sense::click())
+                .on_hover_text(crate::lang::tr("Click to sort by this column"));
+            let (title, mark) = match (n, sort) {
+                (0, 0) => ("Name", " ⏶"),
+                (0, 1) => ("Name", " ⏷"),
+                (0, _) => ("Name", ""),
+                (1, 2) => ("Address", " ⏶"),
+                (1, _) => ("Address", ""),
+                (_, 6) => ("Group", " ⏶"),
+                _ => ("Group", ""),
+            };
+            let color = if r.hovered() {
+                ui.visuals().strong_text_color()
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            let text = cut_text(
+                ui.painter(),
+                format!("{}{mark}", crate::lang::tr(title)),
+                egui::FontId::proportional(size),
+                color,
+                cell.width(),
+            );
+            let pos = egui::pos2(from, rect.center().y - text.size().y / 2.0);
+            ui.painter().galley(pos, text, color);
+            if r.clicked() {
+                sort = match n {
+                    0 if sort == 0 => 1,
+                    0 => 0,
+                    1 => 2,
+                    _ => 6,
+                };
+            }
+        }
+        ui.painter().line_segment(
+            [rect.left_bottom(), rect.right_bottom()],
+            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        );
+        if sort != self.settings.sessions_look.sort {
+            self.settings.sessions_look.sort = sort;
+            self.save_settings();
+        }
+    }
+
+    /// The menu of the empty space of the panel: its view, and the way back
+    /// to a hidden top area.
+    fn panel_menu(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        crate::menu::section(ui, "View");
+        for (n, name) in VIEWS.into_iter().enumerate() {
+            let on = usize::from(self.settings.sessions_look.view) == n;
+            if crate::menu::Item::new("", crate::lang::tr(name))
+                .radio(on)
+                .show(ui)
+                .clicked()
+            {
+                self.settings.sessions_look.view = n as u8;
+                self.save_settings();
+                ui.close();
+            }
+        }
+        crate::menu::separator(ui);
+        if crate::menu::Item::new("", crate::lang::tr("Top area"))
+            .switch(self.settings.sessions_look.show_top)
+            .show(ui)
+            .clicked()
+        {
+            self.settings.sessions_look.show_top ^= true;
+            self.save_settings();
+            ui.close();
+        }
+        if crate::iconset::button(ui, "Global Options…", "Sessions panel settings…", true).clicked()
+        {
+            actions.push(Action::Options(crate::options::Page::SessionsPanel));
+            ui.close();
         }
     }
 
@@ -1223,10 +1431,19 @@ impl App {
         // A row of its own: status dot, name, the host on the right and
         // the session's own colour as a bar at the left edge.
         let width = ui.available_width();
-        let mut height = size
-            + th.row.height_add[usize::from(self.settings.sessions_look.density.min(2))]
-            + (self.settings.sessions_look.row_pad + 2.0) * 2.0;
-        let look_now = self.settings.sessions_look.clone();
+        let view = self.settings.sessions_look.view;
+        let mut height = if view != 0 {
+            // The list and the table are as dense as the text allows.
+            size + 7.0 + self.settings.sessions_look.row_pad * 2.0
+        } else {
+            size + th.row.height_add[usize::from(self.settings.sessions_look.density.min(2))]
+                + (self.settings.sessions_look.row_pad + 2.0) * 2.0
+        };
+        let mut look_now = self.settings.sessions_look.clone();
+        if view == 2 {
+            look_now.wrap_names = false;
+            look_now.dot_right = false;
+        }
         let icon_room = if look_now.proto_badge {
             42.0
         } else if look_now.show_os_icon {
@@ -1261,7 +1478,7 @@ impl App {
                 Sense::click()
             },
         );
-        ui.add_space(look_now.row_gap + 2.0);
+        ui.add_space(look_now.row_gap + if view == 0 { 2.0 } else { 0.0 });
         let hit = rect;
         let rect = rect.shrink2(egui::vec2(look_now.row_margin + 3.0, 0.0));
         let _ = hit;
@@ -1281,8 +1498,16 @@ impl App {
         } else {
             String::new()
         };
-        let response =
-            response.on_hover_text(format!("{}\n{who} · {status}{cipher_note}", session.name));
+        // Without the tree the group is only seen here.
+        let group_note = if view != 0 && !session.folder.is_empty() {
+            format!("\n{}: {}", crate::lang::tr("Group"), session.folder)
+        } else {
+            String::new()
+        };
+        let response = response.on_hover_text(format!(
+            "{}\n{who} · {status}{group_note}{cipher_note}",
+            session.name
+        ));
         let hover = response.hovered() || ui.rect_contains_pointer(rect);
         if ui.is_rect_visible(rect) {
             let visuals = ui.visuals();
@@ -1400,6 +1625,7 @@ impl App {
                 );
                 painter.rect_filled(bar, th.row.stripe_width / 2.0, color);
             }
+            let row_rect = rect;
             let rect =
                 egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x - dots_w, rect.max.y));
             let text = if selected {
@@ -1422,12 +1648,12 @@ impl App {
                         .lerp_to_gamma(visuals.text_color(), 0.35),
                 )
             };
-            let dot = if self.settings.sessions_look.dot_right {
+            let dot = if look_now.dot_right {
                 rect.right_center() - egui::vec2(12.0, 0.0)
             } else {
                 rect.left_center() + egui::vec2(12.0, 0.0)
             };
-            let dot_right = self.settings.sessions_look.dot_right;
+            let dot_right = look_now.dot_right;
             if !self.settings.host_status {
             } else if open {
                 painter.circle_filled(
@@ -1438,123 +1664,165 @@ impl App {
             } else {
                 painter.circle_stroke(dot, th.row.dot_closed_size, Stroke::new(1.3, weak));
             }
-            let font = egui::FontId::proportional(size);
-            let room = if hover {
-                84.0
-            } else if dot_right {
-                26.0
-            } else {
-                10.0
-            };
-            // The tags come first, then the name: thin outline, no fill.
-            let mut x = if dot_right {
-                rect.left() + 10.0
-            } else {
-                dot.x + 10.0
-            };
-            if self.settings.sessions_look.proto_badge {
-                let label = self.proto_label(&session);
-                x = draw_badge(painter, x, rect, &label, weak, &th.row);
-            } else if self.settings.sessions_look.show_os_icon {
-                let isz = (size + 2.0 + self.settings.sessions_look.icon_delta).max(8.0);
-                let r = egui::Rect::from_min_size(
-                    egui::pos2(x, rect.center().y - isz / 2.0),
-                    egui::vec2(isz, isz),
-                );
-                crate::kindicon::draw(ui, r, crate::kindicon::kind_for_session(&session), weak);
-                x += isz + 4.0;
-            }
-            let tags_on = self.settings.tag_cfg.badge_in_tree;
-            let after = self.settings.sessions_look.tag_after;
-            let tags_right = self.settings.sessions_look.tags_right;
-            if tags_on && !after && !tags_right {
-                x = draw_tags(painter, &session, x, rect, room, size);
-            }
-            // Tags in an even column at the right edge, the host left of them.
-            let edge = rect.right() - if dot_right { 24.0 } else { 8.0 };
-            let mut right_edge = edge;
-            if tags_on && tags_right && !hover {
-                let min_x = x + 60.0;
-                right_edge = draw_tags_right(painter, &session, edge, rect, size, min_x, true);
-            }
-            let room = if tags_on && tags_right && !hover {
-                room + (edge - right_edge)
-            } else {
-                room
-            };
-            let avail = (rect.right() - x - room).max(20.0);
-            let job = if self.settings.sessions_look.wrap_names {
-                let mut j = egui::text::LayoutJob::simple(
+            if view == 2 {
+                let cells = [
                     session.name.clone(),
-                    font.clone(),
-                    text,
-                    avail.min(name_width),
-                );
-                j.wrap.max_rows = 3;
-                j
-            } else {
-                let mut j = egui::text::LayoutJob::simple_singleline(
-                    session.name.clone(),
-                    font.clone(),
-                    text,
-                );
-                j.wrap = egui::text::TextWrapping::truncate_at_width(avail);
-                j
-            };
-            let name = painter.layout_job(job);
-            let name_pos = egui::pos2(x, rect.center().y - name.size().y / 2.0);
-            let name_right = name_pos.x + name.size().x;
-            painter.galley(name_pos, name, text);
-            let mut chip_x = name_right + 6.0;
-            if self.settings.sessions_look.show_star && session.favorite {
-                painter.text(
-                    egui::pos2(chip_x, rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    "★",
-                    egui::FontId::proportional(size),
-                    th.row.star_color.unwrap_or(crate::theme::warn()),
-                );
-                chip_x += size + 4.0;
-            }
-            if tags_on && tags_right && !hover && right_edge < edge {
-                draw_tags_right(painter, &session, edge, rect, size, x + 60.0, true);
-            }
-            if tags_on && after && !tags_right {
-                chip_x = draw_tags(painter, &session, chip_x, rect, room, size);
-            }
-            // The host, if there is room for it.
-            let look = &self.settings.sessions_look;
-            let who_host = match look.ip_format {
-                0 => session.host.clone(),
-                1 if !session.user.is_empty() => format!("{}@{}", session.user, session.host),
-                1 => session.host.clone(),
-                _ if !session.user.is_empty() => {
-                    format!("{}@{}:{}", session.user, session.host, session.port)
+                    if session.is_local() {
+                        String::new()
+                    } else {
+                        shown_address(&session, look_now.ip_format)
+                    },
+                    session.folder.clone(),
+                ];
+                // The buttons under the pointer cover the last columns.
+                let end = if hover && look_now.hover_buttons {
+                    rect.right() - 84.0
+                } else {
+                    rect.right()
+                };
+                let columns = table_columns(row_rect);
+                for (n, ((from, to), cell)) in columns.into_iter().zip(cells).enumerate() {
+                    let mut to = to.min(end);
+                    if to - from < 12.0 {
+                        continue;
+                    }
+                    let star = n == 0 && look_now.show_star && session.favorite;
+                    if star {
+                        to -= size + 2.0;
+                    }
+                    let (font, color) = if n == 0 {
+                        (egui::FontId::proportional(size), text)
+                    } else {
+                        (egui::FontId::proportional(size - 1.0), weak)
+                    };
+                    let g = cut_text(painter, cell, font, color, to - from);
+                    let after = from + g.size().x + 3.0;
+                    painter.galley(
+                        egui::pos2(from, rect.center().y - g.size().y / 2.0),
+                        g,
+                        color,
+                    );
+                    if star {
+                        painter.text(
+                            egui::pos2(after, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "★",
+                            egui::FontId::proportional(size - 1.0),
+                            th.row.star_color.unwrap_or(crate::theme::warn()),
+                        );
+                    }
                 }
-                _ => format!("{}:{}", session.host, session.port),
-            };
-            let host = if session.is_local() || !look.show_address {
-                String::new()
-            } else if let Some(c) = (open && look.show_cipher)
-                .then(|| {
-                    crate::ssh::negotiated_cipher(&session, false)
-                        .or_else(|| crate::ssh::negotiated_cipher(&session, true))
-                })
-                .flatten()
-            {
-                format!("{} · {}", who_host, crate::ssh::cipher_short(&c))
             } else {
-                who_host
-            };
-            let small = egui::FontId::monospace(look.host_font);
-            let host = painter.layout_no_wrap(host, small, weak);
-            let host_x = right_edge - if right_edge < edge { 6.0 } else { 0.0 } - host.size().x;
-            if !hover && host_x > chip_x + 8.0 {
-                painter.galley(
-                    egui::pos2(host_x, rect.center().y - host.size().y / 2.0),
-                    host,
-                    weak,
-                );
+                let font = egui::FontId::proportional(size);
+                let room = if hover {
+                    84.0
+                } else if dot_right {
+                    26.0
+                } else {
+                    10.0
+                };
+                // The tags come first, then the name: thin outline, no fill.
+                let mut x = if dot_right {
+                    rect.left() + 10.0
+                } else {
+                    dot.x + 10.0
+                };
+                if self.settings.sessions_look.proto_badge {
+                    let label = self.proto_label(&session);
+                    x = draw_badge(painter, x, rect, &label, weak, &th.row);
+                } else if self.settings.sessions_look.show_os_icon {
+                    let isz = (size + 2.0 + self.settings.sessions_look.icon_delta).max(8.0);
+                    let r = egui::Rect::from_min_size(
+                        egui::pos2(x, rect.center().y - isz / 2.0),
+                        egui::vec2(isz, isz),
+                    );
+                    crate::kindicon::draw(ui, r, crate::kindicon::kind_for_session(&session), weak);
+                    x += isz + 4.0;
+                }
+                let tags_on = self.settings.tag_cfg.badge_in_tree;
+                let after = self.settings.sessions_look.tag_after;
+                let tags_right = self.settings.sessions_look.tags_right;
+                if tags_on && !after && !tags_right {
+                    x = draw_tags(painter, &session, x, rect, room, size);
+                }
+                // Tags in an even column at the right edge, the host left of them.
+                let edge = rect.right() - if dot_right { 24.0 } else { 8.0 };
+                let mut right_edge = edge;
+                if tags_on && tags_right && !hover {
+                    let min_x = x + 60.0;
+                    right_edge = draw_tags_right(painter, &session, edge, rect, size, min_x, true);
+                }
+                let room = if tags_on && tags_right && !hover {
+                    room + (edge - right_edge)
+                } else {
+                    room
+                };
+                let avail = (rect.right() - x - room).max(20.0);
+                let job = if self.settings.sessions_look.wrap_names {
+                    let mut j = egui::text::LayoutJob::simple(
+                        session.name.clone(),
+                        font.clone(),
+                        text,
+                        avail.min(name_width),
+                    );
+                    j.wrap.max_rows = 3;
+                    j
+                } else {
+                    let mut j = egui::text::LayoutJob::simple_singleline(
+                        session.name.clone(),
+                        font.clone(),
+                        text,
+                    );
+                    j.wrap = egui::text::TextWrapping::truncate_at_width(avail);
+                    j
+                };
+                let name = painter.layout_job(job);
+                let name_pos = egui::pos2(x, rect.center().y - name.size().y / 2.0);
+                let name_right = name_pos.x + name.size().x;
+                painter.galley(name_pos, name, text);
+                let mut chip_x = name_right + 6.0;
+                if self.settings.sessions_look.show_star && session.favorite {
+                    painter.text(
+                        egui::pos2(chip_x, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "★",
+                        egui::FontId::proportional(size),
+                        th.row.star_color.unwrap_or(crate::theme::warn()),
+                    );
+                    chip_x += size + 4.0;
+                }
+                if tags_on && tags_right && !hover && right_edge < edge {
+                    draw_tags_right(painter, &session, edge, rect, size, x + 60.0, true);
+                }
+                if tags_on && after && !tags_right {
+                    chip_x = draw_tags(painter, &session, chip_x, rect, room, size);
+                }
+                // The host, if there is room for it.
+                let look = &self.settings.sessions_look;
+                let who_host = shown_address(&session, look.ip_format);
+                let host = if session.is_local() || !look.show_address {
+                    String::new()
+                } else if let Some(c) = (open && look.show_cipher)
+                    .then(|| {
+                        crate::ssh::negotiated_cipher(&session, false)
+                            .or_else(|| crate::ssh::negotiated_cipher(&session, true))
+                    })
+                    .flatten()
+                {
+                    format!("{} · {}", who_host, crate::ssh::cipher_short(&c))
+                } else {
+                    who_host
+                };
+                let small = egui::FontId::monospace(look.host_font);
+                let host = painter.layout_no_wrap(host, small, weak);
+                let host_x = right_edge - if right_edge < edge { 6.0 } else { 0.0 } - host.size().x;
+                if !hover && host_x > chip_x + 8.0 {
+                    painter.galley(
+                        egui::pos2(host_x, rect.center().y - host.size().y / 2.0),
+                        host,
+                        weak,
+                    );
+                }
             }
         }
         let mut button_hit = false;
@@ -1749,6 +2017,14 @@ impl App {
         if crate::iconset::button(ui, "Disconnect", "Disconnect", running).clicked() {
             actions.push(Action::DisconnectSessions(selected.clone()));
         }
+        let ssh: Vec<_> = sessions.iter().filter(|s| s.is_ssh()).cloned().collect();
+        if !ssh.is_empty()
+            && crate::iconset::button(ui, "Snippet", "Run a script…", true)
+                .on_hover_text(crate::lang::tr("Runs a snippet or a script on these hosts"))
+                .clicked()
+        {
+            actions.push(Action::ScriptOnHosts(ssh));
+        }
         crate::menu::separator(ui);
         if crate::iconset::button(ui, "Group Selected", "Group Selected…", true).clicked() {
             actions.push(Action::NewFolder(String::new(), selected.clone()));
@@ -1792,7 +2068,7 @@ mod tests {
         let fonts = &definitions.families[&egui::FontFamily::Proportional];
         let missing: Vec<&&str> = crate::icons::GLYPHS
             .iter()
-            .chain(&["⬆", "⟳", "➡", "⬅", "📄", "×"])
+            .chain(&["⏶", "⏷", "★", "⬆", "⟳", "➡", "⬅", "📄", "×"])
             .filter(|s| {
                 let c = s.chars().next().unwrap_or(' ');
                 !fonts.iter().any(|name| {
