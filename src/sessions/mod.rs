@@ -663,20 +663,31 @@ impl App {
                 for tag in &all_tags {
                     let c = crate::config::tag_color(tag);
                     let on = self.tag_filter.as_deref() == Some(tag.as_str());
-                    let text = egui::RichText::new(tag).strong().color(if on {
+                    let text_color = if on {
                         th.tags.text_on.unwrap_or(crate::theme::on(c))
                     } else {
                         c.gamma_multiply(1.15)
-                    });
-                    let b = egui::Button::new(text)
-                        .fill(if on {
-                            c
-                        } else {
-                            c.gamma_multiply(th.tags.fill_alpha)
-                        })
-                        .stroke(Stroke::new(th.tags.stroke, c))
-                        .corner_radius(th.tags.radius);
-                    if ui.add(b).clicked() {
+                    };
+                    // As large as the SSH / RDP labels of the rows, not a button.
+                    let font = egui::FontId::proportional(th.tags.font);
+                    let g = ui.painter().layout_no_wrap(tag.clone(), font, text_color);
+                    let size = g.size() + egui::vec2(12.0, 5.0);
+                    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+                    let fill = if on {
+                        c
+                    } else {
+                        c.gamma_multiply(th.tags.fill_alpha * if r.hovered() { 1.8 } else { 1.0 })
+                    };
+                    ui.painter().rect(
+                        rect,
+                        th.tags.radius.min(rect.height() / 2.0),
+                        fill,
+                        Stroke::new(th.tags.stroke, c),
+                        StrokeKind::Inside,
+                    );
+                    ui.painter()
+                        .galley(rect.min + egui::vec2(6.0, 2.5), g, text_color);
+                    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         self.tag_filter = if on { None } else { Some(tag.clone()) };
                     }
                 }
@@ -1574,60 +1585,20 @@ impl App {
                     p.rect_filled(b, th.row.button_radius, accent.gamma_multiply(0.18));
                 }
                 let c = b.center();
-                let white = Stroke::new(1.5, tone);
                 // A picked icon style (not the thin lines) draws its own icon.
                 let icons = crate::iconset::current(ui);
-                let key = ["Connect selected session", "Open SFTP", "Properties"][n];
+                let key = ["Connect selected session", "Open SFTP", "Global Options…"][n];
                 let picked = (!crate::iconset::is_plain(&icons.style))
                     .then(|| crate::iconset::icon(ui, &icons, key, true))
                     .flatten();
                 if let Some(image) = picked {
                     image.paint_at(ui, egui::Rect::from_center_size(c, egui::Vec2::splat(14.0)));
                 } else {
-                    match n {
-                        0 => p.add(egui::Shape::closed_line(
-                            vec![
-                                c + egui::vec2(-3.0, -4.5),
-                                c + egui::vec2(4.5, 0.0),
-                                c + egui::vec2(-3.0, 4.5),
-                            ],
-                            white,
-                        )),
-                        1 => {
-                            p.line_segment(
-                                [c + egui::vec2(-2.5, 4.0), c + egui::vec2(-2.5, -4.0)],
-                                white,
-                            );
-                            p.line_segment(
-                                [c + egui::vec2(-5.0, -1.5), c + egui::vec2(-2.5, -4.0)],
-                                white,
-                            );
-                            p.line_segment(
-                                [c + egui::vec2(-0.0, -1.5), c + egui::vec2(-2.5, -4.0)],
-                                white,
-                            );
-                            p.line_segment(
-                                [c + egui::vec2(2.5, -4.0), c + egui::vec2(2.5, 4.0)],
-                                white,
-                            );
-                            p.line_segment(
-                                [c + egui::vec2(0.0, 1.5), c + egui::vec2(2.5, 4.0)],
-                                white,
-                            );
-                            p.line_segment(
-                                [c + egui::vec2(5.0, 1.5), c + egui::vec2(2.5, 4.0)],
-                                white,
-                            );
-                            p.add(egui::Shape::Noop)
-                        }
-                        _ => {
-                            p.line_segment(
-                                [c + egui::vec2(-4.0, 4.0), c + egui::vec2(3.5, -3.5)],
-                                white,
-                            );
-                            p.add(egui::Shape::Noop)
-                        }
-                    };
+                    // The same size and weight for all three.
+                    use crate::ui::Pic;
+                    let pic = [Pic::Play, Pic::Queue, Pic::Gear][n];
+                    let k = [0.72, 0.68, 0.8][n];
+                    crate::ui::pic_sized(p, c, pic, tone, k);
                 }
                 if r.clicked() {
                     button_hit = true;

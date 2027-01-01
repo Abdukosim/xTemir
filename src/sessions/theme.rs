@@ -157,6 +157,7 @@ pub struct Recent {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tags {
+    pub font: f32,
     pub radius: f32,
     pub stroke: f32,
     pub fill_alpha: f32,
@@ -302,8 +303,9 @@ impl Default for Recent {
 impl Default for Tags {
     fn default() -> Self {
         Self {
-            radius: 7.0,
-            stroke: 1.5,
+            font: 10.0,
+            radius: 4.0,
+            stroke: 1.0,
             fill_alpha: 0.25,
             text_on: None,
         }
@@ -398,8 +400,13 @@ impl SessionsTheme {
         limit(&mut r.radius, 0.0, 30.0, 5.0);
         let t = &mut self.tags;
         drop_old(&mut t.text_on, 0x14, 0x16, 0x1c);
-        limit(&mut t.radius, 0.0, 30.0, 7.0);
-        limit(&mut t.stroke, 0.0, 6.0, 1.5);
+        // The large chips that older files were written with.
+        if t.radius == 7.0 && t.stroke == 1.5 {
+            (t.radius, t.stroke) = (4.0, 1.0);
+        }
+        limit(&mut t.font, 7.0, 24.0, 10.0);
+        limit(&mut t.radius, 0.0, 30.0, 4.0);
+        limit(&mut t.stroke, 0.0, 6.0, 1.0);
         limit(&mut t.fill_alpha, 0.0, 1.0, 0.25);
         let h = &mut self.hub;
         limit(&mut h.side_width, 120.0, 600.0, 220.0);
