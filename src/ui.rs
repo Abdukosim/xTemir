@@ -303,6 +303,12 @@ pub enum Pic {
     Play,
     Gear,
     Log,
+    Pencil,
+    Copy,
+    Trash,
+    Search,
+    Plus,
+    Dots,
 }
 
 /// Height of the tool bar groups and of the fields next to them.
@@ -414,7 +420,90 @@ pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: 
             line(&[(-2.8, 3.0), (1.0, 3.0)]);
         }
         Pic::Chevron => line(&[(-3.5, -1.7), (0.0, 1.8), (3.5, -1.7)]),
+        Pic::Pencil => {
+            line(&[(-6.0, 6.0), (-5.0, 2.0), (3.0, -6.0), (6.0, -3.0), (-2.0, 5.0), (-6.0, 6.0)]);
+            line(&[(1.0, -4.0), (4.0, -1.0)]);
+        }
+        Pic::Copy => {
+            let sheet = egui::Rect::from_min_max(c + k * egui::vec2(-2.5, -2.5), c + k * egui::vec2(6.0, 6.0));
+            p.rect_stroke(sheet, 1.5, st, egui::StrokeKind::Middle);
+            line(&[(-4.5, 3.0), (-6.0, 3.0), (-6.0, -6.0), (3.0, -6.0), (3.0, -4.5)]);
+        }
+        Pic::Trash => {
+            line(&[(-6.0, -4.0), (6.0, -4.0)]);
+            line(&[(-2.0, -4.0), (-2.0, -6.5), (2.0, -6.5), (2.0, -4.0)]);
+            line(&[(-4.5, -4.0), (-4.0, 6.5), (4.0, 6.5), (4.5, -4.0)]);
+            line(&[(-1.5, -1.0), (-1.5, 3.5)]);
+            line(&[(1.5, -1.0), (1.5, 3.5)]);
+        }
+        Pic::Search => {
+            p.circle_stroke(c + k * egui::vec2(-1.2, -1.2), 4.3 * k, st);
+            line(&[(2.0, 2.0), (6.0, 6.0)]);
+        }
+        Pic::Plus => {
+            line(&[(-5.0, 0.0), (5.0, 0.0)]);
+            line(&[(0.0, -5.0), (0.0, 5.0)]);
+        }
+        Pic::Dots => {
+            for y in [-4.5, 0.0, 4.5] {
+                p.circle_filled(c + k * egui::vec2(0.0, y), 1.5 * k, color);
+            }
+        }
     }
+}
+
+/// Width of a [`pic_button`] with this text.
+pub fn pic_button_width(ui: &egui::Ui, text: &str) -> f32 {
+    if text.is_empty() {
+        return BUTTON_H;
+    }
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
+    galley.size().x + 41.0
+}
+
+/// A framed button with a drawn picture before its text (or only the picture).
+/// A `Danger` one has a red picture, not a red face.
+pub fn pic_button(ui: &mut egui::Ui, picture: Pic, text: &str, kind: Kind) -> egui::Response {
+    let size = egui::vec2(pic_button_width(ui, text), BUTTON_H);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text)
+    });
+    let look = ui.style().interact(&response);
+    let r = radius(ui.ctx());
+    let (fill, stroke, color) = if kind == Kind::Primary {
+        let c = crate::theme::skin(ui.ctx()).accent;
+        let fill = if response.hovered() { c.gamma_multiply(0.88) } else { c };
+        (fill, Stroke::NONE, on(c))
+    } else {
+        (look.weak_bg_fill, look.bg_stroke, look.fg_stroke.color)
+    };
+    let ink = if kind == Kind::Danger { crate::theme::error() } else { color };
+    let p = ui.painter();
+    p.rect(rect, r, fill, stroke, egui::StrokeKind::Inside);
+    let y = rect.center().y;
+    if text.is_empty() {
+        pic_sized(p, rect.center(), picture, ink, 0.9);
+    } else {
+        let at = egui::pos2(rect.left() + 17.0, y);
+        if kind == Kind::Primary && matches!(picture, Pic::Play) {
+            // Solid on the accent colour: an outline is too thin there.
+            let corners = [(-3.5, -5.0), (5.0, 0.0), (-3.5, 5.0)];
+            let points = corners.map(|(x, y)| at + egui::vec2(x, y)).to_vec();
+            p.add(egui::Shape::convex_polygon(points, ink, Stroke::NONE));
+        } else {
+            pic_sized(p, at, picture, ink, 0.85);
+        }
+        p.text(
+            egui::pos2(rect.left() + 30.0, y),
+            egui::Align2::LEFT_CENTER,
+            text,
+            egui::FontId::proportional(13.0),
+            color,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A button of a [`bar_group`].
