@@ -845,26 +845,31 @@ pub fn card<R>(
             );
             r
         }
-        5 => Frame::new()
-            .fill(fill)
-            .stroke(if active {
-                Stroke::new((t * 1.6).max(1.0), accent)
+        // 5, 1, and anything unknown.
+        style => {
+            let (thick, on, off) = if style == 5 {
+                ((t * 1.6).max(1.0), accent, soft(skin.line, 0.8))
             } else {
-                Stroke::new(t, soft(skin.line, 0.8))
-            })
-            .corner_radius(radius)
-            .inner_margin(margin)
-            .show(ui, add),
-        // 1, and anything unknown.
-        _ => Frame::new()
-            .fill(fill)
-            .stroke(Stroke::new(
-                if active { t * 1.5 } else { t },
-                soft(color, if active { 0.95 } else { 0.45 }),
-            ))
-            .corner_radius(radius)
-            .inner_margin(margin)
-            .show(ui, add),
+                (t * 1.5, soft(color, 0.95), soft(color, 0.45))
+            };
+            let r = Frame::new()
+                .fill(fill)
+                .stroke(Stroke::new(t, if active { on } else { off }))
+                .corner_radius(radius)
+                .inner_margin(margin)
+                .show(ui, add);
+            // The thicker line of the active card lies over the margin, so the
+            // contents do not move when another card becomes active.
+            if active && thick > t {
+                ui.painter().rect_stroke(
+                    r.response.rect,
+                    radius,
+                    Stroke::new(thick, on),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            r
+        }
     }
 }
 

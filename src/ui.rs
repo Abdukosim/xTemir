@@ -270,3 +270,257 @@ pub fn icon_text_button(ui: &mut egui::Ui, glyph: Glyph, text: &str, danger: boo
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
+
+/// The pictures of tool bars: thin lines of one weight in a 16 px box. They
+/// are drawn as shapes, so they look the same with every font and system.
+#[derive(Clone, Copy)]
+pub enum Pic {
+    Back,
+    Forward,
+    Up,
+    Home,
+    Star,
+    Disk,
+    Upload,
+    Download,
+    Eye,
+    Sliders,
+    Queue,
+    Chevron,
+    Play,
+    Gear,
+}
+
+/// Height of the tool bar groups and of the fields next to them.
+pub const BAR_H: f32 = 28.0;
+
+pub fn pic(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32) {
+    pic_sized(p, c, pic, color, 1.0);
+}
+
+/// The same at another size: 1.0 is the 16 px box.
+pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: f32) {
+    let st = Stroke::new(if k < 1.0 { 1.3 } else { 1.5 }, color);
+    let line = |points: &[(f32, f32)]| {
+        let points = points.iter().map(|&(x, y)| c + k * egui::vec2(x, y)).collect();
+        p.add(egui::Shape::line(points, st));
+    };
+    match pic {
+        Pic::Back => {
+            line(&[(6.0, 0.0), (-5.5, 0.0)]);
+            line(&[(-1.0, -5.0), (-6.0, 0.0), (-1.0, 5.0)]);
+        }
+        Pic::Forward => {
+            line(&[(-6.0, 0.0), (5.5, 0.0)]);
+            line(&[(1.0, -5.0), (6.0, 0.0), (1.0, 5.0)]);
+        }
+        Pic::Up => {
+            line(&[(0.0, 6.0), (0.0, -5.5)]);
+            line(&[(-5.0, -1.0), (0.0, -6.0), (5.0, -1.0)]);
+        }
+        Pic::Home => {
+            line(&[(-7.0, 0.0), (0.0, -6.5), (7.0, 0.0)]);
+            line(&[(-5.0, -1.5), (-5.0, 6.0), (5.0, 6.0), (5.0, -1.5)]);
+            line(&[(-1.7, 6.0), (-1.7, 1.8), (1.7, 1.8), (1.7, 6.0)]);
+        }
+        Pic::Star => {
+            let points = (0..10)
+                .map(|i| {
+                    let r = if i % 2 == 0 { 7.0 } else { 3.1 };
+                    let a = (i as f32 * 36.0 - 90.0).to_radians();
+                    c + k * egui::vec2(r * a.cos(), r * a.sin() + 0.5)
+                })
+                .collect();
+            p.add(egui::Shape::closed_line(points, st));
+        }
+        Pic::Disk => {
+            let body = egui::Rect::from_center_size(c, k * egui::vec2(14.0, 10.0));
+            p.rect_stroke(body, 2.0, st, egui::StrokeKind::Middle);
+            line(&[(-7.0, 1.0), (7.0, 1.0)]);
+            p.circle_filled(c + k * egui::vec2(4.2, 3.0), 0.9 * k, color);
+        }
+        Pic::Upload | Pic::Download => {
+            line(&[(-6.0, 2.5), (-6.0, 6.0), (6.0, 6.0), (6.0, 2.5)]);
+            line(&[(0.0, -6.0), (0.0, 2.5)]);
+            if matches!(pic, Pic::Upload) {
+                line(&[(-3.8, -2.7), (0.0, -6.5), (3.8, -2.7)]);
+            } else {
+                line(&[(-3.8, -0.8), (0.0, 3.0), (3.8, -0.8)]);
+            }
+        }
+        Pic::Eye => {
+            let lid = |down: f32| -> Vec<(f32, f32)> {
+                (-7..=7)
+                    .map(|x| {
+                        let x = x as f32;
+                        (x, down * 4.6 * (x / 14.0 * std::f32::consts::PI).cos())
+                    })
+                    .collect()
+            };
+            line(&lid(-1.0));
+            line(&lid(1.0));
+            p.circle_stroke(c, 1.9 * k, st);
+        }
+        Pic::Sliders => {
+            for (y, knob) in [(-3.5, 2.5), (3.5, -2.5)] {
+                line(&[(-7.0, y), (knob - 2.2, y)]);
+                line(&[(knob + 2.2, y), (7.0, y)]);
+                p.circle_stroke(c + k * egui::vec2(knob, y), 2.2 * k, st);
+            }
+        }
+        Pic::Queue => {
+            line(&[(-3.5, 6.0), (-3.5, -5.5)]);
+            line(&[(-6.5, -2.8), (-3.5, -6.0), (-0.5, -2.8)]);
+            line(&[(3.5, -6.0), (3.5, 5.5)]);
+            line(&[(0.5, 2.8), (3.5, 6.0), (6.5, 2.8)]);
+        }
+        Pic::Play => {
+            let corners = [(-4.5, -6.0), (6.0, 0.0), (-4.5, 6.0)];
+            let points = corners.map(|(x, y)| c + k * egui::vec2(x, y)).to_vec();
+            p.add(egui::Shape::closed_line(points, st));
+        }
+        Pic::Gear => {
+            // Eight teeth: four corners each, half a step apart.
+            let points = (0..32)
+                .map(|i| {
+                    let r = if matches!(i % 4, 0 | 1) { 6.9 } else { 5.0 };
+                    let step = [-7.0, 7.0, 13.0, 32.0][i % 4];
+                    let a = ((i / 4) as f32 * 45.0 + step).to_radians();
+                    c + k * egui::vec2(r * a.cos(), r * a.sin())
+                })
+                .collect();
+            p.add(egui::Shape::closed_line(points, st));
+            p.circle_stroke(c, 2.1 * k, st);
+        }
+        Pic::Chevron => line(&[(-3.5, -1.7), (0.0, 1.8), (3.5, -1.7)]),
+    }
+}
+
+/// A button of a [`bar_group`].
+pub struct BarButton<'a> {
+    pub pic: Pic,
+    /// Empty: only the picture.
+    pub text: &'a str,
+    pub enabled: bool,
+    /// Pressed in: an open menu, a panel that is shown.
+    pub on: bool,
+    /// The picture has the accent colour.
+    pub accent: bool,
+    /// It opens a menu: a small arrow at the end.
+    pub menu: bool,
+}
+
+impl<'a> BarButton<'a> {
+    pub fn new(pic: Pic, text: &'a str) -> Self {
+        Self {
+            pic,
+            text,
+            enabled: true,
+            on: false,
+            accent: false,
+            menu: false,
+        }
+    }
+
+    fn galley(&self, ui: &egui::Ui) -> std::sync::Arc<egui::Galley> {
+        let font = egui::FontId::proportional(13.0);
+        ui.painter()
+            .layout_no_wrap(self.text.to_string(), font, Color32::PLACEHOLDER)
+    }
+
+    pub fn width(&self, ui: &egui::Ui) -> f32 {
+        let text = if self.text.is_empty() {
+            0.0
+        } else {
+            self.galley(ui).size().x + 11.0
+        };
+        30.0 + text + if self.menu { 14.0 } else { 0.0 }
+    }
+
+    pub fn show(self, ui: &mut egui::Ui) -> egui::Response {
+        let size = egui::vec2(self.width(ui), BAR_H);
+        let sense = if self.enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        let (rect, response) = ui.allocate_exact_size(size, sense);
+        let v = ui.visuals();
+        let accent = crate::menu::accent();
+        let hot = self.enabled && (response.hovered() || response.has_focus());
+        let fill = if self.on {
+            accent.gamma_multiply(0.22)
+        } else if hot {
+            v.widgets.hovered.weak_bg_fill
+        } else {
+            Color32::TRANSPARENT
+        };
+        let color = if !self.enabled {
+            v.weak_text_color().gamma_multiply(0.55)
+        } else if hot || self.on {
+            v.strong_text_color()
+        } else {
+            v.text_color()
+        };
+        let ink = if self.enabled && (self.accent || self.on) {
+            accent
+        } else {
+            color
+        };
+        let p = ui.painter();
+        p.rect_filled(rect.shrink(2.5), 4.0, fill);
+        let y = rect.center().y;
+        pic(p, egui::pos2(rect.left() + 15.0, y), self.pic, ink);
+        if !self.text.is_empty() {
+            let galley = self.galley(ui);
+            let at = egui::pos2(rect.left() + 30.0, y - galley.size().y / 2.0);
+            p.galley(at, galley, color);
+        }
+        if self.menu {
+            pic(p, egui::pos2(rect.right() - 13.0, y), Pic::Chevron, color);
+        }
+        if self.enabled {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response
+        }
+    }
+}
+
+/// Buttons that belong together, in one rounded frame.
+pub fn bar_group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let back = ui.painter().add(egui::Shape::Noop);
+    let inner = ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        add(ui)
+    });
+    field_frame(ui, back, inner.response.rect, false);
+    inner.inner
+}
+
+/// A thin line between two buttons of a group.
+pub fn bar_line(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, BAR_H), egui::Sense::hover());
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter()
+        .vline(rect.center().x, rect.shrink2(egui::vec2(0.0, 7.0)).y_range(), stroke);
+}
+
+/// The frame that groups, path fields and search fields share, drawn in the
+/// place that was kept for it.
+pub fn field_frame(ui: &egui::Ui, place: egui::layers::ShapeIdx, rect: egui::Rect, active: bool) {
+    let v = ui.visuals();
+    let stroke = if active {
+        Stroke::new(1.0, crate::menu::accent())
+    } else {
+        Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color)
+    };
+    let shape = egui::epaint::RectShape::new(
+        rect,
+        6.0,
+        v.extreme_bg_color,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().set(place, shape);
+}

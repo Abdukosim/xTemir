@@ -291,13 +291,25 @@ fn group_of(page: Page) -> usize {
 /// The groups on the left: never scrolls, never moves.
 fn category_tree(ui: &mut egui::Ui, page: &mut Page, search: &mut String) {
     let current = group_of(*page);
-    ui.add(
+    // The search is in the middle of a row as high as the tabs at its right.
+    let width = ui.available_width();
+    let (row, _) = ui.allocate_exact_size(egui::vec2(width, TABS_H), egui::Sense::hover());
+    ui.put(
+        egui::Rect::from_center_size(row.center(), egui::vec2(width, 30.0)),
         egui::TextEdit::singleline(search)
             .hint_text(crate::lang::tr("Search settings..."))
-            .desired_width(ui.available_width())
-            .margin(egui::Margin::symmetric(10, 7)),
+            .desired_width(width)
+            .min_size(egui::vec2(width, 30.0))
+            .align(egui::Align2::LEFT_CENTER)
+            .margin(egui::Margin::symmetric(10, 4)),
     );
-    ui.add_space(4.0);
+    let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
+    ui.painter().hline(
+        row.x_range().expand(10.0),
+        row.bottom(),
+        egui::Stroke::new(1.0, line),
+    );
+    ui.add_space(8.0);
     ui.spacing_mut().item_spacing.y = 3.0;
     let q = search.trim().to_lowercase();
     let mut shown = 0;
@@ -321,7 +333,10 @@ fn category_tree(ui: &mut egui::Ui, page: &mut Page, search: &mut String) {
     }
 }
 
-/// The pages of the chosen group as tabs above the page: 44 px high, the
+/// Height of the row with the search and the tabs.
+const TABS_H: f32 = 46.0;
+
+/// The pages of the chosen group as tabs above the page, the
 /// chosen one with an accent line under it.
 fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
     let (_, pages) = TREE[group_of(*page)];
@@ -335,7 +350,7 @@ fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
     }
     let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
     let width = ui.available_width();
-    let (bar, _) = ui.allocate_exact_size(egui::vec2(width, 44.0), egui::Sense::hover());
+    let (bar, _) = ui.allocate_exact_size(egui::vec2(width, TABS_H), egui::Sense::hover());
     ui.painter().line_segment(
         [bar.left_bottom(), bar.right_bottom()],
         egui::Stroke::new(1.0, line),
@@ -367,7 +382,7 @@ fn page_tabs(ui: &mut egui::Ui, page: &mut Page, gateways: Option<&str>) {
         let galley = ui.painter().layout_no_wrap(name, font, color);
         let rect = egui::Rect::from_min_size(
             egui::pos2(x, bar.top()),
-            egui::vec2(galley.size().x + pad, 44.0),
+            egui::vec2(galley.size().x + pad, TABS_H),
         );
         let r = ui.interact(
             rect,
@@ -1393,10 +1408,9 @@ impl App {
             egui::Vec2::splat(18.0),
         );
         if let Some(texture) = crate::about::logo(ui.ctx()) {
-            ui.put(
-                logo,
-                egui::Image::new(&texture).fit_to_exact_size(logo.size()),
-            );
+            // Painted, not added: a widget would move the rest of the window up
+            // under the title bar.
+            egui::Image::new(&texture).paint_at(ui, logo);
         }
         ui.painter().text(
             bar.left_center() + egui::vec2(38.0, 0.0),
@@ -1458,7 +1472,7 @@ impl App {
             inside(
                 ui,
                 egui::UiBuilder::new()
-                    .max_rect(side.shrink2(egui::vec2(10.0, 12.0)))
+                    .max_rect(side.shrink2(egui::vec2(10.0, 0.0)))
                     .layout(egui::Layout::top_down(egui::Align::Min)),
                 |ui| {
                     ui.set_clip_rect(side.intersect(ui.clip_rect()));
@@ -1536,8 +1550,8 @@ impl App {
                         });
                     egui::ScrollArea::vertical()
                         .id_salt(("options page", state.page as u8))
-                        .max_height(body_h - 44.0)
-                        .min_scrolled_height(body_h - 44.0)
+                        .max_height(body_h - TABS_H)
+                        .min_scrolled_height(body_h - TABS_H)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             egui::Frame::new()
