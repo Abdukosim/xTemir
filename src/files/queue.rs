@@ -128,6 +128,8 @@ pub struct Transfer {
     pub names: Vec<String>,
     /// Number of files that are over (done, kept, skipped or failed).
     pub over: usize,
+    /// When it started with the date, `2026-12-19 13:15:40`.
+    pub started_full: String,
     /// Number of files that got through whole (done or kept).
     pub whole: usize,
     /// Number of files left as they were (identical).
@@ -162,6 +164,7 @@ impl Transfer {
             counting: Some(0),
             names: Vec::new(),
             over: 0,
+            started_full: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             whole: 0,
             kept: 0,
             scanned: false,
@@ -213,6 +216,13 @@ impl Transfer {
                     }
             })
             .map(|i| (i, true))
+    }
+
+    /// The chosen item a file belongs to: its name, and whether the file is
+    /// inside a folder.
+    pub fn top_of(&self, job: &Job) -> Option<(String, bool)> {
+        let (i, inside) = self.row_of(job)?;
+        Some((self.rows[i].name.clone(), inside))
     }
 
     /// The name of a file inside a folder, from the folder on: `configs/nginx.conf`.
@@ -582,6 +592,16 @@ pub struct Entry {
     /// Why it did not get through, or why it was left alone.
     pub reason: String,
     pub secs: f64,
+    /// When the transfer it belongs to started, `2026-12-19 13:15:40`
+    /// (empty in entries written before it was kept).
+    #[serde(default)]
+    pub batch: String,
+    /// The folder or file that was chosen for the transfer.
+    #[serde(default)]
+    pub top: String,
+    /// The file is inside a folder that was chosen.
+    #[serde(default)]
+    pub folder: bool,
 }
 
 impl Entry {
@@ -609,6 +629,20 @@ impl Entry {
             state: state.to_string(),
             reason,
             secs: took.as_secs_f64(),
+            batch: String::new(),
+            top: String::new(),
+            folder: false,
+        }
+    }
+
+    /// The way it ended as a word: `OK`, `Left alone`, `Skipped`, `Cut off`, `Failed`.
+    pub fn result(&self) -> &'static str {
+        match self.state.as_str() {
+            "done" => "OK",
+            "kept" => "Left alone",
+            "skipped" => "Skipped",
+            "interrupted" => "Cut off",
+            _ => "Failed",
         }
     }
 
@@ -619,6 +653,105 @@ impl Entry {
             self.remote.clone()
         }
     }
+}
+
+/// One transfer as the log shows it: its files added up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub when: String,
+    pub host: String,
+    pub upload: bool,
+    /// The chosen folder or file.
+    pub name: String,
+    pub folder: bool,
+    pub files: usize,
+    /// Bytes that got through.
+    pub size: u64,
+    pub failed: usize,
+    pub cut: usize,
+}
+
+impl Group {
+    pub fn result(&self) -> &'static str {
+        if self.failed > 0 {
+            "Failed"
+        } else if self.cut > 0 {
+            "Cut off"
+        } else {
+            "OK"
+        }
+    }
+}
+
+/// The files of the log added up by transfer (oldest first). Entries from
+/// before transfers were recorded stand for themselves.
+pub fn group_entries(entries: &[&Entry]) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for e in entries {
+        let key = if e.batch.is_empty() {
+            format!("single|{}|{}|{}", e.when, e.host, e.name())
+        } else {
+            format!("{}|{}|{}", e.batch, e.host, e.top)
+        };
+        let i = *at.entry(key).or_insert_with(|| {
+            groups.push(Group {
+                when: if e.batch.is_empty() { e.when.clone() } else { e.batch.clone() },
+                host: e.host.clone(),
+                upload: e.upload,
+                name: if e.top.is_empty() { e.name() } else { e.top.clone() },
+                folder: e.folder,
+                files: 0,
+                size: 0,
+                failed: 0,
+                cut: 0,
+            });
+            groups.len() - 1
+        });
+        let g = &mut groups[i];
+        g.files += 1;
+        g.size += e.done;
+        match e.state.as_str() {
+            "failed" => g.failed += 1,
+            "interrupted" => g.cut += 1,
+            _ => {}
+        }
+    }
+    groups
+}
+
+fn csv_field(text: &str) -> String {
+    if text.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text.to_string()
+    }
+}
+
+/// The entries as CSV text (with a header line).
+pub fn to_csv(entries: &[&Entry]) -> String {
+    let mut out = String::from(
+        "time,server,direction,path,size,transferred,result,reason,seconds,transfer,folder\n",
+    );
+    for e in entries {
+        let fields = [
+            e.when.clone(),
+            e.host.clone(),
+            (if e.upload { "upload" } else { "download" }).to_string(),
+            e.name(),
+            e.size.to_string(),
+            e.done.to_string(),
+            e.result().to_string(),
+            e.reason.clone(),
+            format!("{:.1}", e.secs),
+            e.top.clone(),
+            (if e.folder { "yes" } else { "no" }).to_string(),
+        ];
+        let line: Vec<String> = fields.iter().map(|f| csv_field(f)).collect();
+        out.push_str(&line.join(","));
+        out.push('\n');
+    }
+    out
 }
 
 /// The history of all files that were moved, of all servers; it stays on disk.
@@ -647,6 +780,12 @@ impl Log {
         let extra = log.entries.len().saturating_sub(Self::KEEP);
         log.entries.drain(..extra);
         let text = serde_json::to_string(&log).unwrap_or_default();
+        let _ = crate::config::write_atomic(path, &text);
+    }
+
+    /// Forgets everything.
+    pub fn clear_all(path: &Path) {
+        let text = serde_json::to_string(&Self::default()).unwrap_or_default();
         let _ = crate::config::write_atomic(path, &text);
     }
 
@@ -767,5 +906,35 @@ mod tests {
         store.save(&path);
         assert!(!path.exists(), "an empty list leaves no file");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn transfers_are_added_up_and_csv_is_quoted() {
+        let mk = |remote: &str, state: &str, done: u64, batch: &str, top: &str| Entry {
+            when: "2026-12-19 13:15:41".into(),
+            host: "u@h:22".into(),
+            upload: true,
+            local: remote.into(),
+            remote: remote.into(),
+            size: 10,
+            done,
+            state: state.into(),
+            reason: String::new(),
+            secs: 1.0,
+            batch: batch.into(),
+            top: top.into(),
+            folder: !top.is_empty(),
+        };
+        let a = mk("/d/a,1.txt", "done", 10, "2026-12-19 13:15:40", "d");
+        let b = mk("/d/b.txt", "failed", 4, "2026-12-19 13:15:40", "d");
+        let c = mk("/x.txt", "done", 10, "", "");
+        let all = [&a, &b, &c];
+        let groups = group_entries(&all);
+        assert_eq!(groups.len(), 2);
+        assert_eq!((groups[0].files, groups[0].size, groups[0].failed), (2, 14, 1));
+        assert_eq!(groups[0].result(), "Failed");
+        assert_eq!(groups[1].result(), "OK");
+        let csv = to_csv(&[&a]);
+        assert!(csv.lines().nth(1).unwrap().contains("\"/d/a,1.txt\""));
     }
 }
