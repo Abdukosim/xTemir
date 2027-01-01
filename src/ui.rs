@@ -234,3 +234,45 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
+
+/// A small button with a drawn picture before its text.
+pub fn icon_text_button(ui: &mut egui::Ui, glyph: Glyph, text: &str, danger: bool) -> egui::Response {
+    let width = 34.0 + 7.0 * text.chars().count() as f32;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
+    let visuals = ui.style().interact(&response);
+    let red = Color32::from_rgb(0xe5, 0x48, 0x4d);
+    let stroke = if danger { red.gamma_multiply(0.6) } else { ui.visuals().widgets.noninteractive.bg_stroke.color };
+    let fill = if response.hovered() { visuals.bg_fill } else if danger { red.gamma_multiply(0.10) } else { Color32::TRANSPARENT };
+    ui.painter().rect(rect, 5.0, fill, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    let color = if danger { red } else { ui.visuals().text_color() };
+    let c = egui::pos2(rect.left() + 13.0, rect.center().y);
+    let p = ui.painter();
+    match glyph {
+        Glyph::Play => {
+            p.add(egui::Shape::convex_polygon(
+                vec![c + egui::vec2(-3.0, -5.0), c + egui::vec2(-3.0, 5.0), c + egui::vec2(5.0, 0.0)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Glyph::Cross => {
+            let s = Stroke::new(1.8, color);
+            p.line_segment([c + egui::vec2(-3.5, -3.5), c + egui::vec2(3.5, 3.5)], s);
+            p.line_segment([c + egui::vec2(-3.5, 3.5), c + egui::vec2(3.5, -3.5)], s);
+        }
+        Glyph::Pause => {
+            for dx in [-2.5, 2.5] {
+                p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(3.0, 10.0)), 1.0, color);
+            }
+        }
+        Glyph::Skip => {}
+    }
+    p.text(
+        egui::pos2(rect.left() + 26.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        egui::FontId::proportional(13.0),
+        color,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

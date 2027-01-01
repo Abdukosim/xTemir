@@ -753,6 +753,10 @@ pub struct Settings {
     pub sftp_skip_identical: bool,
     /// The "Transfers & Queue" panel of the SFTP window is shown.
     pub sftp_queue_panel: bool,
+    /// The file panes of the SFTP window show the Type column.
+    pub sftp_col_type: bool,
+    /// The server pane shows the Owner/Group column.
+    pub sftp_col_owner: bool,
     /// The most KB per second a transfer may move; 0 is no limit.
     pub sftp_limit_kbps: u32,
     /// The time window of the speed graph in minutes.
@@ -900,6 +904,8 @@ impl Default for Settings {
             master_opens_keepass: true,
             sftp_skip_identical: false,
             sftp_queue_panel: true,
+            sftp_col_type: false,
+            sftp_col_owner: false,
             sftp_limit_kbps: 0,
             sftp_graph_minutes: 5,
             sftp_start_at: String::new(),

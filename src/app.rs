@@ -720,6 +720,7 @@ pub enum Action {
     Options(Page),
     SkipIdentical(bool),
     QueuePanel(bool),
+    SftpColumns(bool, bool),
     /// Make a key and put it on the server of this session.
     InstallKey(usize),
     SpeedLimit(u32),
@@ -2957,6 +2958,11 @@ impl App {
             }
             Action::StartAt(time) => {
                 self.settings.sftp_start_at = time;
+                self.save_settings();
+            }
+            Action::SftpColumns(kind, owner) => {
+                self.settings.sftp_col_type = kind;
+                self.settings.sftp_col_owner = owner;
                 self.save_settings();
             }
             Action::QueuePanel(on) => {
@@ -5398,6 +5404,8 @@ impl App {
                 files.set_resume_file(self.path.with_file_name("interrupted.json"));
                 files.skip_identical = self.settings.sftp_skip_identical;
                 files.queue_panel = self.settings.sftp_queue_panel;
+                files.col_type = self.settings.sftp_col_type;
+                files.col_owner = self.settings.sftp_col_owner;
                 files.start_text = self.settings.sftp_start_at.clone();
                 files.exists_rule = self.settings.sftp_exists.clone();
                 files.temp_dir = self.settings.sftp_temp_dir.clone();
@@ -5449,6 +5457,10 @@ impl App {
                     Some(ViewEvent::StartAt(time)) => actions.push(Action::StartAt(time)),
                     Some(ViewEvent::SkipIdentical(on)) => actions.push(Action::SkipIdentical(on)),
                     Some(ViewEvent::QueuePanel(on)) => actions.push(Action::QueuePanel(on)),
+                    Some(ViewEvent::Columns(kind, owner)) => {
+                        actions.push(Action::SftpColumns(kind, owner));
+                    }
+                    Some(ViewEvent::AuditSettings) => actions.push(Action::Options(Page::Audit)),
                     Some(ViewEvent::Sudo { password, retry }) => {
                         actions.push(Action::SftpSudo(password, retry));
                     }
