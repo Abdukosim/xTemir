@@ -3331,8 +3331,8 @@ impl SftpView {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs(20));
         }
-        if self.queue_panel && self.transfer.is_some() {
-            // The Transfers & Queue panel shows it.
+        if self.transfer.is_some() {
+            // The Transfers & Queue panel shows it; hidden, the transfer goes on unseen.
         } else if let Some(t) = &self.transfer {
             cmd = if t.is_running() {
                 transfer_panel(ui, t)
@@ -4725,14 +4725,17 @@ fn queue_panel(
             let mut mb = if limit_kbps > 0 { limit_kbps } else { last_limit } as f64 / 1024.0;
             if ui
                 .add(
-                    egui::Slider::new(&mut mb, 0.1..=100.0)
+                    egui::Slider::new(&mut mb, 0.01..=100.0)
                         .logarithmic(true)
                         .max_decimals(1)
                         .suffix(" MB/s"),
                 )
                 .changed()
             {
-                cmd = Some(TransferCmd::Limit(((mb * 1024.0) as u32).max(1)));
+                let kbps = ((mb * 1024.0) as u32).max(1);
+                if kbps != limit_kbps {
+                    cmd = Some(TransferCmd::Limit(kbps));
+                }
             }
             ui.weak(crate::lang::tr("Max Speed"));
             ui.weak(crate::lang::tr("or"));
@@ -5012,14 +5015,17 @@ fn queue_panel(
                     if ui
                         .add(
                             egui::DragValue::new(&mut mb)
-                                .range(0.1..=10_000.0)
+                                .range(0.01..=10_000.0)
                                 .speed(0.1)
                                 .max_decimals(1)
                                 .suffix(" MB/s"),
                         )
                         .changed()
                     {
-                        cmd = Some(TransferCmd::Limit(((mb * 1024.0) as u32).max(1)));
+                        let kbps = ((mb * 1024.0) as u32).max(1);
+                if kbps != limit_kbps {
+                    cmd = Some(TransferCmd::Limit(kbps));
+                }
                     }
                     let mut on = limit_kbps > 0;
                     if ui
