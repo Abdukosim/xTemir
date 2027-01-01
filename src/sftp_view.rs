@@ -31,6 +31,30 @@ impl Side {
     }
 }
 
+/// The folders visited before and after this one (the ← and → buttons).
+#[derive(Default)]
+struct NavHist {
+    back: Vec<String>,
+    fwd: Vec<String>,
+    /// The next change comes from ← or →: it is not a new visit.
+    skip: bool,
+}
+
+impl NavHist {
+    fn visit(&mut self, from: &str, to: &str) {
+        if !from.is_empty() && from != to {
+            if self.skip {
+                self.skip = false;
+            } else {
+                self.back.push(from.to_string());
+                self.fwd.clear();
+            }
+        } else {
+            self.skip = false;
+        }
+    }
+}
+
 struct Item {
     name: String,
     is_dir: bool,
@@ -228,6 +252,9 @@ enum Command {
     Sort(SortBy),
     /// A shell to the same server.
     Terminal,
+    /// Back and forward in the folders visited.
+    Back,
+    Forward,
 }
 
 /// Something only the application can do.
@@ -248,6 +275,10 @@ pub enum ViewEvent {
     SkipIdentical(bool),
     /// The Transfers & Queue panel was shown or hidden.
     QueuePanel(bool),
+    /// The Type and Owner/Group columns were switched.
+    Columns(bool, bool),
+    /// Open the options page of the audit log.
+    AuditSettings,
     /// Connect again with the files served by `sudo` (`Some` password), or
     /// without it (`None`); then send `retry`.
     Sudo {
@@ -526,9 +557,14 @@ pub struct SftpView {
     /// Copies that wait for the running one to end.
     waiting: Vec<Request>,
     /// Folders of the server visited before and after this one (← →).
-    nav_back: Vec<String>,
-    nav_fwd: Vec<String>,
-    nav_skip: bool,
+    nav: [NavHist; 2],
+    /// The Type and Owner/Group columns (kept in the settings).
+    pub col_type: bool,
+    pub col_owner: bool,
+    /// The Transfers panel shows the graph and the limits.
+    details: bool,
+    /// The path of the server is being typed (not shown as links).
+    path_editing: bool,
     /// The last speed limit that was on, for the switch of the panel (KB/s).
     last_limit_kbps: u32,
     /// The "start transfers at" time as typed (`HH:MM`, empty = at once).
@@ -864,29 +900,83 @@ fn home() -> PathBuf {
         .unwrap_or_else(|| ".".into())
 }
 
-/// The actions of the tool bar, which give way to the More menu when the window is narrow.
-#[derive(Clone, Copy)]
-enum Tb {
-    Upload,
-    Download,
-    NewFolder,
-    Sync,
-    Permissions,
-}
-
-fn toolbar_action(
-    what: Tb,
-    active: Side,
-    out: &mut Vec<(Side, Command)>,
-    files_cmd: &mut Option<FilesMenu>,
-) {
-    match what {
-        Tb::Upload => out.push((Side::Local, Command::Copy)),
-        Tb::Download => out.push((Side::Remote, Command::Copy)),
-        Tb::NewFolder => out.push((active, Command::NewFolder)),
-        Tb::Sync => *files_cmd = Some(FilesMenu::Sync),
-        Tb::Permissions => out.push((Side::Remote, Command::Properties)),
+/// The path as links: `/ root › upload › incoming`. Gives the folder that was
+/// clicked, and whether the path should be typed (double-click).
+fn breadcrumb(ui: &mut egui::Ui, path: &str, width: f32) -> (Option<String>, bool) {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    // Keep the last parts that fit; the rest is "…".
+    let mut fit = 0;
+    let mut used = 24.0;
+    for part in parts.iter().rev() {
+        let w = 14.0 + 7.5 * part.chars().count() as f32;
+        if used + w > width && fit > 0 {
+            break;
+        }
+        used += w;
+        fit += 1;
     }
+    let first = parts.len() - fit;
+    let mut goto = None;
+    let mut edit = false;
+    let rect = ui
+        .allocate_ui_with_layout(
+            egui::vec2(width, 28.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let accent = crate::menu::accent();
+                let link = |ui: &mut egui::Ui, text: &str, last: bool| -> bool {
+                    let mut t = egui::RichText::new(text);
+                    t = if last { t.strong() } else { t.color(accent) };
+                    ui.add(egui::Label::new(t).sense(if last {
+                        Sense::hover()
+                    } else {
+                        Sense::click()
+                    }))
+                    .on_hover_cursor(if last {
+                        egui::CursorIcon::Default
+                    } else {
+                        egui::CursorIcon::PointingHand
+                    })
+                    .clicked()
+                };
+                let chevron = |ui: &mut egui::Ui| {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(6.0, 10.0), Sense::hover());
+                    let c = r.center();
+                    let s = egui::Stroke::new(1.3, ui.visuals().weak_text_color());
+                    ui.painter().line_segment([c + egui::vec2(-1.5, -3.5), c + egui::vec2(1.5, 0.0)], s);
+                    ui.painter().line_segment([c + egui::vec2(1.5, 0.0), c + egui::vec2(-1.5, 3.5)], s);
+                };
+                if link(ui, "/", parts.is_empty()) {
+                    goto = Some("/".to_string());
+                }
+                if first > 0 {
+                    chevron(ui);
+                    ui.weak("…");
+                }
+                let mut target = String::new();
+                for (i, part) in parts.iter().enumerate() {
+                    target.push('/');
+                    target.push_str(part);
+                    if i < first {
+                        continue;
+                    }
+                    chevron(ui);
+                    if link(ui, part, i + 1 == parts.len()) {
+                        goto = Some(target.clone());
+                    }
+                }
+            },
+        )
+        .response
+        .rect;
+    let area = ui.interact(rect, ui.next_auto_id().with("breadcrumb"), Sense::click());
+    if area.double_clicked() {
+        edit = true;
+    }
+    area.on_hover_text(crate::lang::tr("Double-click to type a path"));
+    (goto, edit)
 }
 
 /// A search field: a magnifier, the text and a clear button that is always
@@ -942,6 +1032,7 @@ fn item(ui: &mut egui::Ui, text: &str, shortcut: &str, enabled: bool) -> bool {
     let key = match text {
         "Use sudo…" | "Stop using sudo" => "Use sudo",
         "Open with…" => "Open with",
+        "Change Owner / Permissions…" => "Properties",
         "Sort by Name" | "Sort by Size" | "Sort by Date" => "Sort",
         other => other,
     };
@@ -999,9 +1090,11 @@ impl SftpView {
             queue_tab: 0,
             archive: Vec::new(),
             waiting: Vec::new(),
-            nav_back: Vec::new(),
-            nav_fwd: Vec::new(),
-            nav_skip: false,
+            nav: Default::default(),
+            col_type: false,
+            col_owner: false,
+            details: false,
+            path_editing: false,
             last_limit_kbps: 5 * 1024,
             start_text: String::new(),
             exists_rule: String::new(),
@@ -1687,6 +1780,7 @@ impl SftpView {
             })
             .collect();
         self.local.set(dir.display().to_string(), items);
+        self.nav[0].visit(&self.local_dir.display().to_string(), &dir.display().to_string());
         self.local_dir = dir;
     }
 
@@ -1846,16 +1940,7 @@ impl SftpView {
                     if self.remote_dir.is_empty() {
                         self.message.clear();
                     }
-                    if !self.remote_dir.is_empty() && self.remote_dir != path {
-                        if self.nav_skip {
-                            self.nav_skip = false;
-                        } else {
-                            self.nav_back.push(self.remote_dir.clone());
-                            self.nav_fwd.clear();
-                        }
-                    } else {
-                        self.nav_skip = false;
-                    }
+                    self.nav[1].visit(&self.remote_dir, &path);
                     self.remote_dir = path;
                 }
                 Reply::Progress(name, done, total) => {
@@ -2394,6 +2479,28 @@ impl SftpView {
             }
             Command::Clear => self.pane_mut(side).selected.clear(),
             Command::Terminal => self.event = Some(ViewEvent::Terminal),
+            Command::Back | Command::Forward => {
+                let back = matches!(command, Command::Back);
+                let i = usize::from(side == Side::Remote);
+                let target = if back {
+                    self.nav[i].back.pop()
+                } else {
+                    self.nav[i].fwd.pop()
+                };
+                if let Some(target) = target {
+                    let here = match side {
+                        Side::Local => self.local_dir.display().to_string(),
+                        Side::Remote => self.remote_dir.clone(),
+                    };
+                    if back {
+                        self.nav[i].fwd.push(here);
+                    } else {
+                        self.nav[i].back.push(here);
+                    }
+                    self.nav[i].skip = true;
+                    self.run(side, Command::Go(target));
+                }
+            }
             Command::Sort(by) => {
                 let sort = &mut self.pane_mut(side).sort;
                 *sort = (by, sort.0 == by && !sort.1);
@@ -2694,8 +2801,8 @@ impl SftpView {
 
         let mut files_cmd: Option<FilesMenu> = None;
         egui::MenuBar::new().ui(ui, |ui| {
-            // One row: the way around, the path, the actions that fit, More;
-            // the Transfers & Queue switch keeps the right edge to itself.
+            // Upload | Download as one pair, View and Tools; the Transfers &
+            // Queue switch keeps the right edge to itself.
             let total = ui.available_width();
             let right_w = 176.0;
             let left_w = (total - right_w - 8.0).max(240.0);
@@ -2703,114 +2810,55 @@ impl SftpView {
                 egui::vec2(left_w, 30.0),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let linked_ready = ready;
-            let (can_back, can_fwd) = (!self.nav_back.is_empty(), !self.nav_fwd.is_empty());
-            let mut step = None;
-            let mut nav = |ui: &mut egui::Ui, text: &str, on: bool, tip: &str| -> bool {
-                ui.add_enabled(
-                    on,
-                    egui::Button::new(text).frame(false).min_size(egui::vec2(26.0, 26.0)),
-                )
-                .on_hover_text(crate::lang::tr(tip))
-                .clicked()
-            };
-            if nav(ui, "←", can_back && linked_ready, "Back") {
-                step = Some(true);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let up_on = ready && !self.local.selected.is_empty();
+            let down_on = ready && !self.remote.selected.is_empty();
+            if crate::menu::tool_button(ui, "Upload", &crate::lang::tr("Upload"), up_on, false).clicked() {
+                out.push((Side::Local, Command::Copy));
             }
-            if nav(ui, "→", can_fwd && linked_ready, "Forward") {
-                step = Some(false);
+            if crate::menu::tool_button(ui, "Download", &crate::lang::tr("Download"), down_on, false).clicked() {
+                out.push((Side::Remote, Command::Copy));
             }
-            if nav(ui, "↑", linked_ready, "Parent folder") {
-                out.push((Side::Remote, Command::Parent));
-            }
-            if nav(ui, "🏠", linked_ready, "Home folder") {
-                out.push((Side::Remote, Command::Home));
-            }
-            if nav(ui, "⟳", linked_ready, "Refresh") {
-                out.push((Side::Remote, Command::Refresh));
-            }
-            if nav(ui, "★", linked_ready, "Bookmarks: favorite folders of this server") {
-                out.push((Side::Remote, Command::Bookmarks));
-            }
-            if let Some(back) = step {
-                let target = if back {
-                    self.nav_back.pop()
-                } else {
-                    self.nav_fwd.pop()
-                };
-                if let Some(target) = target {
-                    let here = self.remote_dir.clone();
-                    if back {
-                        self.nav_fwd.push(here);
-                    } else {
-                        self.nav_back.push(here);
-                    }
-                    self.nav_skip = true;
-                    out.push((Side::Remote, Command::Go(target)));
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.separator();
+            crate::menu::bar(ui, &crate::lang::tr("View"), |ui| {
+                crate::iconset::toggle(ui, "Show Hidden Files", "Show Hidden Files", &mut self.hidden);
+                let (mut kind, mut owner) = (self.col_type, self.col_owner);
+                let a = crate::menu::check(ui, &mut kind, crate::lang::tr("Type column")).changed();
+                let b = crate::menu::check(ui, &mut owner, crate::lang::tr("Owner/Group column")).changed();
+                if a || b {
+                    self.col_type = kind;
+                    self.col_owner = owner;
+                    event = Some(ViewEvent::Columns(kind, owner));
                 }
-            }
-            // The actions, in the order they give way to the More menu.
-            let actions: [(&str, &str, bool, Tb); 5] = [
-                ("Upload", "Upload", ready && !self.local.selected.is_empty(), Tb::Upload),
-                ("Download", "Download", ready && !self.remote.selected.is_empty(), Tb::Download),
-                ("New Folder", "New Folder", usable, Tb::NewFolder),
-                ("Duplicate", "Sync", ready, Tb::Sync),
-                ("Properties", "Permissions", ready && !self.remote.selected.is_empty(), Tb::Permissions),
-            ];
-            let button_width = |label: &str| 40.0 + 7.0 * crate::lang::tr(label).chars().count() as f32;
-            let fixed = 6.0 * 30.0 + 72.0 + 3.0 * 6.0;
-            let path_min = 200.0;
-            let mut room = (left_w - fixed - path_min).max(0.0);
-            let mut shown = 0;
-            for (_, label, ..) in &actions {
-                let w = button_width(label) + 6.0;
-                if room < w {
-                    break;
+                crate::menu::separator(ui);
+                let mut panel = self.queue_panel;
+                if crate::menu::check(ui, &mut panel, crate::lang::tr("Transfers & Queue panel")).changed() {
+                    self.queue_panel = panel;
+                    event = Some(ViewEvent::QueuePanel(panel));
                 }
-                room -= w;
-                shown += 1;
-            }
-            let buttons_w: f32 = actions[..shown].iter().map(|a| button_width(a.1) + 6.0).sum();
-            let path_w = (left_w - fixed - buttons_w).max(120.0);
-            {
-                let remote = &mut self.remote;
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut remote.path)
-                        .id(egui::Id::new("sftp toolbar path"))
-                        .desired_width(path_w)
-                        .margin(egui::Margin::symmetric(8, 5)),
-                );
-                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    out.push((Side::Remote, Command::Go(remote.path.clone())));
+            });
+            crate::menu::bar(ui, &crate::lang::tr("Tools"), |ui| {
+                if item(ui, "Refresh", "Ctrl+R", usable) {
+                    out.push((Side::Local, Command::Refresh));
+                    out.push((Side::Remote, Command::Refresh));
                 }
-            }
-            for (key, label, enabled, what) in &actions[..shown] {
-                if crate::menu::tool_button(ui, key, &crate::lang::tr(label), *enabled, false)
-                    .clicked()
-                {
-                    toolbar_action(*what, active, out, &mut files_cmd);
+                if item(ui, "New Folder", "F7", usable) {
+                    out.push((active, Command::NewFolder));
                 }
-            }
-            let hidden_actions = &actions[shown..];
-            crate::menu::bar(ui, &crate::lang::tr("More"), |ui| {
-                for (_, label, enabled, what) in hidden_actions {
-                    if item(ui, label, "", *enabled) {
-                        toolbar_action(*what, active, out, &mut files_cmd);
-                    }
+                if item(ui, "Compare and Sync…", "", ready) {
+                    files_cmd = Some(FilesMenu::Sync);
                 }
-                if !hidden_actions.is_empty() {
-                    crate::menu::separator(ui);
+                if item(ui, "Change Owner / Permissions…", "F9", ready && !self.remote.selected.is_empty()) {
+                    out.push((Side::Remote, Command::Properties));
+                }
+                crate::menu::separator(ui);
+                if item(ui, "Audit log settings…", "", true) {
+                    event = Some(ViewEvent::AuditSettings);
                 }
                 if item(ui, "Open Terminal", "Ctrl+T", true) {
                     event = Some(ViewEvent::Terminal);
                 }
-                crate::iconset::toggle(
-                    ui,
-                    "Show Hidden Files",
-                    "Show Hidden Files",
-                    &mut self.hidden,
-                );
                 if crate::iconset::danger(ui, "Disconnect", "Disconnect", self.connection.is_some())
                     .clicked()
                 {
@@ -2996,30 +3044,51 @@ impl SftpView {
         let phase = self.phase();
         let cipher = self.cipher.clone();
         let mut cipher_pick = None;
+        let hist = &self.nav[usize::from(side == Side::Remote)];
+        let (can_back, can_fwd) = (!hist.back.is_empty(), !hist.fwd.is_empty());
+        let (col_type, col_owner) = (self.col_type, self.col_owner);
+        let mut editing = self.path_editing;
         let pane = self.pane_mut(side);
 
-        let tint = side_color(side);
-        let is_active = active_side == side;
+        let _ = (side_color(side), active_side);
         let mut reconnect = false;
+        let mut goto = None;
         let search_width = 170.0;
         ui.horizontal(|ui| {
-            let title = crate::lang::tr(match side {
-                Side::Local => "Local",
-                Side::Remote => "Remote",
-            });
-            let title = egui::RichText::new(format!("{title}:")).strong().color(if is_active {
-                tint
-            } else {
-                ui.visuals().text_color()
-            });
+            ui.spacing_mut().item_spacing.x = 4.0;
+            // Back, forward, parent, home.
+            let nav = |ui: &mut egui::Ui, text: &str, on: bool, tip: &str| -> bool {
+                ui.add_enabled(
+                    on && usable,
+                    egui::Button::new(text).frame(false).min_size(egui::vec2(26.0, 26.0)),
+                )
+                .on_hover_text(crate::lang::tr(tip))
+                .clicked()
+            };
+            if nav(ui, "←", can_back, "Back") {
+                out.push((side, Command::Back));
+            }
+            if nav(ui, "→", can_fwd, "Forward") {
+                out.push((side, Command::Forward));
+            }
+            if nav(ui, "↑", true, "Parent folder") {
+                out.push((side, Command::Parent));
+            }
+            if nav(ui, "🏠", true, "Home folder") {
+                out.push((side, Command::Home));
+            }
+            if side == Side::Remote && nav(ui, "★", true, "Bookmarks: favorite folders of this server") {
+                out.push((side, Command::Bookmarks));
+            }
+            ui.add_space(4.0);
             match side {
                 Side::Local => {
-                    ui.label(title);
                     drive_picker(ui, &pane.path, out);
-                    let width = (ui.available_width() - search_width - 36.0).max(60.0);
+                    let width = (ui.available_width() - search_width - 24.0).max(60.0);
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut pane.path)
-                            .id(egui::Id::new("sftp local path"))
+                            .id(egui::Id::unique("sftp local path"))
+                            .margin(egui::Margin::symmetric(8, 5))
                             .desired_width(width),
                     );
                     if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -3027,15 +3096,32 @@ impl SftpView {
                     }
                 }
                 Side::Remote => {
-                    let extra = if phase.can_reconnect() { 330.0 } else { 120.0 };
-                    let width = (ui.available_width() - search_width - extra - 36.0).max(60.0);
-                    ui.label(title.clone());
-                    ui.allocate_ui(egui::vec2(width, ui.spacing().interact_size.y), |ui| {
-                        ui.set_width(width);
-                        ui.add(
-                            egui::Label::new(format!("sftp://{server}{}", pane.path)).truncate(),
+                    let extra = if phase.can_reconnect() { 300.0 } else { 104.0 };
+                    let width = (ui.available_width() - search_width - extra - 24.0).max(80.0);
+                    if editing {
+                        let field = ui.add(
+                            egui::TextEdit::singleline(&mut pane.path)
+                                .id(egui::Id::unique("sftp remote path"))
+                                .margin(egui::Margin::symmetric(8, 5))
+                                .desired_width(width),
                         );
-                    });
+                        if !field.has_focus() && !field.lost_focus() {
+                            field.request_focus();
+                        }
+                        if field.lost_focus() {
+                            if ui.input(|i| i.key_pressed(Key::Enter)) {
+                                out.push((side, Command::Go(pane.path.clone())));
+                            }
+                            editing = false;
+                        }
+                    } else {
+                        let shown = pane.shown.clone();
+                        let (target, edit) = breadcrumb(ui, &shown, width);
+                        goto = target;
+                        if edit {
+                            editing = true;
+                        }
+                    }
                     crate::menu::chip_detail(ui, phase.color(), &crate::lang::tr(phase.label()), "");
                     if phase.can_reconnect()
                         && crate::menu::tool_button(
@@ -3057,14 +3143,17 @@ impl SftpView {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let id = egui::Id::new(("sftp pane search", side == Side::Remote));
+                let id = egui::Id::unique(("sftp pane search", side == Side::Remote));
                 let hint = crate::lang::tr(match side {
-                    Side::Local => "Search local files…",
-                    Side::Remote => "Search remote files…",
+                    Side::Local => "Search local…",
+                    Side::Remote => "Search remote…",
                 });
                 search_box(ui, &mut pane.filter, &hint, id, search_width);
             });
         });
+        if let Some(path) = goto {
+            out.push((side, Command::Go(path)));
+        }
         ui.separator();
         let order = pane.order(hidden);
         // Row 0 is "..", so item rows are shifted by one.
@@ -3079,21 +3168,32 @@ impl SftpView {
         let table_height = (ui.available_height() - 48.0).max(60.0);
         let remote = side == Side::Remote;
 
+        // Type and Owner/Group are hidden unless the View menu shows them.
+        let mut columns: Vec<(&str, Option<SortBy>, f32)> = vec![
+            ("Name", Some(SortBy::Name), 0.0),
+            ("Size", Some(SortBy::Size), 64.0),
+        ];
+        if col_type {
+            columns.push(("Type", None, 66.0));
+        }
+        if remote {
+            columns.push(("Permissions", Some(SortBy::Rights), 84.0));
+        }
+        columns.push(("Date Modified", Some(SortBy::Changed), 120.0));
+        if remote && col_owner {
+            columns.push(("Owner/Group", None, 100.0));
+        }
         let mut table = TableBuilder::new(ui)
-            .id_salt(side)
+            .id_salt((side, col_type, col_owner))
             .striped(false)
             .sense(Sense::click_and_drag())
-            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::remainder().at_least(70.0).clip(true))
-            .column(Column::initial(64.0).clip(true).resizable(true))
-            .column(Column::initial(66.0).clip(true).resizable(true));
-        if remote {
-            table = table
-                .column(Column::initial(84.0).clip(true).resizable(true))
-                .column(Column::initial(110.0).clip(true).resizable(true))
-                .column(Column::initial(110.0).clip(true).resizable(true));
-        } else {
-            table = table.column(Column::initial(120.0).clip(true).resizable(true));
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center));
+        for &(_, _, width) in &columns {
+            table = table.column(if width == 0.0 {
+                Column::remainder().at_least(70.0).clip(true)
+            } else {
+                Column::initial(width).clip(true).resizable(true)
+            });
         }
         table = table
             .auto_shrink([false, false])
@@ -3108,23 +3208,7 @@ impl SftpView {
         let mut menu = None;
         table
             .header(height, |mut header| {
-                let local_columns = [
-                    ("Name", Some(SortBy::Name)),
-                    ("Size", Some(SortBy::Size)),
-                    ("Type", None),
-                    ("Date Modified", Some(SortBy::Changed)),
-                ];
-                let remote_columns = [
-                    ("Name", Some(SortBy::Name)),
-                    ("Size", Some(SortBy::Size)),
-                    ("Type", None),
-                    ("Permissions", Some(SortBy::Rights)),
-                    ("Date Modified", Some(SortBy::Changed)),
-                    ("Owner/Group", None),
-                ];
-                let columns: &[(&str, Option<SortBy>)] =
-                    if remote { &remote_columns } else { &local_columns };
-                for &(text, by) in columns {
+                for &(text, by, _) in &columns {
                     header.col(|ui| {
                         let Some(by) = by else {
                             ui.label(egui::RichText::new(crate::lang::tr(text)).strong());
@@ -3149,7 +3233,7 @@ impl SftpView {
                     };
                     let Some(n) = row.index().checked_sub(1) else {
                         row.col(|ui| cell(ui, "⬆ ..".into()));
-                        for _ in 0..if remote { 5 } else { 3 } {
+                        for _ in 1..columns.len() {
                             row.col(|_| {});
                         }
                         if row.response().double_clicked() {
@@ -3170,18 +3254,18 @@ impl SftpView {
                         }
                         cell(ui, entry.name.clone());
                     });
-                    row.col(|ui| {
-                        if !entry.is_dir {
-                            cell(ui, size_text(entry.size));
-                        }
-                    });
-                    row.col(|ui| cell(ui, type_text(&entry.name, entry.is_dir)));
-                    if remote {
-                        row.col(|ui| cell(ui, rights_text(entry.mode)));
-                    }
-                    row.col(|ui| cell(ui, date_text(entry.modified)));
-                    if remote {
-                        row.col(|ui| cell(ui, format!("{}:{}", entry.uid, entry.gid)));
+                    for &(name, _, _) in columns.iter().skip(1) {
+                        row.col(|ui| match name {
+                            "Size" => {
+                                if !entry.is_dir {
+                                    cell(ui, size_text(entry.size));
+                                }
+                            }
+                            "Type" => cell(ui, type_text(&entry.name, entry.is_dir)),
+                            "Permissions" => cell(ui, rights_text(entry.mode)),
+                            "Date Modified" => cell(ui, date_text(entry.modified)),
+                            _ => cell(ui, format!("{}:{}", entry.uid, entry.gid)),
+                        });
                     }
                     let response = row.response();
                     if response.double_clicked() && entry.is_dir {
@@ -3258,6 +3342,7 @@ impl SftpView {
             pane.summary()
         };
         ui.weak(summary);
+        self.path_editing = editing;
         if let Some(key) = cipher_pick {
             self.event = Some(ViewEvent::Cipher(key));
         }
@@ -3488,6 +3573,7 @@ impl SftpView {
                 self.show_history = false;
             }
             TransferCmd::History => self.toggle_log(),
+            TransferCmd::Details => self.details = !self.details,
             TransferCmd::HidePanel => {
                 self.queue_panel = false;
                 self.event = Some(ViewEvent::QueuePanel(false));
@@ -3563,26 +3649,34 @@ impl SftpView {
         egui::Panel::bottom("sftp status").show(ui, |ui| self.status(ui));
         let mut queue_cmd = None;
         if self.queue_panel {
-            egui::Panel::bottom("sftp queue")
-                .resizable(true)
-                .default_size(250.0)
-                .size_range(150.0..=520.0)
-                .show(ui, |ui| {
-                    let waiting: Vec<(bool, Row)> = self
-                        .waiting
-                        .iter()
-                        .filter_map(|r| self.rows_of(r))
-                        .flat_map(|(up, rows)| rows.into_iter().map(move |r| (up, r)))
-                        .collect();
-                    queue_cmd = queue_panel(
-                        ui,
-                        self.transfer.as_ref(),
-                        &waiting,
-                        &self.archive,
-                        &mut self.queue_tab,
-                        self.last_limit_kbps,
-                    );
-                });
+            let waiting: Vec<(bool, Row)> = self
+                .waiting
+                .iter()
+                .filter_map(|r| self.rows_of(r))
+                .flat_map(|(up, rows)| rows.into_iter().map(move |r| (up, r)))
+                .collect();
+            if self.details {
+                egui::Panel::bottom("sftp queue")
+                    .resizable(true)
+                    .default_size(250.0)
+                    .size_range(150.0..=520.0)
+                    .show(ui, |ui| {
+                        queue_cmd = queue_panel(
+                            ui,
+                            self.transfer.as_ref(),
+                            &waiting,
+                            &self.archive,
+                            &mut self.queue_tab,
+                            self.last_limit_kbps,
+                        );
+                    });
+            } else {
+                egui::Panel::bottom("sftp queue compact")
+                    .resizable(false)
+                    .show(ui, |ui| {
+                        queue_cmd = queue_compact(ui, self.transfer.as_ref(), &waiting, &self.archive);
+                    });
+            }
         }
         let mut arrow = None;
         egui::CentralPanel::default().show(ui, |ui| {
@@ -4534,7 +4628,7 @@ fn file_menu(ui: &mut egui::Ui, menu: &mut Option<Command>, m: FileMenu) {
     if item(ui, "New Folder", "F7", m.usable) {
         *menu = Some(Command::NewFolder);
     }
-    if m.remote && item(ui, "Properties", "F9", m.ready && m.any) {
+    if m.remote && item(ui, "Change Owner / Permissions…", "F9", m.ready && m.any) {
         *menu = Some(Command::Properties);
     }
     if crate::menu::Item::new("Delete", crate::lang::tr("Delete"))
@@ -4580,6 +4674,8 @@ enum TransferCmd {
     History,
     /// Hide the Transfers & Queue panel.
     HidePanel,
+    /// Open or close the details (graph, limits) of the panel.
+    Details,
     /// Empty the line of copies that wait.
     ClearQueue,
     /// Move these again: resume what was cut off, or try a failed one again.
@@ -4745,6 +4841,142 @@ fn speed_graph(ui: &mut egui::Ui, t: &Transfer) -> Option<u32> {
     picked
 }
 
+/// The folded Transfers panel: a line when nothing moves, a few lines with
+/// the running files when something does; Details opens the full panel.
+fn queue_compact(
+    ui: &mut egui::Ui,
+    t: Option<&Transfer>,
+    waiting: &[(bool, Row)],
+    archive: &[(bool, Row)],
+) -> Option<TransferCmd> {
+    let mut cmd = None;
+    let live = t.filter(|t| t.is_running());
+    let rows: Vec<&Row> = live
+        .map(|t| t.rows.iter().filter(|r| !r.child).collect())
+        .unwrap_or_default();
+    let running: Vec<&&Row> = rows.iter().filter(|r| r.state == State::Running).collect();
+    let queued = rows.iter().filter(|r| r.state == State::Queued).count() + waiting.len();
+    let paused = live.is_some_and(|t| t.paused);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(crate::lang::tr("Transfers")).strong());
+        let summary = if live.is_none() && waiting.is_empty() {
+            let failed = archive
+                .iter()
+                .filter(|(_, r)| matches!(r.state, State::Failed | State::Interrupted | State::Skipped))
+                .count();
+            let done = archive
+                .iter()
+                .filter(|(_, r)| matches!(r.state, State::Done | State::Kept))
+                .count();
+            if done + failed == 0 {
+                crate::lang::tr("No transfers")
+            } else {
+                format!("{done} {} · {failed} {}", crate::lang::tr("completed"), crate::lang::tr("failed"))
+            }
+        } else {
+            let active = usize::from(live.is_some() && !paused);
+            let mut text = format!("{active} {}", crate::lang::tr("active"));
+            if paused {
+                text += &format!(" · 1 {}", crate::lang::tr("paused"));
+            }
+            if queued > 0 {
+                text += &format!(" · {queued} {}", crate::lang::tr("queued"));
+            }
+            text
+        };
+        ui.weak(summary);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Hide the panel")).clicked() {
+                cmd = Some(TransferCmd::HidePanel);
+            }
+            if crate::ui::triangle_text(
+                ui,
+                crate::ui::Tri::Up,
+                egui::RichText::new(crate::lang::tr("Details")),
+                ui.visuals().text_color(),
+            )
+            .clicked()
+            {
+                cmd = Some(TransferCmd::Details);
+            }
+        });
+    });
+    let Some(live) = live else {
+        return cmd;
+    };
+    for row in running.iter().take(3) {
+        let fraction = if row.folder { live.fraction() } else { row.fraction() };
+        let counting = live.counting.is_some() && row.folder;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            crate::ui::triangle(
+                ui,
+                if live.upload { crate::ui::Tri::Up } else { crate::ui::Tri::Down },
+                crate::menu::teal(),
+            );
+            ui.allocate_ui(egui::vec2(190.0, 20.0), |ui| {
+                ui.set_width(190.0);
+                ui.add(egui::Label::new(egui::RichText::new(&row.name).strong()).truncate());
+            });
+            let right_w = if paused { 250.0 } else { 190.0 };
+            let bar_w = (ui.available_width() - right_w).max(60.0);
+            ui.allocate_ui(egui::vec2(bar_w, 20.0), |ui| {
+                ui.set_width(bar_w);
+                ui.add_space(4.0);
+                let color = if paused { ORANGE } else { crate::menu::accent() };
+                if counting {
+                    counting_bar(ui, live);
+                } else {
+                    big_bar_colored(ui, fraction, 8.0, color);
+                }
+            });
+            let text = if counting {
+                crate::lang::tr("counting…")
+            } else if paused {
+                format!("{} · {:.0}%", crate::lang::tr("Paused"), fraction * 100.0)
+            } else {
+                format!("{:.0}% · {}/s", fraction * 100.0, size_text(live.speed as u64))
+            };
+            if paused {
+                ui.colored_label(ORANGE, text);
+                if crate::ui::icon_text_button(ui, crate::ui::Glyph::Play, &crate::lang::tr("Resume"), false).clicked() {
+                    cmd = Some(TransferCmd::Pause);
+                }
+                if crate::ui::icon_text_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Cancel"), true).clicked() {
+                    cmd = Some(TransferCmd::Cancel);
+                }
+            } else {
+                ui.weak(text);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Cancel")).clicked() {
+                        cmd = Some(TransferCmd::Cancel);
+                    }
+                    if crate::ui::icon_button(ui, crate::ui::Glyph::Pause, &crate::lang::tr("Pause")).clicked() {
+                        cmd = Some(TransferCmd::Pause);
+                    }
+                });
+            }
+        });
+    }
+    // Before the first file starts (counting) or between files.
+    if running.is_empty() {
+        if let Some(row) = rows.iter().find(|r| r.state == State::Queued) {
+            ui.horizontal(|ui| {
+                ui.weak(format!("{}: {}", crate::lang::tr("Preparing"), row.name));
+                if live.counting.is_some() {
+                    ui.weak(crate::lang::tr("counting…"));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Cancel")).clicked() {
+                        cmd = Some(TransferCmd::Cancel);
+                    }
+                });
+            });
+        }
+    }
+    cmd
+}
+
 /// The "Transfers & Queue" panel: the files of the tabs Queued, In Progress,
 /// Completed and Failed, the speed limit, the speed graph and the progress.
 fn queue_panel(
@@ -4812,6 +5044,16 @@ fn queue_panel(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if crate::ui::icon_button(ui, crate::ui::Glyph::Cross, &crate::lang::tr("Hide the panel")).clicked() {
                 cmd = Some(TransferCmd::HidePanel);
+            }
+            if crate::ui::triangle_text(
+                ui,
+                crate::ui::Tri::Down,
+                egui::RichText::new(crate::lang::tr("Details")),
+                ui.visuals().text_color(),
+            )
+            .clicked()
+            {
+                cmd = Some(TransferCmd::Details);
             }
             let mut mb = if limit_kbps > 0 { limit_kbps } else { last_limit } as f64 / 1024.0;
             if ui
