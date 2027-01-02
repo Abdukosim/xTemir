@@ -800,6 +800,8 @@ pub struct Settings {
     pub sftp_bookmarks: std::collections::BTreeMap<String, Vec<String>>,
     /// The first-run offer of a master password was shown.
     pub master_offered: bool,
+    /// Backup & Restore: the schedule, the folder and what is saved.
+    pub backup: crate::snapshot::BackupSettings,
     /// Look for a new version on GitHub at start.
     pub check_updates: bool,
     /// Write what each session shows to a log file.
@@ -935,6 +937,7 @@ impl Default for Settings {
             sftp_mode: "binary".into(),
             sftp_bookmarks: std::collections::BTreeMap::new(),
             master_offered: false,
+            backup: Default::default(),
             check_updates: true,
             log_sessions: true,
             audit_on: true,

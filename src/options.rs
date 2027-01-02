@@ -14,6 +14,7 @@ use crate::settings::{Gateway, Proxy, ProxyKind};
 use crate::theme;
 use crate::vault::Vault;
 
+mod backups;
 mod extra;
 mod servers;
 pub(crate) mod widgets;
@@ -34,6 +35,7 @@ pub enum Page {
     /// The entries of the KeePass database.
     KeepassEntries,
     Backup,
+    Backups,
     Icons,
     Snippets,
     Appearance,
@@ -75,6 +77,7 @@ const TREE: [Group; 9] = [
             (Page::General, "Language and startup"),
             (Page::Paths, "Paths"),
             (Page::Backup, "Export / Import"),
+            (Page::Backups, "Backup & Restore"),
             (Page::Updates, "Updates"),
         ],
     ),
@@ -508,6 +511,7 @@ pub struct OptionsState {
     confirm_reset: bool,
     /// Moving the configuration paths (Paths page).
     reloc: Reloc,
+    backups: backups::BackupsForm,
     /// Where the window was dragged to, from the centre of the app.
     pub offset: egui::Vec2,
 }
@@ -519,6 +523,8 @@ struct Reloc {
     pending: Option<Pending>,
     message: String,
     failed: bool,
+    /// The paths in the settings changed: Cancel must not bring the old ones back.
+    moved: bool,
 }
 
 /// A move waiting for the user's confirmation.
@@ -865,6 +871,7 @@ impl OptionsState {
             },
             master: MasterForm::default(),
             reloc: Reloc::default(),
+            backups: Default::default(),
             keygen: KeygenForm::new(),
             export: FileForm {
                 path: home_file("xtemir-export.json"),
@@ -1375,6 +1382,8 @@ impl App {
     /// Draws the dialog; returns false when it should close.
     pub fn options_ui(&mut self, ui: &mut egui::Ui, state: &mut OptionsState) -> bool {
         let mut keep = true;
+        // Escape closes the window above this one, not both.
+        let inner_open = state.reloc.pending.is_some() || state.backups.restore.is_some();
         let gateway_label = self.gateway_label();
         let total_w = ui.available_width();
         let body_h = (ui.ctx().content_rect().height() - 190.0).clamp(380.0, 700.0);
@@ -1588,6 +1597,7 @@ impl App {
                                             &mut state.export,
                                             &mut state.import,
                                         ),
+                                        Page::Backups => self.page_backups(ui, &mut state.backups),
                                         Page::Icons => self.page_icons(ui),
                                         Page::Snippets => self.page_snippets(ui),
                                         Page::Appearance => self.page_appearance(ui, false),
@@ -1718,8 +1728,14 @@ impl App {
         if ui.input(|i| i.key_pressed(Key::Escape))
             && state.proxy.is_none()
             && state.gateway.is_none()
+            && !inner_open
         {
             keep = false;
+        }
+        if std::mem::take(&mut state.reloc.moved) {
+            let (now, original) = (&self.settings, &mut state.original);
+            original.keepass_database = now.keepass_database.clone();
+            original.keepass_key_file = now.keepass_key_file.clone();
         }
         if cancel {
             self.settings = state.original.clone();
@@ -1898,6 +1914,7 @@ impl App {
                     .clicked()
             {
                 let done = self.undo_move_config();
+                reloc.moved = true;
                 reloc.failed = done.is_err();
                 reloc.message = match done {
                     Ok(text) => text,
@@ -1914,11 +1931,18 @@ impl App {
         }
         let mut decision = None;
         if let Some(p) = &reloc.pending {
-            egui::Window::new(crate::lang::tr("Move to this folder?"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            // A modal like the settings themselves: a plain window would be
+            // drawn behind them, where nobody can see or click it.
+            let modal = egui::Modal::new(egui::Id::unique("move folder"))
+                .frame(crate::ui::dialog_frame(ui.ctx()))
                 .show(ui.ctx(), |ui| {
+                    ui.set_width(480.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    ui.label(
+                        RichText::new(crate::lang::tr("Move to this folder?"))
+                            .size(15.0)
+                            .strong(),
+                    );
                     ui.label(format!("{}:", p.dir.display()));
                     ui.label(format!(
                         "{} {}, {}",
@@ -1948,7 +1972,7 @@ impl App {
                         "Only the xTemir files listed here are copied. The old files are kept.",
                     ));
                     ui.horizontal(|ui| {
-                        if ui.button(crate::lang::tr("Move")).clicked() {
+                        if primary(ui, &crate::lang::tr("Move")).clicked() {
                             decision = Some(true);
                         }
                         if ui.button(crate::lang::tr("Cancel")).clicked() {
@@ -1956,12 +1980,16 @@ impl App {
                         }
                     });
                 });
+            if modal.should_close() {
+                decision = Some(false);
+            }
         }
         if let Some(go) = decision
             && let Some(p) = reloc.pending.take()
             && go
         {
             self.finish_relocate(p.kind, &p.dir, true, p.reset, reloc);
+            reloc.moved = true;
         }
     }
 

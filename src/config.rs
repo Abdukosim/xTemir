@@ -407,12 +407,14 @@ impl TabStyle {
     }
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Store {
     /// Password of the KeePass database, kept only in the encrypted file so
     /// that the master password opens both. Never exported.
     pub keepass_password: String,
+    /// The separate password of the backups, kept like the one above.
+    pub backup_password: String,
     /// Folders are listed so that empty ones survive a restart.
     pub folders: Vec<String>,
     pub sessions: Vec<Session>,
@@ -558,10 +560,11 @@ impl Store {
             }
             None => {
                 // Without a master password the file is readable by anyone:
-                // the database password must not be in it.
+                // the passwords must not be in it.
                 let mut value = serde_json::to_value(self)?;
                 if let Some(object) = value.as_object_mut() {
                     object.remove("keepass_password");
+                    object.remove("backup_password");
                 }
                 serde_json::to_string_pretty(&value)?
             }
