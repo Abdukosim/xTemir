@@ -415,6 +415,9 @@ impl Default for HubSettings {
 pub struct SessionsLook {
     /// How the hosts are listed: 0 tree of groups, 1 compact list, 2 table.
     pub view: u8,
+    /// The look of the list, with any view: 0 classic, 1 cards, 2 explorer,
+    /// 3 coloured groups.
+    pub style: u8,
     /// The title, the search box and the two buttons at the top of the panel.
     pub show_top: bool,
     /// 0 compact, 1 normal, 2 roomy.
@@ -432,7 +435,7 @@ pub struct SessionsLook {
     /// The number of hosts at the right of a group header.
     pub show_counts: bool,
     /// 0 name A-Z, 1 name Z-A, 2 by host address, 3 last connected,
-    /// 4 PROD first, 5 as saved, 6 by group.
+    /// 4 PROD first, 5 as saved, 6 by group, 7 by protocol.
     pub sort: u8,
     /// 0 connect, 1 open SFTP, 2 properties.
     pub dblclick: u8,
@@ -519,6 +522,7 @@ impl Default for SessionsLook {
     fn default() -> Self {
         Self {
             view: 0,
+            style: 0,
             show_top: true,
             density: 1,
             tag_row: true,

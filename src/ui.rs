@@ -286,7 +286,7 @@ pub fn icon_text_button(ui: &mut egui::Ui, glyph: Glyph, text: &str, danger: boo
 
 /// The pictures of tool bars: thin lines of one weight in a 16 px box. They
 /// are drawn as shapes, so they look the same with every font and system.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Pic {
     Back,
     Forward,
@@ -310,6 +310,13 @@ pub enum Pic {
     Search,
     Plus,
     Dots,
+    Folder,
+    FolderPlus,
+    Filter,
+    Tag,
+    Clock,
+    Terminal,
+    Screen,
 }
 
 /// Height of the tool bar groups and of the fields next to them.
@@ -455,6 +462,38 @@ pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: 
         Pic::Plus => {
             line(&[(-5.0, 0.0), (5.0, 0.0)]);
             line(&[(0.0, -5.0), (0.0, 5.0)]);
+        }
+        Pic::Folder | Pic::FolderPlus => {
+            line(&[
+                (-6.5, 5.5), (-6.5, -5.0), (-2.0, -5.0), (-0.3, -3.0), (6.5, -3.0), (6.5, 5.5), (-6.5, 5.5),
+            ]);
+            if pic == Pic::FolderPlus {
+                line(&[(-2.5, 1.2), (2.5, 1.2)]);
+                line(&[(0.0, -1.3), (0.0, 3.7)]);
+            }
+        }
+        Pic::Filter => {
+            line(&[(-6.0, -4.0), (6.0, -4.0)]);
+            line(&[(-3.7, 0.0), (3.7, 0.0)]);
+            line(&[(-1.5, 4.0), (1.5, 4.0)]);
+        }
+        Pic::Tag => {
+            line(&[(-6.0, -6.0), (0.0, -6.0), (6.5, 0.5), (0.5, 6.5), (-6.0, 0.0), (-6.0, -6.0)]);
+            p.circle_filled(c + k * egui::vec2(-3.0, -3.0), 1.2 * k, color);
+        }
+        Pic::Clock => {
+            p.circle_stroke(c, 6.2 * k, st);
+            line(&[(0.0, -3.5), (0.0, 0.3), (2.6, 1.8)]);
+        }
+        Pic::Terminal => {
+            line(&[(-5.5, -4.5), (-1.0, 0.0), (-5.5, 4.5)]);
+            line(&[(0.5, 5.0), (6.0, 5.0)]);
+        }
+        Pic::Screen => {
+            let screen = egui::Rect::from_min_max(c + k * egui::vec2(-6.5, -5.5), c + k * egui::vec2(6.5, 3.0));
+            p.rect_stroke(screen, 1.5, st, egui::StrokeKind::Middle);
+            line(&[(0.0, 3.0), (0.0, 6.0)]);
+            line(&[(-3.0, 6.0), (3.0, 6.0)]);
         }
         Pic::Dots => {
             for y in [-4.5, 0.0, 4.5] {

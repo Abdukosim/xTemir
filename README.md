@@ -21,8 +21,9 @@ bug reports are welcome.
 - Session Manager with nested groups, a choice of group icons and a filter
 - Ctrl/Shift+click to select several sessions, drag them onto a group, or
   right-click for "Group Selected"
-- The Sessions panel as a tree, a compact list or a table; its top area (title,
-  search, buttons) can be hidden
+- The Sessions panel as a tree, a compact list or a table, each in four styles
+  (classic, cards, explorer, colored groups); its top area (title, search,
+  buttons) can be hidden
 - *Snippets > Run on Hosts*: runs a snippet or a script on several SSH hosts at
   once and shows the output of each
 - Two pane SFTP window

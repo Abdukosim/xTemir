@@ -10,6 +10,8 @@ use crate::app::{Action, App};
 use crate::icons::{self, Look};
 
 pub mod hub;
+mod looks;
+pub use looks::Tab;
 pub mod theme;
 
 /// Marks a drag of the selected sessions.
@@ -110,6 +112,17 @@ fn draw_tags_right(
     if total == 0.0 { right } else { left }
 }
 
+/// Where a row stands, for the looks that care.
+#[derive(Clone, Copy, Default)]
+struct Place {
+    /// The colour of the group (only in the coloured groups).
+    lane: Option<Color32>,
+    /// The last row of its group.
+    last: bool,
+    /// One of the small cards side by side.
+    mini: bool,
+}
+
 /// The address of a host in the chosen form (`SessionsLook::ip_format`).
 fn shown_address(session: &crate::config::Session, format: u8) -> String {
     match format {
@@ -126,6 +139,13 @@ fn shown_address(session: &crate::config::Session, format: u8) -> String {
 /// The names of the views of the panel, by `SessionsLook::view`.
 pub const VIEWS: [&str; 3] = ["Tree", "Compact list", "Table"];
 
+/// The looks of the panel, by `SessionsLook::style`; any of them goes with any view.
+pub const STYLES: [&str; 4] = ["Classic", "Cards", "Explorer", "Colored groups"];
+pub const CLASSIC: u8 = 0;
+pub const CARDS: u8 = 1;
+pub const EXPLORER: u8 = 2;
+pub const COLORED: u8 = 3;
+
 /// Text on one line, cut with "…" at `width`.
 fn cut_text(
     painter: &egui::Painter,
@@ -139,23 +159,35 @@ fn cut_text(
     painter.layout_job(job)
 }
 
-/// The columns of the table (name, address and, in a wide panel, group) in a
-/// row: from the status dot to the ⋮ button.
-fn table_columns(row: egui::Rect) -> Vec<(f32, f32)> {
+/// A column of the table.
+#[derive(Clone, Copy, PartialEq)]
+enum Column {
+    Name,
+    Address,
+    Group,
+    Type,
+    Last,
+}
+
+/// The columns of the table that fit in a row, from the status dot to the ⋮
+/// button: the coloured groups show the group by its colour, the others by name.
+fn table_columns(row: egui::Rect, style: u8) -> Vec<(Column, f32, f32)> {
+    use Column::*;
     let (left, right) = (row.left() + 22.0, row.right() - 20.0);
     let width = (right - left).max(0.0);
-    let parts: &[f32] = if width >= 250.0 {
-        &[0.44, 0.32, 0.24]
-    } else {
-        &[0.58, 0.42]
+    let parts: &[(Column, f32)] = match style {
+        COLORED if width >= 300.0 => &[(Name, 0.38), (Address, 0.32), (Type, 0.14), (Last, 0.16)],
+        COLORED if width >= 230.0 => &[(Name, 0.44), (Address, 0.38), (Type, 0.18)],
+        _ if style != COLORED && width >= 250.0 => &[(Name, 0.44), (Address, 0.32), (Group, 0.24)],
+        _ => &[(Name, 0.58), (Address, 0.42)],
     };
     let mut x = left;
     parts
         .iter()
-        .map(|p| {
+        .map(|(column, p)| {
             let from = x;
             x += width * p;
-            (from, x - 6.0)
+            (*column, from, x - 6.0)
         })
         .collect()
 }
@@ -249,7 +281,11 @@ impl App {
         let th = self.sessions_theme.theme.panel.clone();
         let visuals = ui.visuals().clone();
         // A little apart from the panels around it.
+        let explorer = self.settings.sessions_look.style == EXPLORER;
         let fill = th.fill.unwrap_or_else(|| {
+            if explorer {
+                return visuals.extreme_bg_color;
+            }
             visuals
                 .panel_fill
                 .lerp_to_gamma(visuals.faint_bg_color, 0.6)
@@ -270,14 +306,24 @@ impl App {
                 egui::Frame::new()
                     .fill(fill)
                     .inner_margin(egui::Margin::symmetric(
-                        th.margin_x.round() as i8,
+                        // The bands of the explorer go from edge to edge.
+                        if explorer {
+                            0
+                        } else {
+                            th.margin_x.round() as i8
+                        },
                         th.margin_y.round() as i8,
                     )),
             )
             .show(ui, |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                 if self.settings.sessions_look.show_top {
-                    self.manager_title(ui, actions);
+                    if explorer {
+                        self.looks_margin()
+                            .show(ui, |ui| self.manager_title(ui, actions));
+                    } else {
+                        self.manager_title(ui, actions);
+                    }
                 }
                 self.manager(ui, actions);
             });
@@ -292,12 +338,18 @@ impl App {
     /// The title bar of the Session Manager with its pin and close buttons.
     fn manager_title(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(crate::lang::tr("Sessions"))
-                    .size(self.sessions_theme.theme.panel.title_size)
-                    .strong(),
-            );
-            if self.settings.sessions_look.show_total {
+            let title = crate::lang::tr("Sessions");
+            let size = self.sessions_theme.theme.panel.title_size;
+            let explorer = self.settings.sessions_look.style == EXPLORER;
+            ui.label(if explorer {
+                egui::RichText::new(title.to_uppercase())
+                    .size(size - 3.0)
+                    .weak()
+            } else {
+                egui::RichText::new(title).size(size).strong()
+            });
+            // The explorer has the number at the bottom.
+            if self.settings.sessions_look.show_total && !explorer {
                 egui::Frame::new()
                     .fill(ui.visuals().faint_bg_color)
                     .corner_radius(self.sessions_theme.theme.panel.count_radius)
@@ -331,6 +383,9 @@ impl App {
                     if crate::app::hub_button(ui, 16.0, color, "Open the Modern Hub", true, false) {
                         actions.push(Action::Hub);
                     }
+                }
+                if explorer {
+                    self.explorer_buttons(ui, actions);
                 }
             });
         });
@@ -415,14 +470,7 @@ impl App {
 
     /// The `⚙` button beside the search box: which hosts the list shows.
     fn filter_button(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
-        let mut labels: Vec<String> = self
-            .store
-            .sessions
-            .iter()
-            .map(|s| self.proto_label(s))
-            .collect();
-        labels.sort();
-        labels.dedup();
+        let labels = self.proto_labels();
         let active = self.proto_filter.is_some() || self.fav_only;
         let button = egui::Button::new(egui::RichText::new("☰").color(if active {
             crate::menu::accent()
@@ -433,7 +481,25 @@ impl App {
         let r = ui
             .add(button)
             .on_hover_text(crate::lang::tr("Filter the list"));
-        egui::Popup::menu(&r).show(|ui| {
+        self.filter_popup(&r, &labels);
+    }
+
+    /// The protocols of the hosts, for the filter.
+    fn proto_labels(&self) -> Vec<String> {
+        let mut labels: Vec<String> = self
+            .store
+            .sessions
+            .iter()
+            .map(|s| self.proto_label(s))
+            .collect();
+        labels.sort();
+        labels.dedup();
+        labels
+    }
+
+    /// What opens under the filter button.
+    fn filter_popup(&mut self, button: &egui::Response, labels: &[String]) {
+        egui::Popup::menu(button).show(|ui| {
             ui.set_min_width(150.0);
             crate::menu::title(ui, crate::lang::tr("Protocol"));
             if ui
@@ -442,7 +508,7 @@ impl App {
             {
                 self.proto_filter = None;
             }
-            for l in &labels {
+            for l in labels {
                 if ui
                     .selectable_label(self.proto_filter.as_deref() == Some(l.as_str()), l)
                     .clicked()
@@ -467,6 +533,7 @@ impl App {
         // corners.
         self.sessions_theme.refresh(ui.ctx());
         let show_top = self.settings.sessions_look.show_top;
+        let style = self.settings.sessions_look.style.min(COLORED);
         if !show_top {
             // Nobody could see or clear a filter whose controls are hidden.
             self.filter.clear();
@@ -505,6 +572,10 @@ impl App {
                 visuals.widgets.inactive.weak_bg_fill =
                     visuals.widgets.inactive.weak_bg_fill.gamma_multiply(1.25);
                 visuals.extreme_bg_color = visuals.extreme_bg_color.gamma_multiply(0.9);
+            }
+            if style != CLASSIC {
+                self.looks_top(ui, height, actions);
+                return;
             }
             if show_top && self.settings.sessions_look.show_search {
                 ui.horizontal(|ui| {
@@ -580,10 +651,12 @@ impl App {
         });
         // Below the buttons, so that selecting never shifts the tree.
         if self.selected.len() > 1 {
-            ui.weak(crate::lang::msg(&format!(
-                "{} selected",
-                self.selected.len()
-            )));
+            self.looks_margin().show(ui, |ui| {
+                ui.weak(crate::lang::msg(&format!(
+                    "{} selected",
+                    self.selected.len()
+                )));
+            });
         }
         ui.add_space(6.0);
 
@@ -631,7 +704,18 @@ impl App {
                 visible.remove(&i);
             }
         }
+        let tab = self.looks_tab();
+        match tab {
+            looks::Tab::All => {}
+            looks::Tab::Favorites => visible.retain(|&i| self.store.sessions[i].favorite),
+            looks::Tab::Recent => {
+                let recent = self.recent_sessions(self.settings.sessions_look.recent_max as usize);
+                visible.retain(|i| recent.iter().any(|(r, _)| r == i));
+            }
+        }
         let folders = self.store.all_folders();
+        // Before the list, which takes the rest of the height.
+        self.looks_footer(ui, actions);
 
         ui.spacing_mut().scroll.floating = false;
         ui.spacing_mut().scroll.bar_inner_margin = 2.0;
@@ -642,8 +726,8 @@ impl App {
                 // Room left and right, so group headers and the scrollbar are not cut.
                 egui::Frame::new()
                     .inner_margin(egui::Margin {
-                        left: 6,
-                        right: 8,
+                        left: if style == EXPLORER { 0 } else { 6 },
+                        right: if style == EXPLORER { 0 } else { 8 },
                         top: 0,
                         bottom: 0,
                     })
@@ -655,7 +739,8 @@ impl App {
                         let filtering = !filter.is_empty()
                             || self.tag_filter.is_some()
                             || self.fav_only
-                            || self.proto_filter.is_some();
+                            || self.proto_filter.is_some()
+                            || tab != looks::Tab::All;
                         let flat = self.settings.sessions_look.view != 0;
                         // The list and the table have every host once.
                         let mut favorites: Vec<usize> = visible
@@ -663,11 +748,20 @@ impl App {
                             .copied()
                             .filter(|&i| {
                                 !flat
+                                    && style != COLORED
                                     && self.store.sessions[i].favorite
                                     && self.settings.sessions_look.show_favorites
                             })
                             .collect();
                         favorites.sort_by_key(|&i| (self.store.sessions[i].name.to_lowercase(), i));
+                        if style != CLASSIC {
+                            // Rows join or keep their own gaps.
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            self.looks_list(
+                                ui, &favorites, &folders, &visible, filtering, &mut order, actions,
+                            );
+                            favorites.clear();
+                        }
                         if !favorites.is_empty()
                             && section(
                                 ui,
@@ -678,11 +772,13 @@ impl App {
                         {
                             for i in favorites {
                                 ui.push_id(("favorite", i), |ui| {
-                                    self.session_row(ui, i, &folders, actions)
+                                    self.session_row(ui, i, &folders, Place::default(), actions)
                                 });
                             }
                         }
-                        if flat {
+                        if style != CLASSIC {
+                            // Drawn above.
+                        } else if flat {
                             self.flat(ui, &folders, &visible, &mut order, actions);
                         } else if section(ui, "groups", &crate::lang::tr("GROUPS"), &th.section) {
                             self.tree(ui, "", &folders, &visible, filtering, &mut order, actions);
@@ -701,8 +797,12 @@ impl App {
                                 actions.push(Action::Import);
                             }
                         }
-                        self.tags_section(ui);
-                        self.recent_section(ui, actions);
+                        if style == CLASSIC {
+                            self.tags_section(ui);
+                            self.recent_section(ui, actions);
+                        } else {
+                            self.looks_sections(ui, actions);
+                        }
                         // The empty space below: drop here to leave all groups.
                         let size = ui.available_size().max(egui::vec2(0.0, 30.0));
                         let rest = ui.allocate_response(size, Sense::click());
@@ -986,6 +1086,18 @@ impl App {
                 .iter()
                 .filter(|s| &s.folder == folder || s.folder.starts_with(&prefix))
                 .count();
+            if self.settings.sessions_look.style != CLASSIC {
+                let group = looks::GroupRow {
+                    folder,
+                    siblings: &siblings,
+                    color,
+                    count,
+                    state,
+                    filtering,
+                };
+                self.looks_group(ui, group, folders, visible, order, actions);
+                continue;
+            }
             let style = match th.group.style.as_str() {
                 "cards" => 0,
                 "flat" => 1,
@@ -1155,111 +1267,7 @@ impl App {
                 let moved = self.selected.iter().copied().collect();
                 actions.push(Action::Move(moved, folder.clone()));
             }
-            row.context_menu(|ui| {
-                let shown = folder.rsplit('/').next().unwrap_or(folder).to_string();
-                crate::menu::header(ui, crate::menu::Mark::Icon("Group"), &shown, "");
-                if crate::iconset::button(ui, "New Session…", "New Session…", true).clicked() {
-                    actions.push(Action::New(folder.clone()));
-                }
-                if crate::iconset::button(ui, "New Subgroup", "New Subgroup…", true).clicked() {
-                    actions.push(Action::NewFolder(folder.clone(), Vec::new()));
-                }
-                if crate::iconset::button(ui, "Name and Icon", "Name and Icon…", true).clicked() {
-                    actions.push(Action::EditFolder(folder.clone()));
-                }
-                if crate::iconset::button(ui, "Name and Icon", "Group look settings…", true)
-                    .clicked()
-                {
-                    actions.push(Action::Options(crate::options::Page::SessionsPanel));
-                }
-                let mut new_icon: Option<Option<String>> = None;
-                crate::iconset::submenu(ui, "Name and Icon", &crate::lang::tr("Icon"), |ui| {
-                    let tint = chosen
-                        .as_ref()
-                        .map_or(ui.visuals().weak_text_color(), |l| l.color);
-                    if ui.button(crate::lang::tr("Automatic (by name)")).clicked() {
-                        new_icon = Some(None);
-                        ui.close();
-                    }
-                    for (kind, label) in crate::kindicon::KINDS {
-                        ui.horizontal(|ui| {
-                            crate::kindicon::show(ui, kind, tint, 16.0);
-                            if ui.button(crate::lang::tr(label)).clicked() {
-                                new_icon = Some(Some(format!(
-                                    "kind:{kind} #{:02x}{:02x}{:02x}",
-                                    tint.r(),
-                                    tint.g(),
-                                    tint.b()
-                                )));
-                                ui.close();
-                            }
-                        });
-                    }
-                });
-                if let Some(choice) = new_icon {
-                    match choice {
-                        Some(text) => {
-                            self.store.icons.insert(folder.clone(), text);
-                        }
-                        None => {
-                            self.store.icons.remove(folder);
-                        }
-                    }
-                    self.save();
-                }
-                if crate::iconset::button(ui, "Set Color", "Set Color…", true).clicked() {
-                    actions.push(Action::SetColor(crate::app::ColorTarget::Group(
-                        folder.clone(),
-                    )));
-                }
-                if crate::iconset::button(
-                    ui,
-                    "Login for All Sessions",
-                    "Login for All Sessions…",
-                    true,
-                )
-                .on_hover_text(crate::lang::tr(
-                    "One KeePass login (and login script) for every session in the group",
-                ))
-                .clicked()
-                {
-                    actions.push(Action::GroupLogin(folder.clone()));
-                }
-                let inside: Vec<_> = self
-                    .store
-                    .sessions
-                    .iter()
-                    .filter(|s| {
-                        s.is_ssh() && (&s.folder == folder || s.folder.starts_with(&prefix))
-                    })
-                    .cloned()
-                    .collect();
-                if crate::iconset::button(ui, "Snippet", "Run a script…", !inside.is_empty())
-                    .on_hover_text(crate::lang::tr(
-                        "Runs a snippet or a script on every SSH host of the group",
-                    ))
-                    .clicked()
-                {
-                    actions.push(Action::ScriptOnHosts(inside));
-                }
-                if !self.settings.gateways.is_empty()
-                    && crate::iconset::button(
-                        ui,
-                        "Gateway for All Sessions",
-                        "Gateway for All Sessions…",
-                        true,
-                    )
-                    .on_hover_text(crate::lang::tr(
-                        "Send every session in the group through one gateway",
-                    ))
-                    .clicked()
-                {
-                    actions.push(Action::GroupGateway(folder.clone()));
-                }
-                if crate::iconset::danger(ui, "Delete Group", "Delete Group", true).clicked() {
-                    actions.push(Action::DeleteFolder(folder.clone()));
-                }
-            });
+            row.context_menu(|ui| self.group_menu(ui, folder, actions));
         }
 
         let mut here: Vec<usize> = visible
@@ -1268,9 +1276,126 @@ impl App {
             .filter(|&i| self.store.sessions[i].folder == parent)
             .collect();
         self.sort_hosts(&mut here);
+        let style = self.settings.sessions_look.style;
+        if parent.is_empty() && !here.is_empty() && (style == CARDS || style == COLORED) {
+            // Hosts without a group stand apart from the last group.
+            ui.add_space(8.0);
+        }
+        let lane = self.lane_color(parent);
+        let last = here.last().copied();
         for i in here {
             order.push(i);
-            self.session_row(ui, i, folders, actions);
+            let place = Place {
+                lane,
+                last: last == Some(i) && !parent.contains('/'),
+                mini: false,
+            };
+            self.session_row(ui, i, folders, place, actions);
+        }
+    }
+
+    /// The right-click menu of a group.
+    fn group_menu(&mut self, ui: &mut egui::Ui, folder: &str, actions: &mut Vec<Action>) {
+        let prefix = format!("{folder}/");
+        let chosen = self.store.icons.get(folder).map(|t| Look::parse(t));
+        let shown = folder.rsplit('/').next().unwrap_or(folder).to_string();
+        crate::menu::header(ui, crate::menu::Mark::Icon("Group"), &shown, "");
+        if crate::iconset::button(ui, "New Session…", "New Session…", true).clicked() {
+            actions.push(Action::New(folder.to_string()));
+        }
+        if crate::iconset::button(ui, "New Subgroup", "New Subgroup…", true).clicked() {
+            actions.push(Action::NewFolder(folder.to_string(), Vec::new()));
+        }
+        if crate::iconset::button(ui, "Name and Icon", "Name and Icon…", true).clicked() {
+            actions.push(Action::EditFolder(folder.to_string()));
+        }
+        if crate::iconset::button(ui, "Name and Icon", "Group look settings…", true).clicked() {
+            actions.push(Action::Options(crate::options::Page::SessionsPanel));
+        }
+        let mut new_icon: Option<Option<String>> = None;
+        crate::iconset::submenu(ui, "Name and Icon", &crate::lang::tr("Icon"), |ui| {
+            let tint = chosen
+                .as_ref()
+                .map_or(ui.visuals().weak_text_color(), |l| l.color);
+            if ui.button(crate::lang::tr("Automatic (by name)")).clicked() {
+                new_icon = Some(None);
+                ui.close();
+            }
+            for (kind, label) in crate::kindicon::KINDS {
+                ui.horizontal(|ui| {
+                    crate::kindicon::show(ui, kind, tint, 16.0);
+                    if ui.button(crate::lang::tr(label)).clicked() {
+                        new_icon = Some(Some(format!(
+                            "kind:{kind} #{:02x}{:02x}{:02x}",
+                            tint.r(),
+                            tint.g(),
+                            tint.b()
+                        )));
+                        ui.close();
+                    }
+                });
+            }
+        });
+        if let Some(choice) = new_icon {
+            match choice {
+                Some(text) => {
+                    self.store.icons.insert(folder.to_string(), text);
+                }
+                None => {
+                    self.store.icons.remove(folder);
+                }
+            }
+            self.save();
+        }
+        if crate::iconset::button(ui, "Set Color", "Set Color…", true).clicked() {
+            actions.push(Action::SetColor(crate::app::ColorTarget::Group(
+                folder.to_string(),
+            )));
+        }
+        if crate::iconset::button(
+            ui,
+            "Login for All Sessions",
+            "Login for All Sessions…",
+            true,
+        )
+        .on_hover_text(crate::lang::tr(
+            "One KeePass login (and login script) for every session in the group",
+        ))
+        .clicked()
+        {
+            actions.push(Action::GroupLogin(folder.to_string()));
+        }
+        let inside: Vec<_> = self
+            .store
+            .sessions
+            .iter()
+            .filter(|s| s.is_ssh() && (s.folder == folder || s.folder.starts_with(&prefix)))
+            .cloned()
+            .collect();
+        if crate::iconset::button(ui, "Snippet", "Run a script…", !inside.is_empty())
+            .on_hover_text(crate::lang::tr(
+                "Runs a snippet or a script on every SSH host of the group",
+            ))
+            .clicked()
+        {
+            actions.push(Action::ScriptOnHosts(inside));
+        }
+        if !self.settings.gateways.is_empty()
+            && crate::iconset::button(
+                ui,
+                "Gateway for All Sessions",
+                "Gateway for All Sessions…",
+                true,
+            )
+            .on_hover_text(crate::lang::tr(
+                "Send every session in the group through one gateway",
+            ))
+            .clicked()
+        {
+            actions.push(Action::GroupGateway(folder.to_string()));
+        }
+        if crate::iconset::danger(ui, "Delete Group", "Delete Group", true).clicked() {
+            actions.push(Action::DeleteFolder(folder.to_string()));
         }
     }
 
@@ -1298,6 +1423,7 @@ impl App {
             4 => here.sort_by_key(|&i| !self.store.sessions[i].has_prod_tag()),
             5 => here.sort(),
             6 => here.sort_by_key(|&i| self.store.sessions[i].folder.to_lowercase()),
+            7 => here.sort_by_key(|&i| self.proto_label(&self.store.sessions[i])),
             _ => {}
         }
     }
@@ -1318,7 +1444,11 @@ impl App {
         }
         for i in hosts {
             order.push(i);
-            self.session_row(ui, i, folders, actions);
+            let place = Place {
+                lane: self.lane_color(&self.store.sessions[i].folder),
+                ..Default::default()
+            };
+            self.session_row(ui, i, folders, place, actions);
         }
     }
 
@@ -1332,19 +1462,27 @@ impl App {
         let look = &self.settings.sessions_look;
         let inner = rect.shrink2(egui::vec2(look.row_margin + 3.0, 0.0));
         let mut sort = look.sort;
-        for (n, (from, to)) in table_columns(inner).into_iter().enumerate() {
+        for (column, from, to) in table_columns(inner, look.style) {
             let cell = egui::Rect::from_x_y_ranges(from..=to, rect.y_range());
             let r = ui
-                .interact(cell, ui.scope_id().with(("column", n)), Sense::click())
+                .interact(
+                    cell,
+                    ui.scope_id().with(("column", column as u8)),
+                    Sense::click(),
+                )
                 .on_hover_text(crate::lang::tr("Click to sort by this column"));
-            let (title, mark) = match (n, sort) {
-                (0, 0) => ("Name", " ⏶"),
-                (0, 1) => ("Name", " ⏷"),
-                (0, _) => ("Name", ""),
-                (1, 2) => ("Address", " ⏶"),
-                (1, _) => ("Address", ""),
-                (_, 6) => ("Group", " ⏶"),
-                _ => ("Group", ""),
+            let (title, mark) = match (column, sort) {
+                (Column::Name, 0) => ("Name", " ⏶"),
+                (Column::Name, 1) => ("Name", " ⏷"),
+                (Column::Name, _) => ("Name", ""),
+                (Column::Address, 2) => ("Address", " ⏶"),
+                (Column::Address, _) => ("Address", ""),
+                (Column::Group, 6) => ("Group", " ⏶"),
+                (Column::Group, _) => ("Group", ""),
+                (Column::Type, 7) => ("Type", " ⏶"),
+                (Column::Type, _) => ("Type", ""),
+                (Column::Last, 3) => ("Last", " ⏷"),
+                (Column::Last, _) => ("Last", ""),
             };
             let color = if r.hovered() {
                 ui.visuals().strong_text_color()
@@ -1361,11 +1499,13 @@ impl App {
             let pos = egui::pos2(from, rect.center().y - text.size().y / 2.0);
             ui.painter().galley(pos, text, color);
             if r.clicked() {
-                sort = match n {
-                    0 if sort == 0 => 1,
-                    0 => 0,
-                    1 => 2,
-                    _ => 6,
+                sort = match column {
+                    Column::Name if sort == 0 => 1,
+                    Column::Name => 0,
+                    Column::Address => 2,
+                    Column::Group => 6,
+                    Column::Type => 7,
+                    Column::Last => 3,
                 };
             }
         }
@@ -1395,6 +1535,19 @@ impl App {
                 ui.close();
             }
         }
+        crate::menu::section(ui, "Style");
+        for (n, name) in STYLES.into_iter().enumerate() {
+            let on = usize::from(self.settings.sessions_look.style) == n;
+            if crate::menu::Item::new("", crate::lang::tr(name))
+                .radio(on)
+                .show(ui)
+                .clicked()
+            {
+                self.settings.sessions_look.style = n as u8;
+                self.save_settings();
+                ui.close();
+            }
+        }
         crate::menu::separator(ui);
         if crate::menu::Item::new("", crate::lang::tr("Top area"))
             .switch(self.settings.sessions_look.show_top)
@@ -1419,6 +1572,7 @@ impl App {
         ui: &mut egui::Ui,
         i: usize,
         folders: &[String],
+        place: Place,
         actions: &mut Vec<Action>,
     ) {
         let session = self.store.sessions[i].clone();
@@ -1440,7 +1594,12 @@ impl App {
                 + (self.settings.sessions_look.row_pad + 2.0) * 2.0
         };
         let mut look_now = self.settings.sessions_look.clone();
-        if view == 2 {
+        let style = look_now.style.min(COLORED);
+        if style != CLASSIC {
+            height = looks::row_height(&look_now, size, place);
+            look_now.hover_buttons &= !place.mini;
+        }
+        if view == 2 || style != CLASSIC {
             look_now.wrap_names = false;
             look_now.dot_right = false;
         }
@@ -1478,7 +1637,14 @@ impl App {
                 Sense::click()
             },
         );
-        ui.add_space(look_now.row_gap + if view == 0 { 2.0 } else { 0.0 });
+        ui.add_space(
+            look_now.row_gap
+                + match style {
+                    CLASSIC if view == 0 => 2.0,
+                    CARDS => 4.0,
+                    _ => 0.0,
+                },
+        );
         let hit = rect;
         let rect = rect.shrink2(egui::vec2(look_now.row_margin + 3.0, 0.0));
         let _ = hit;
@@ -1509,7 +1675,16 @@ impl App {
             session.name
         ));
         let hover = response.hovered() || ui.rect_contains_pointer(rect);
-        if ui.is_rect_visible(rect) {
+        if style != CLASSIC {
+            let row = looks::RowState {
+                open,
+                selected,
+                hover,
+                buttons: look_now.hover_buttons,
+                place,
+            };
+            self.looks_row(ui, rect, &session, row);
+        } else if ui.is_rect_visible(rect) {
             let visuals = ui.visuals();
             let painter = ui.painter();
             let rad = self.settings.sessions_look.row_radius;
@@ -1680,8 +1855,8 @@ impl App {
                 } else {
                     rect.right()
                 };
-                let columns = table_columns(row_rect);
-                for (n, ((from, to), cell)) in columns.into_iter().zip(cells).enumerate() {
+                let columns = table_columns(row_rect, CLASSIC);
+                for (n, ((_, from, to), cell)) in columns.into_iter().zip(cells).enumerate() {
                     let mut to = to.min(end);
                     if to - from < 12.0 {
                         continue;
@@ -1826,7 +2001,7 @@ impl App {
             }
         }
         let mut button_hit = false;
-        if hover && self.settings.sessions_look.hover_buttons {
+        if hover && look_now.hover_buttons {
             let side = th.row.button_side;
             let accent = ui.visuals().selection.bg_fill;
             for (n, tip) in ["Connect", "Open SFTP", "Properties"]
@@ -1886,7 +2061,8 @@ impl App {
         let dots_resp = ui
             .interact(dots, ui.scope_id().with(("row menu", i)), Sense::click())
             .on_hover_text(crate::lang::tr("More"));
-        if ui.is_rect_visible(rect) {
+        // The other looks keep a row calm until the pointer is on it.
+        if ui.is_rect_visible(rect) && (style == CLASSIC || hover) {
             let c = if dots_resp.hovered() || hover {
                 ui.visuals().strong_text_color()
             } else {
