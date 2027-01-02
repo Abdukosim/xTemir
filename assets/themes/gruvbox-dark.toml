@@ -1,0 +1,18 @@
+id = "gruvbox_dark"
+name = "Gruvbox Dark"
+
+[interface]
+panel = "#282828"
+window = "#3c3836"
+sunken = "#1d2021"
+faint = "#32302f"
+text = "#ebdbb2"
+weak_text = "#a89984"
+line = "#504945"
+button = "#3c3836"
+button_hover = "#504945"
+accent = "#fabd2f"
+ok = "#b8bb26"
+warn = "#fe8019"
+error = "#fb6a55"
+info = "#d3869b"

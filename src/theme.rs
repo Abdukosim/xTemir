@@ -1,4 +1,6 @@
-//! Terminal colour schemes.
+//! Colour themes of the interface and of the terminal.
+
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32};
 
@@ -23,182 +25,71 @@ impl Scheme {
     }
 }
 
-const STANDARD: [u32; 16] = [
-    0x1c1f26, 0xcd4a4a, 0x4eb05c, 0xc7a23a, 0x4a7fd6, 0xa862c4, 0x3aa7b5, 0xc4c8d0, 0x686f7d,
-    0xf06c6c, 0x71d47f, 0xecc85a, 0x6fa3f5, 0xcb85e6, 0x5ccbda, 0xf4f6fa,
-];
-const SOLARIZED: [u32; 16] = [
-    0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5, 0x586e75,
-    0xcb4b16, 0x859900, 0xb58900, 0x268bd2, 0x6c71c4, 0x2aa198, 0x93a1a1,
-];
-
-const fn scheme(
-    name: &'static str,
-    background: u32,
-    foreground: u32,
-    cursor: u32,
-    selection: u32,
-    ansi: [u32; 16],
-) -> Scheme {
-    Scheme {
-        name,
-        background: rgb(background),
-        foreground: rgb(foreground),
-        cursor: rgb(cursor),
-        selection: rgb(selection),
-        ansi,
-    }
+/// One theme file: colours of the interface, of the terminal, or both.
+pub struct Theme {
+    /// What the settings keep for an interface theme.
+    pub key: &'static str,
+    pub name: &'static str,
+    pub palette: Option<Palette>,
+    pub scheme: Option<Scheme>,
+    /// The file of a theme of the user; `None` for a built-in one.
+    pub file: Option<PathBuf>,
+    /// The file as it is written, for export.
+    pub text: String,
 }
 
-pub const SCHEMES: &[Scheme] = &[
-    scheme("xTemir", 0x1f1c19, 0xe9e2d6, 0xc8803a, 0x4a3a2b, STANDARD),
-    scheme("Dark", 0x101216, 0xd0d4da, 0xd0d4da, 0x2d4f7c, STANDARD),
-    scheme(
-        "Desert",
-        0x333333,
-        0xffffff,
-        0xf0e68c,
-        0x6b6b2f,
-        [
-            0x4d4d4d, 0xff6b6b, 0x9acd32, 0xf0e68c, 0x87ceeb, 0xffa0a0, 0xffd700, 0xf5deb3,
-            0x7f7f7f, 0xff8787, 0x98fb98, 0xffff9e, 0xadd8ff, 0xffc0c0, 0xffe34d, 0xffffff,
-        ],
-    ),
-    scheme(
-        "Monokai",
-        0x272822,
-        0xf8f8f2,
-        0xf8f8f0,
-        0x49483e,
-        [
-            0x272822, 0xf92672, 0xa6e22e, 0xf4bf75, 0x66d9ef, 0xae81ff, 0xa1efe4, 0xf8f8f2,
-            0x75715e, 0xf92672, 0xa6e22e, 0xf4bf75, 0x66d9ef, 0xae81ff, 0xa1efe4, 0xf9f8f5,
-        ],
-    ),
-    scheme(
-        "GitHub Light",
-        0xffffff,
-        0x1f2328,
-        0x1f2328,
-        0xb6e3ff,
-        [
-            0x24292f, 0xcf222e, 0x116329, 0x953800, 0x0550ae, 0x8250df, 0x1b7c83, 0x6e7781,
-            0x57606a, 0xa40e26, 0x1a7f37, 0x633c01, 0x0969da, 0x6639ba, 0x136e75, 0x8c959f,
-        ],
-    ),
-    scheme(
-        "Solarized Dark",
-        0x002b36,
-        0x93a1a1,
-        0x93a1a1,
-        0x0f4b5a,
-        SOLARIZED,
-    ),
-    scheme(
-        "Solarized Light",
-        0xfdf6e3,
-        0x073642,
-        0x073642,
-        0xe6d9a8,
-        [
-            0x073642, 0xc42724, 0x5c6e00, 0x8a6800, 0x1a6fae, 0xb02a6f, 0x1a7a72, 0x6b6a5e,
-            0x4f666e, 0xa5371a, 0x4d5c00, 0x735700, 0x125a8f, 0x5b60b0, 0x14665f, 0x839496,
-        ],
-    ),
-    scheme(
-        "One Light",
-        0xfafafa,
-        0x232429,
-        0x232429,
-        0xd3dcf5,
-        [
-            0x232429, 0xca1243, 0x35792f, 0x8f5e00, 0x3161d6, 0x9c239a, 0x0a7285, 0x6a6c74,
-            0x4f525d, 0xa80f38, 0x2a6325, 0x754d00, 0x2450b5, 0x831d81, 0x085d6d, 0x8e9099,
-        ],
-    ),
-    scheme(
-        "Catppuccin Latte",
-        0xeff1f5,
-        0x303246,
-        0x303246,
-        0xd5c4f5,
-        [
-            0x303246, 0xd20f39, 0x2b7a1c, 0xa24a00, 0x1e55d0, 0x8839ef, 0x0f7278, 0x6c6f85,
-            0x5c5f77, 0xb00d30, 0x236517, 0x873e00, 0x1746ad, 0x6f2ac9, 0x0b5d62, 0x8c8fa1,
-        ],
-    ),
-    scheme(
-        "Gruvbox Light",
-        0xfbf1c7,
-        0x282828,
-        0x282828,
-        0xeac98a,
-        [
-            0x282828, 0x9d0006, 0x5f5b0a, 0x8f5a0c, 0x076678, 0x8f3f71, 0x3a6b47, 0x665c54,
-            0x504945, 0x7c0005, 0x4c4908, 0x75490a, 0x055260, 0x74325b, 0x2e5639, 0x7c6f64,
-        ],
-    ),
-    scheme(
-        "Dracula",
-        0x282a36,
-        0xf8f8f2,
-        0xf8f8f2,
-        0x44475a,
-        [
-            0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2,
-            0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff,
-        ],
-    ),
-    scheme(
-        "Nord",
-        0x2e3440,
-        0xd8dee9,
-        0xd8dee9,
-        0x434c5e,
-        [
-            0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
-            0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
-        ],
-    ),
-    scheme(
-        "Lime Dark",
-        0x000000,
-        0xc9d4c3,
-        0xccff00,
-        0x3d4f00,
-        [
-            0x141b15, 0xff6b5e, 0xa4e22e, 0xe6d84a, 0x6ab0f3, 0xc792ea, 0x4fd6b8, 0xc6cfc0,
-            0x465046, 0xff8a7e, 0xccff00, 0xf5ea6a, 0x8cc8ff, 0xdcaaff, 0x7ff0d4, 0xf6fff0,
-        ],
-    ),
-    scheme(
-        "Gruvbox Dark",
-        0x282828,
-        0xebdbb2,
-        0xfabd2f,
-        0x504945,
-        [
-            0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
-            0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
-        ],
-    ),
-    scheme(
-        "Green on Black",
-        0x000000,
-        0x33ff66,
-        0x33ff66,
-        0x14532d,
-        STANDARD,
-    ),
+/// The built-in themes, in the order of the terminal colour list.
+const BUILTIN: &[&str] = &[
+    include_str!("../assets/themes/term-xtemir.toml"),
+    include_str!("../assets/themes/term-dark.toml"),
+    include_str!("../assets/themes/term-desert.toml"),
+    include_str!("../assets/themes/term-monokai.toml"),
+    include_str!("../assets/themes/github-light.toml"),
+    include_str!("../assets/themes/term-solarized-dark.toml"),
+    include_str!("../assets/themes/solarized-light.toml"),
+    include_str!("../assets/themes/one-light.toml"),
+    include_str!("../assets/themes/catppuccin-latte.toml"),
+    include_str!("../assets/themes/gruvbox-light.toml"),
+    include_str!("../assets/themes/term-dracula.toml"),
+    include_str!("../assets/themes/term-nord.toml"),
+    include_str!("../assets/themes/term-lime-dark.toml"),
+    include_str!("../assets/themes/term-gruvbox-dark.toml"),
+    include_str!("../assets/themes/term-green-on-black.toml"),
+    include_str!("../assets/themes/dark.toml"),
+    include_str!("../assets/themes/warm-dark.toml"),
+    include_str!("../assets/themes/refined-dark.toml"),
+    include_str!("../assets/themes/refined-nord.toml"),
+    include_str!("../assets/themes/midnight.toml"),
+    include_str!("../assets/themes/nord.toml"),
+    include_str!("../assets/themes/lime-dark.toml"),
+    include_str!("../assets/themes/gruvbox-dark.toml"),
 ];
 
-/// Themes the user keeps as files in the `themes` folder.
-static CUSTOM: std::sync::Mutex<Vec<&'static Scheme>> = std::sync::Mutex::new(Vec::new());
+fn builtin() -> &'static [Theme] {
+    static THEMES: std::sync::LazyLock<Vec<Theme>> = std::sync::LazyLock::new(|| {
+        BUILTIN
+            .iter()
+            .map(|text| parse(text).expect("a built-in theme parses"))
+            .collect()
+    });
+    &THEMES
+}
 
-/// The built-in schemes followed by the custom ones.
-pub fn all() -> Vec<&'static Scheme> {
+/// Themes the user keeps as files in the `themes` folder.
+static CUSTOM: std::sync::Mutex<Vec<&'static Theme>> = std::sync::Mutex::new(Vec::new());
+
+/// The built-in themes followed by those of the user.
+pub fn themes() -> Vec<&'static Theme> {
     let custom = CUSTOM.lock().map(|c| c.clone()).unwrap_or_default();
-    SCHEMES.iter().chain(custom).collect()
+    builtin().iter().chain(custom).collect()
+}
+
+/// The terminal colour schemes.
+pub fn all() -> Vec<&'static Scheme> {
+    themes()
+        .into_iter()
+        .filter_map(|t| t.scheme.as_ref())
+        .collect()
 }
 
 pub fn find(name: &str) -> &'static Scheme {
@@ -208,19 +99,84 @@ pub fn find(name: &str) -> &'static Scheme {
     } else {
         name
     };
-    all()
-        .into_iter()
-        .find(|s| s.name == name)
-        .unwrap_or(&SCHEMES[0])
+    let all = all();
+    all.iter().find(|s| s.name == name).unwrap_or(&all[0])
 }
 
-pub fn dir_of(sessions: &std::path::Path) -> std::path::PathBuf {
+/// The interface themes of Options: key and name.
+pub fn interface_themes() -> Vec<(&'static str, &'static str)> {
+    let custom = CUSTOM.lock().map(|c| c.clone()).unwrap_or_default();
+    let (own, builtin) = THEMES.split_last().expect("the list is not empty");
+    builtin
+        .iter()
+        .copied()
+        .chain(
+            custom
+                .iter()
+                .filter(|t| t.palette.is_some())
+                .map(|t| (t.key, t.name)),
+        )
+        .chain([*own])
+        .collect()
+}
+
+/// The terminal scheme that comes with an interface theme.
+pub fn theme_scheme(key: &str) -> Option<&'static str> {
+    themes()
+        .into_iter()
+        .find(|t| t.palette.is_some() && t.key == key)
+        .and_then(|t| t.scheme.as_ref())
+        .map(|s| s.name)
+}
+
+pub fn dir_of(sessions: &Path) -> PathBuf {
     sessions.with_file_name("themes")
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ThemeFile {
+    /// Only in the built-in themes; a theme of the user goes by its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     name: String,
+    // A file with only terminal colours may have them at the top, without
+    // `[terminal]`, as older versions wrote it.
+    #[serde(skip_serializing)]
+    background: Option<String>,
+    #[serde(skip_serializing)]
+    foreground: Option<String>,
+    #[serde(skip_serializing)]
+    cursor: Option<String>,
+    #[serde(skip_serializing)]
+    selection: Option<String>,
+    #[serde(skip_serializing)]
+    ansi: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interface: Option<InterfaceColors>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    terminal: Option<TerminalColors>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct InterfaceColors {
+    panel: String,
+    window: String,
+    sunken: String,
+    faint: String,
+    text: String,
+    weak_text: String,
+    line: String,
+    button: String,
+    button_hover: String,
+    accent: String,
+    ok: Option<String>,
+    warn: Option<String>,
+    error: Option<String>,
+    info: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TerminalColors {
     background: String,
     foreground: String,
     cursor: Option<String>,
@@ -238,45 +194,114 @@ fn color(text: &str) -> Result<u32, String> {
     u32::from_str_radix(hex, 16).map_err(|_| format!("\"{text}\" is not a colour like #rrggbb"))
 }
 
-fn parse(text: &str) -> Result<Scheme, String> {
-    let file: ThemeFile = toml::from_str(text).map_err(|e| e.to_string())?;
-    let name = file.name.trim();
-    if name.is_empty() {
+fn read(text: &str) -> Result<ThemeFile, String> {
+    let mut file: ThemeFile = toml::from_str(text).map_err(|e| e.to_string())?;
+    file.name = file.name.trim().to_string();
+    if file.name.is_empty() {
         return Err("the name is empty".into());
     }
-    if file.ansi.len() != 16 {
-        return Err(format!("ansi needs 16 colours, found {}", file.ansi.len()));
+    if file.terminal.is_none()
+        && let (Some(background), Some(foreground), Some(ansi)) = (
+            file.background.take(),
+            file.foreground.take(),
+            file.ansi.take(),
+        )
+    {
+        file.terminal = Some(TerminalColors {
+            background,
+            foreground,
+            cursor: file.cursor.take(),
+            selection: file.selection.take(),
+            ansi,
+        });
+    }
+    if file.interface.is_none() && file.terminal.is_none() {
+        return Err("no colours: it needs [interface] or [terminal]".into());
+    }
+    Ok(file)
+}
+
+fn palette_of(c: &InterfaceColors) -> Result<Palette, String> {
+    let get = |t: &str| color(t).map(rgb);
+    let panel = get(&c.panel)?;
+    let dark = luminance(panel) < 128.0;
+    let status = |t: &Option<String>, on_dark: u32, on_light: u32| match t {
+        Some(t) => get(t),
+        None => Ok(rgb(if dark { on_dark } else { on_light })),
+    };
+    Ok(Palette {
+        dark,
+        panel,
+        window: get(&c.window)?,
+        sunken: get(&c.sunken)?,
+        faint: get(&c.faint)?,
+        text: get(&c.text)?,
+        weak_text: get(&c.weak_text)?,
+        line: get(&c.line)?,
+        button: get(&c.button)?,
+        button_hover: get(&c.button_hover)?,
+        accent: get(&c.accent)?,
+        ok: status(&c.ok, 0x5dbb74, 0x2f7a3f)?,
+        warn: status(&c.warn, 0xe6b04a, 0x8a5d00)?,
+        error: status(&c.error, 0xf0777b, 0xb93a30)?,
+        info: status(&c.info, 0xab93f0, 0x6a4fb0)?,
+    })
+}
+
+fn scheme_of(name: &'static str, c: &TerminalColors) -> Result<Scheme, String> {
+    if c.ansi.len() != 16 {
+        return Err(format!("ansi needs 16 colours, found {}", c.ansi.len()));
     }
     let mut ansi = [0u32; 16];
-    for (slot, text) in ansi.iter_mut().zip(&file.ansi) {
+    for (slot, text) in ansi.iter_mut().zip(&c.ansi) {
         *slot = color(text)?;
     }
-    let foreground = color(&file.foreground)?;
+    let foreground = color(&c.foreground)?;
+    let or = |t: &Option<String>, d: u32| t.as_deref().map(color).unwrap_or(Ok(d));
     Ok(Scheme {
-        // Kept for the rest of the run; a theme file is small.
-        name: Box::leak(name.to_string().into_boxed_str()),
-        background: rgb(color(&file.background)?),
+        name,
+        background: rgb(color(&c.background)?),
         foreground: rgb(foreground),
-        cursor: rgb(file
-            .cursor
-            .as_deref()
-            .map(color)
-            .transpose()?
-            .unwrap_or(foreground)),
-        selection: rgb(file
-            .selection
-            .as_deref()
-            .map(color)
-            .transpose()?
-            .unwrap_or(0x2d4f7c)),
+        cursor: rgb(or(&c.cursor, foreground)?),
+        selection: rgb(or(&c.selection, 0x2d4f7c)?),
         ansi,
     })
 }
 
-/// Reads every `*.toml` file of the folder; returns what could not be read.
-pub fn load_custom(dir: &std::path::Path) -> Vec<String> {
+fn parse(text: &str) -> Result<Theme, String> {
+    let file = read(text)?;
+    // Kept for the rest of the run; a theme file is small.
+    let name: &'static str = Box::leak(file.name.clone().into_boxed_str());
+    let key = match &file.id {
+        Some(id) => &*Box::leak(id.clone().into_boxed_str()),
+        None => name,
+    };
+    Ok(Theme {
+        key,
+        name,
+        palette: file.interface.as_ref().map(palette_of).transpose()?,
+        scheme: file
+            .terminal
+            .as_ref()
+            .map(|c| scheme_of(name, c))
+            .transpose()?,
+        file: None,
+        text: text.to_string(),
+    })
+}
+
+/// Names a theme of the user cannot have.
+fn reserved(name: &str) -> bool {
+    name == "Light"
+        || THEMES.iter().any(|(k, n)| *k == name || *n == name)
+        || builtin().iter().any(|t| t.name == name)
+}
+
+/// The themes of a folder, in the order of their files, and what could not be
+/// read.
+fn read_dir(dir: &Path) -> (Vec<Theme>, Vec<String>) {
     let mut problems = Vec::new();
-    let mut found: Vec<&'static Scheme> = Vec::new();
+    let mut found: Vec<Theme> = Vec::new();
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -292,36 +317,106 @@ pub fn load_custom(dir: &std::path::Path) -> Vec<String> {
             .map_err(|e| e.to_string())
             .and_then(|t| parse(&t))
         {
-            Ok(scheme) => {
-                if SCHEMES.iter().any(|s| s.name == scheme.name)
-                    || found.iter().any(|s| s.name == scheme.name)
-                {
-                    problems.push(format!("{label}: the name \"{}\" is taken", scheme.name));
+            Ok(mut theme) => {
+                if reserved(theme.name) || found.iter().any(|t| t.name == theme.name) {
+                    problems.push(format!("{label}: the name \"{}\" is taken", theme.name));
                 } else {
-                    found.push(Box::leak(Box::new(scheme)));
+                    // The id belongs to the built-in themes.
+                    theme.key = theme.name;
+                    theme.file = Some(path);
+                    found.push(theme);
                 }
             }
             Err(e) => problems.push(format!("{label}: {e}")),
         }
     }
+    (found, problems)
+}
+
+/// Reads every `*.toml` file of the folder; returns what could not be read.
+pub fn load_custom(dir: &Path) -> Vec<String> {
+    let (found, problems) = read_dir(dir);
     if let Ok(mut custom) = CUSTOM.lock() {
-        *custom = found;
+        *custom = found
+            .into_iter()
+            .map(|t| &*Box::leak(Box::new(t)))
+            .collect();
     }
     problems
 }
 
-/// Text of a theme file for `scheme`, to start a custom theme from.
-pub fn template(scheme: &Scheme, name: &str) -> String {
-    let hex = |c: Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
-    let file = ThemeFile {
-        name: name.to_string(),
-        background: hex(scheme.background),
-        foreground: hex(scheme.foreground),
-        cursor: Some(hex(scheme.cursor)),
-        selection: Some(hex(scheme.selection)),
-        ansi: (0..16).map(|i| hex(scheme.ansi(i))).collect(),
-    };
-    toml::to_string_pretty(&file).unwrap_or_default()
+/// `name`, or `name 2`, `name 3`… if the folder or xTemir has it already.
+fn free_name(dir: &Path, name: &str) -> String {
+    let taken = read_dir(dir).0;
+    let used = |n: &str| reserved(n) || taken.iter().any(|t| t.name == n);
+    if !used(name) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|i| format!("{name} {i}"))
+        .find(|n| !used(n))
+        .expect("a free number")
+}
+
+/// Writes the theme of `text` under `name` to a new file of the folder.
+fn add(dir: &Path, text: &str, name: &str) -> Result<String, String> {
+    let mut file = read(text)?;
+    file.id = None;
+    file.name = free_name(dir, name);
+    let text = toml::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let stem: String = file
+        .name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
+    let path = std::iter::once(format!("{stem}.toml"))
+        .chain((2..).map(|i| format!("{stem}-{i}.toml")))
+        .map(|f| dir.join(f))
+        .find(|p| !p.exists())
+        .expect("a free file name");
+    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    Ok(file.name)
+}
+
+/// Adds the theme of a file to the folder; returns the name it got.
+pub fn import(dir: &Path, from: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(from).map_err(|e| e.to_string())?;
+    // Refused before anything is written.
+    let theme = parse(&text)?;
+    add(dir, &text, theme.name)
+}
+
+/// A copy of any theme, as a theme of the user.
+pub fn duplicate(dir: &Path, theme: &Theme) -> Result<String, String> {
+    add(dir, &theme.text, &format!("{} copy", theme.name))
+}
+
+/// Renames a theme of the user; a built-in one keeps its name.
+pub fn rename(dir: &Path, theme: &Theme, name: &str) -> Result<(), String> {
+    let path = theme.file.as_ref().ok_or("a built-in theme stays")?;
+    let name = name.trim();
+    if name == theme.name {
+        return Ok(());
+    }
+    if name.is_empty() {
+        return Err("the name is empty".into());
+    }
+    if free_name(dir, name) != name {
+        return Err(format!("the name \"{name}\" is taken"));
+    }
+    let mut file = read(&theme.text)?;
+    file.id = None;
+    file.name = name.to_string();
+    let text = toml::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())
+}
+
+/// Removes the file of a theme of the user.
+pub fn delete(theme: &Theme) -> Result<(), String> {
+    let path = theme.file.as_ref().ok_or("a built-in theme stays")?;
+    std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
 /// The colour with some transparency, so it blends with what is below.
@@ -412,7 +507,7 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// The interface themes of Options: key and name.
+/// The built-in interface themes: key and name. "Custom" is the last one.
 pub const THEMES: &[(&str, &str)] = &[
     ("dark", "Dark"),
     ("warm_dark", "Warm Dark / Ember"),
@@ -466,25 +561,13 @@ pub const REMOVED_LIGHT: &[&str] = &[
 /// The theme to use for a saved name: a removed or unknown theme falls back
 /// to a default (GitHub Light for the removed light themes).
 pub fn known_theme(name: &str) -> &'static str {
-    if let Some((k, _)) = THEMES.iter().find(|(k, _)| *k == name) {
+    if let Some((k, _)) = interface_themes().into_iter().find(|(k, _)| *k == name) {
         return k;
     }
     if REMOVED_LIGHT.contains(&name) {
         "github_light"
     } else {
         "refined_dark"
-    }
-}
-
-/// The terminal scheme that goes with a light interface theme.
-pub fn light_scheme(theme: &str) -> Option<&'static str> {
-    match theme {
-        "github_light" => Some("GitHub Light"),
-        "solarized_light" => Some("Solarized Light"),
-        "one_light" => Some("One Light"),
-        "catppuccin_latte" => Some("Catppuccin Latte"),
-        "gruvbox_light" => Some("Gruvbox Light"),
-        _ => None,
     }
 }
 
@@ -537,214 +620,6 @@ pub fn palette(theme: &str, custom: &CustomColors) -> Palette {
 fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
     let c = rgb3;
     match theme {
-        // Warm charcoal with an amber accent: soft contrast, no blue cast.
-        "warm_dark" => Palette {
-            dark: true,
-            panel: c(0x26, 0x22, 0x1f),
-            window: c(0x20, 0x1d, 0x1a),
-            sunken: c(0x1a, 0x17, 0x15),
-            faint: c(0x2d, 0x28, 0x24),
-            text: c(0xe8, 0xe1, 0xd8),
-            weak_text: c(0xa0, 0x95, 0x89),
-            line: c(0x3b, 0x35, 0x2f),
-            button: c(0x31, 0x2c, 0x27),
-            button_hover: c(0x3b, 0x35, 0x2e),
-            accent: c(0xd9, 0x92, 0x4a),
-            ok: rgb(0x9dbb6a),
-            warn: rgb(0xe0b04a),
-            error: rgb(0xe8705f),
-            info: rgb(0xb59ae0),
-        },
-        "refined_dark" => Palette {
-            dark: true,
-            panel: c(0x21, 0x24, 0x29),
-            window: c(0x1d, 0x1f, 0x23),
-            sunken: c(0x1b, 0x1d, 0x21),
-            faint: c(0x1b, 0x1d, 0x21),
-            text: c(0xd7, 0xda, 0xe0),
-            weak_text: c(0x8b, 0x91, 0x9b),
-            line: c(0x29, 0x2d, 0x32),
-            button: c(0x27, 0x2b, 0x31),
-            button_hover: c(0x2f, 0x34, 0x3b),
-            accent: c(0x5b, 0x9b, 0xd5),
-            ok: rgb(0x5dbb74),
-            warn: rgb(0xe0b04a),
-            error: rgb(0xec6a6e),
-            info: rgb(0xa98bf0),
-        },
-        // The light themes follow the mockups (mockups/light).
-        "github_light" => Palette {
-            dark: false,
-            panel: rgb(0xf6f8fa),
-            window: rgb(0xffffff),
-            sunken: rgb(0xffffff),
-            faint: rgb(0xf6f8fa),
-            text: rgb(0x1f2328),
-            weak_text: rgb(0x59636e),
-            line: rgb(0xd0d7de),
-            button: rgb(0xf6f8fa),
-            button_hover: rgb(0xeaeef2),
-            accent: rgb(0x0969da),
-            ok: rgb(0x116329),
-            warn: rgb(0x953800),
-            error: rgb(0xcf222e),
-            info: rgb(0x8250df),
-        },
-        "solarized_light" => Palette {
-            dark: false,
-            panel: rgb(0xeee8d5),
-            window: rgb(0xfdf6e3),
-            sunken: rgb(0xfdf6e3),
-            faint: rgb(0xeee8d5),
-            text: rgb(0x073642),
-            weak_text: rgb(0x4f666e),
-            line: rgb(0xd3cbb3),
-            button: rgb(0xeee8d5),
-            button_hover: rgb(0xe4ddc8),
-            accent: rgb(0x1a6fae),
-            ok: rgb(0x5c6e00),
-            warn: rgb(0x8a6800),
-            error: rgb(0xc42724),
-            info: rgb(0x5b60b0),
-        },
-        "one_light" => Palette {
-            dark: false,
-            panel: rgb(0xeaeaeb),
-            window: rgb(0xfafafa),
-            sunken: rgb(0xfafafa),
-            faint: rgb(0xeaeaeb),
-            text: rgb(0x232429),
-            weak_text: rgb(0x5c5e66),
-            line: rgb(0xd0d0d3),
-            button: rgb(0xeaeaeb),
-            button_hover: rgb(0xdfdfe1),
-            accent: rgb(0x3b66d6),
-            ok: rgb(0x35792f),
-            warn: rgb(0x8f5e00),
-            error: rgb(0xca1243),
-            info: rgb(0xa626a4),
-        },
-        "catppuccin_latte" => Palette {
-            dark: false,
-            panel: rgb(0xe6e9ef),
-            window: rgb(0xeff1f5),
-            sunken: rgb(0xeff1f5),
-            faint: rgb(0xe6e9ef),
-            text: rgb(0x303246),
-            weak_text: rgb(0x5c5f77),
-            line: rgb(0xccd0da),
-            button: rgb(0xe6e9ef),
-            button_hover: rgb(0xdce0e8),
-            accent: rgb(0x8839ef),
-            ok: rgb(0x2b7a1c),
-            warn: rgb(0xa24a00),
-            error: rgb(0xd20f39),
-            info: rgb(0x6f42c1),
-        },
-        "gruvbox_light" => Palette {
-            dark: false,
-            panel: rgb(0xf2e5bc),
-            window: rgb(0xfbf1c7),
-            sunken: rgb(0xfbf1c7),
-            faint: rgb(0xf2e5bc),
-            text: rgb(0x282828),
-            weak_text: rgb(0x5a4f47),
-            line: rgb(0xd5c4a1),
-            button: rgb(0xf2e5bc),
-            button_hover: rgb(0xebdbb2),
-            accent: rgb(0xaf3a03),
-            ok: rgb(0x5f5b0a),
-            warn: rgb(0x8f5a0c),
-            error: rgb(0x9d0006),
-            info: rgb(0x8f3f71),
-        },
-        "refined_nord" => Palette {
-            dark: true,
-            panel: c(0x32, 0x38, 0x46),
-            window: c(0x2e, 0x34, 0x40),
-            sunken: c(0x2b, 0x30, 0x3b),
-            faint: c(0x2b, 0x30, 0x3b),
-            text: c(0xd8, 0xde, 0xe9),
-            weak_text: c(0x8d, 0x97, 0xaa),
-            line: c(0x3a, 0x42, 0x52),
-            button: c(0x36, 0x3c, 0x4a),
-            button_hover: c(0x3d, 0x45, 0x58),
-            accent: c(0x88, 0xc0, 0xd0),
-            ok: rgb(0xa3be8c),
-            warn: rgb(0xebcb8b),
-            error: rgb(0xe08791),
-            info: rgb(0xc4a3be),
-        },
-        "midnight" => Palette {
-            dark: true,
-            panel: c(0x0b, 0x0e, 0x14),
-            window: c(0x10, 0x14, 0x1c),
-            sunken: c(0x07, 0x09, 0x0e),
-            faint: c(0x0d, 0x11, 0x18),
-            text: c(0xe8, 0xec, 0xf4),
-            weak_text: c(0x7f, 0x8a, 0xa0),
-            line: c(0x23, 0x2a, 0x3a),
-            button: c(0x16, 0x1c, 0x28),
-            button_hover: c(0x1f, 0x27, 0x38),
-            accent: c(0x21, 0xd4, 0xfd),
-            ok: rgb(0x3fd07a),
-            warn: rgb(0xf0b93a),
-            error: rgb(0xff6b70),
-            info: rgb(0xab93ff),
-        },
-        "nord" => Palette {
-            dark: true,
-            panel: c(0x2e, 0x34, 0x40),
-            window: c(0x3b, 0x42, 0x52),
-            sunken: c(0x28, 0x2d, 0x37),
-            faint: c(0x32, 0x39, 0x46),
-            text: c(0xd8, 0xde, 0xe9),
-            weak_text: c(0x8d, 0x97, 0xaa),
-            line: c(0x43, 0x4c, 0x5e),
-            button: c(0x3b, 0x42, 0x52),
-            button_hover: c(0x43, 0x4c, 0x5e),
-            accent: c(0x88, 0xc0, 0xd0),
-            ok: rgb(0xa3be8c),
-            warn: rgb(0xebcb8b),
-            error: rgb(0xe08791),
-            info: rgb(0xc4a3be),
-        },
-        // Mockup E: pure black with a neon #ccff00 accent and olive-lime outlines.
-        "lime_dark" => Palette {
-            dark: true,
-            panel: c(0x00, 0x00, 0x00),
-            window: c(0x00, 0x00, 0x00),
-            sunken: c(0x00, 0x00, 0x00),
-            faint: c(0x08, 0x0d, 0x03),
-            text: c(0xe8, 0xf2, 0xd8),
-            weak_text: c(0x93, 0xa6, 0x7a),
-            line: c(0x3a, 0x4d, 0x08),
-            button: c(0x0b, 0x12, 0x04),
-            button_hover: c(0x16, 0x22, 0x06),
-            accent: c(0xcc, 0xff, 0x00),
-            ok: rgb(0x7ee068),
-            warn: rgb(0xffb52e),
-            error: rgb(0xff6b5e),
-            info: rgb(0xc792ea),
-        },
-        // Gruvbox Dark: #282828 background, yellow #fabd2f accent.
-        "gruvbox_dark" => Palette {
-            dark: true,
-            panel: c(0x28, 0x28, 0x28),
-            window: c(0x3c, 0x38, 0x36),
-            sunken: c(0x1d, 0x20, 0x21),
-            faint: c(0x32, 0x30, 0x2f),
-            text: c(0xeb, 0xdb, 0xb2),
-            weak_text: c(0xa8, 0x99, 0x84),
-            line: c(0x50, 0x49, 0x45),
-            button: c(0x3c, 0x38, 0x36),
-            button_hover: c(0x50, 0x49, 0x45),
-            accent: c(0xfa, 0xbd, 0x2f),
-            ok: rgb(0xb8bb26),
-            warn: rgb(0xfe8019),
-            error: rgb(0xfb6a55),
-            info: rgb(0xd3869b),
-        },
         "custom" => {
             let accent = parse_hex(&custom.accent).unwrap_or(c(0x3d, 0xae, 0xe9));
             let back = parse_hex(&custom.background).unwrap_or(c(0x20, 0x26, 0x38));
@@ -780,24 +655,12 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
                 info: rgb(if dark { 0xab93f0 } else { 0x6a4fb0 }),
             }
         }
-        // "dark" and anything unknown.
-        _ => Palette {
-            dark: true,
-            panel: c(0x23, 0x28, 0x32),
-            window: c(0x1d, 0x21, 0x29),
-            sunken: c(0x17, 0x1b, 0x22),
-            faint: c(0x2a, 0x30, 0x3c),
-            text: c(0xe8, 0xeb, 0xf0),
-            weak_text: c(0xa3, 0xac, 0xba),
-            line: c(0x44, 0x4d, 0x5f),
-            button: c(0x32, 0x39, 0x48),
-            button_hover: c(0x3d, 0x46, 0x58),
-            accent: c(0x4c, 0x9b, 0xe8),
-            ok: rgb(0x52bd66),
-            warn: rgb(0xe6b04a),
-            error: rgb(0xf0686c),
-            info: rgb(0xab8ff2),
-        },
+        key => themes()
+            .into_iter()
+            .find(|t| t.key == key && t.palette.is_some())
+            .or_else(|| builtin().iter().find(|t| t.key == "dark"))
+            .and_then(|t| t.palette)
+            .expect("the dark theme is built in"),
     }
 }
 
@@ -1227,13 +1090,46 @@ pub fn soft_selection(ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("xtemir-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        dir
+    }
+
     #[test]
-    fn a_template_reads_back_as_the_same_theme() {
-        let text = template(find("Monokai"), "Copy of Monokai");
-        let scheme = parse(&text).expect("the template parses");
-        assert_eq!(scheme.name, "Copy of Monokai");
-        assert_eq!(scheme.background, find("Monokai").background);
-        assert_eq!(scheme.ansi, find("Monokai").ansi);
+    fn a_theme_is_copied_renamed_imported_and_deleted() {
+        let dir = folder("themes");
+        let github = builtin().iter().find(|t| t.name == "GitHub Light").unwrap();
+        assert_eq!(duplicate(&dir, github).unwrap(), "GitHub Light copy");
+        assert_eq!(duplicate(&dir, github).unwrap(), "GitHub Light copy 2");
+        let found = read_dir(&dir).0;
+        assert_eq!(found.len(), 2);
+        assert!(found[0].palette.is_some() && found[0].scheme.is_some());
+        assert!(rename(&dir, &found[0], "Monokai").is_err());
+        rename(&dir, &found[0], "Mine").unwrap();
+        // An exported built-in theme comes back under another name.
+        let exported = dir.join("export.txt");
+        std::fs::write(&exported, &github.text).unwrap();
+        assert_eq!(import(&dir, &exported).unwrap(), "GitHub Light 2");
+        let found = read_dir(&dir).0;
+        assert!(found.iter().any(|t| t.name == "Mine" && t.key == "Mine"));
+        for theme in &found {
+            delete(theme).unwrap();
+        }
+        assert!(read_dir(&dir).0.is_empty());
+        assert!(delete(github).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_file_of_an_older_version_is_a_terminal_scheme() {
+        let ansi = vec!["\"#000000\""; 16].join(",");
+        let theme = parse(&format!(
+            "name = \"Old\"\nbackground = \"#000000\"\nforeground = \"#ffffff\"\nansi = [{ansi}]"
+        ))
+        .unwrap();
+        assert!(theme.palette.is_none());
+        assert_eq!(theme.scheme.unwrap().name, "Old");
     }
 
     #[test]
@@ -1242,13 +1138,14 @@ mod tests {
             parse("name = \"x\"\nbackground = \"#000000\"\nforeground = \"#ffffff\"\nansi = []")
                 .is_err()
         );
+        assert!(parse("name = \"x\"").is_err());
         assert!(parse("name = \"\"\nbackground = \"#000\"").is_err());
     }
 
     #[test]
     fn every_light_theme_has_a_light_terminal_scheme() {
         for (key, name) in THEMES {
-            let Some(scheme) = light_scheme(key) else {
+            let Some(scheme) = theme_scheme(key) else {
                 continue;
             };
             assert_eq!(scheme, *name);

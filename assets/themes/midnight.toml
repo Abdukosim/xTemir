@@ -1,0 +1,18 @@
+id = "midnight"
+name = "Midnight"
+
+[interface]
+panel = "#0b0e14"
+window = "#10141c"
+sunken = "#07090e"
+faint = "#0d1118"
+text = "#e8ecf4"
+weak_text = "#7f8aa0"
+line = "#232a3a"
+button = "#161c28"
+button_hover = "#1f2738"
+accent = "#21d4fd"
+ok = "#3fd07a"
+warn = "#f0b93a"
+error = "#ff6b70"
+info = "#ab93ff"

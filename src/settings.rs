@@ -1066,6 +1066,8 @@ impl Settings {
             };
         }
         // A theme that was removed (Light Clean, Light Soft, KDE) or is unknown.
+        // The themes of the user are read first, so one of them is known.
+        crate::theme::load_custom(&crate::theme::dir_of(path));
         settings.ui_theme = crate::theme::known_theme(&settings.ui_theme).into();
         crate::config::set_tag_settings(&settings.tag_cfg);
         settings

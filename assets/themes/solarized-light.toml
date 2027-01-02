@@ -1,0 +1,29 @@
+id = "solarized_light"
+name = "Solarized Light"
+
+[interface]
+panel = "#eee8d5"
+window = "#fdf6e3"
+sunken = "#fdf6e3"
+faint = "#eee8d5"
+text = "#073642"
+weak_text = "#4f666e"
+line = "#d3cbb3"
+button = "#eee8d5"
+button_hover = "#e4ddc8"
+accent = "#1a6fae"
+ok = "#5c6e00"
+warn = "#8a6800"
+error = "#c42724"
+info = "#5b60b0"
+
+[terminal]
+background = "#fdf6e3"
+foreground = "#073642"
+cursor = "#073642"
+selection = "#e6d9a8"
+# black, red, green, yellow, blue, magenta, cyan, white; then bright.
+ansi = [
+  "#073642", "#c42724", "#5c6e00", "#8a6800", "#1a6fae", "#b02a6f", "#1a7a72", "#6b6a5e",
+  "#4f666e", "#a5371a", "#4d5c00", "#735700", "#125a8f", "#5b60b0", "#14665f", "#839496",
+]

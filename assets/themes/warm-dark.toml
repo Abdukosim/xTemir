@@ -1,0 +1,18 @@
+id = "warm_dark"
+name = "Warm Dark / Ember"
+
+[interface]
+panel = "#26221f"
+window = "#201d1a"
+sunken = "#1a1715"
+faint = "#2d2824"
+text = "#e8e1d8"
+weak_text = "#a09589"
+line = "#3b352f"
+button = "#312c27"
+button_hover = "#3b352e"
+accent = "#d9924a"
+ok = "#9dbb6a"
+warn = "#e0b04a"
+error = "#e8705f"
+info = "#b59ae0"

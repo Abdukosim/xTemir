@@ -1,0 +1,18 @@
+id = "refined_dark"
+name = "Dark (refined)"
+
+[interface]
+panel = "#212429"
+window = "#1d1f23"
+sunken = "#1b1d21"
+faint = "#1b1d21"
+text = "#d7dae0"
+weak_text = "#8b919b"
+line = "#292d32"
+button = "#272b31"
+button_hover = "#2f343b"
+accent = "#5b9bd5"
+ok = "#5dbb74"
+warn = "#e0b04a"
+error = "#ec6a6e"
+info = "#a98bf0"

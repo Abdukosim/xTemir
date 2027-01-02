@@ -1,0 +1,18 @@
+id = "lime_dark"
+name = "Lime Dark"
+
+[interface]
+panel = "#000000"
+window = "#000000"
+sunken = "#000000"
+faint = "#080d03"
+text = "#e8f2d8"
+weak_text = "#93a67a"
+line = "#3a4d08"
+button = "#0b1204"
+button_hover = "#162206"
+accent = "#ccff00"
+ok = "#7ee068"
+warn = "#ffb52e"
+error = "#ff6b5e"
+info = "#c792ea"
