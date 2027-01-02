@@ -98,6 +98,9 @@ pub struct Session {
     pub x11_trusted: bool,
     /// Shown at the top of the Sessions panel.
     pub favorite: bool,
+    /// Icon chosen for this host, as `icons::Look` saves it; empty = automatic.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     /// Labels such as PROD, TEST, DEV (comma separated); shown on rows and tabs.
     pub tags: String,
     /// SSH sessions only: opens the file window instead of a shell (SFTP).
@@ -327,6 +330,7 @@ impl Default for Session {
             x11: false,
             x11_trusted: false,
             favorite: false,
+            icon: String::new(),
             tags: String::new(),
             sftp_only: false,
             protocol: String::new(),

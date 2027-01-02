@@ -413,6 +413,7 @@ pub fn item_row(
     ui: &mut Ui,
     chosen: bool,
     picture: &str,
+    own: Option<(&crate::icons::Look, &std::path::Path)>,
     title: &str,
     sub: &str,
     tags: &[String],
@@ -429,7 +430,10 @@ pub fn item_row(
         vec2(30.0, 30.0),
     );
     ui.painter().rect_filled(tile, 6.0, v.extreme_bg_color);
-    crate::kindicon::draw(ui, tile.shrink(6.0), picture, v.text_color());
+    match own {
+        Some((look, dir)) => crate::kindicon::paint_look(ui, tile.shrink(6.0), look, dir),
+        None => crate::kindicon::draw(ui, tile.shrink(6.0), picture, v.text_color()),
+    }
     let mut right = rect.right() - 8.0;
     for tag in tags.iter().rev().take(2) {
         let color = crate::config::tag_color(tag);

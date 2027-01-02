@@ -84,7 +84,7 @@ jobs:
           $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
           $dir = "xtemir-$v-windows-x64"
           New-Item -ItemType Directory $dir | Out-Null
-          Copy-Item target/release/xtemir.exe, README.md $dir
+          Copy-Item target/release/xtemir.exe, README.md, THIRD_PARTY.md $dir
           Compress-Archive $dir "$dir.zip"
           "ZIP=$dir.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - uses: actions/upload-artifact@v4
@@ -114,7 +114,7 @@ jobs:
         run: |
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           d=xtemir-$v-linux-x64
-          mkdir $d && cp target/release/xtemir README.md $d/
+          mkdir $d && cp target/release/xtemir README.md THIRD_PARTY.md $d/
           tar czf $d.tar.gz $d
           echo "TAR=$d.tar.gz" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4

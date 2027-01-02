@@ -4945,6 +4945,7 @@ impl eframe::App for App {
             size: self.settings.icon_size.clone(),
         };
         ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, menu_icons));
+        crate::kindicon::set_tabler(self.settings.sessions_look.icon_set == 1);
         self.watch_idle(&ctx);
         if self.screen_lock.is_some() {
             // The connections go on behind the lock.

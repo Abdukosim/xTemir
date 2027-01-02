@@ -155,6 +155,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(list_w - 10.0);
                         let mut pick = None;
+                        let icon_dir = crate::icons::dir_of(&self.path);
                         ui.spacing_mut().item_spacing.y = 2.0;
                         let mut shown: Vec<usize> = (0..self.store.sessions.len())
                             .filter(|&i| {
@@ -168,10 +169,13 @@ impl App {
                         }
                         for i in shown {
                             let s = &self.store.sessions[i];
+                            let own =
+                                (!s.icon.is_empty()).then(|| crate::icons::Look::parse(&s.icon));
                             let r = item_row(
                                 ui,
                                 st.selected == Some(i),
                                 crate::kindicon::kind_for_session(s),
+                                own.as_ref().map(|l| (l, icon_dir.as_path())),
                                 &s.name,
                                 &sub_line(s),
                                 &s.tag_list(),

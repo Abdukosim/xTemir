@@ -467,6 +467,8 @@ pub struct SessionsLook {
     pub wrap_names: bool,
     pub guide_lines: bool,
     pub group_icons: bool,
+    /// 0 the built-in icons, 1 the Tabler icons.
+    pub icon_set: u8,
     /// Opening a group closes its neighbours.
     pub auto_collapse: bool,
     pub show_history: bool,
@@ -547,6 +549,7 @@ impl Default for SessionsLook {
             wrap_names: false,
             guide_lines: true,
             group_icons: true,
+            icon_set: 0,
             auto_collapse: false,
             show_history: true,
             history_max: 20,
