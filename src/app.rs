@@ -796,6 +796,8 @@ pub struct App {
     /// "Collapse all" / "Expand all" of the Sessions panel: the choice and how many frames it lasts.
     pub collapse_cmd: Option<(bool, u8)>,
     pub groups_folded: bool,
+    /// The chosen tab of the coloured groups: all, favorites or recent hosts.
+    pub sessions_tab: crate::sessions::Tab,
     pub dialog: Option<Dialog>,
     pub snip: crate::snippets_panel::PanelState,
     /// The "Run on hosts" window, while it is open or still working.
@@ -897,6 +899,7 @@ impl App {
             fav_only: false,
             collapse_cmd: None,
             groups_folded: false,
+            sessions_tab: Default::default(),
             dialog: None,
             snip: Default::default(),
             host_run: None,

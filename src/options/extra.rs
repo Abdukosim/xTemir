@@ -408,6 +408,14 @@ impl App {
                     view_tile(ui, &mut look.view, n as u8, &tr(name));
                 }
             });
+            ui.add_space(6.0);
+            ui.label(tr("Style"));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+                for (n, name) in crate::sessions::STYLES.into_iter().enumerate() {
+                    style_tile(ui, &mut look.style, n as u8, &tr(name));
+                }
+            });
             helper(
                 ui,
                 tr("Also in the right-click menu of the empty space of the panel."),
@@ -507,10 +515,14 @@ impl App {
                     tr("Cipher of a connected host next to it"),
                 );
             });
-            row(ui, &tr("Long names"), |ui| {
-                seg_group(ui, |ui| {
-                    seg(ui, &mut look.wrap_names, false, tr("Cut with …"));
-                    seg(ui, &mut look.wrap_names, true, tr("Wrap to more lines"));
+            // The other styles have rows of one height.
+            let classic = look.style == crate::sessions::CLASSIC;
+            ui.add_enabled_ui(classic, |ui| {
+                row(ui, &tr("Long names"), |ui| {
+                    seg_group(ui, |ui| {
+                        seg(ui, &mut look.wrap_names, false, tr("Cut with …"));
+                        seg(ui, &mut look.wrap_names, true, tr("Wrap to more lines"));
+                    });
                 });
             });
             row(ui, &tr("Font size"), |ui| {
@@ -615,18 +627,22 @@ impl App {
         });
         options_card(ui, "Group headers", |ui| {
             let look = &mut self.settings.sessions_look;
-            row(ui, &tr("Style"), |ui| {
-                seg_group(ui, |ui| {
-                    for (n, name) in ["Cards", "Flat", "Compact"].into_iter().enumerate() {
-                        seg(ui, &mut look.group_style, n as u8, tr(name));
-                    }
+            // The other styles of the panel bring their own headers.
+            let classic = look.style == crate::sessions::CLASSIC;
+            ui.add_enabled_ui(classic, |ui| {
+                row(ui, &tr("Style"), |ui| {
+                    seg_group(ui, |ui| {
+                        for (n, name) in ["Cards", "Flat", "Compact"].into_iter().enumerate() {
+                            seg(ui, &mut look.group_style, n as u8, tr(name));
+                        }
+                    });
                 });
+                switch(
+                    ui,
+                    &mut look.group_bg,
+                    tr("Background behind group headers"),
+                );
             });
-            switch(
-                ui,
-                &mut look.group_bg,
-                tr("Background behind group headers"),
-            );
             row(ui, &tr("Corner radius"), |ui| {
                 slider(
                     ui,
@@ -720,6 +736,7 @@ impl App {
                     "PROD first",
                     "As saved",
                     "Group",
+                    "Type",
                 ]
                 .into_iter()
                 .enumerate()
@@ -862,6 +879,127 @@ impl App {
 
 /// One view of the Sessions panel as a small picture with its name.
 fn view_tile(ui: &mut egui::Ui, current: &mut u8, value: u8, name: &str) {
+    use egui::{Stroke, pos2, vec2};
+    picture_tile(ui, current, value, name, |p, rect, acc, weak| {
+        let bar = |x: f32, y: f32, w: f32, color: egui::Color32| {
+            let min = rect.min + vec2(x, y);
+            p.rect_filled(egui::Rect::from_min_size(min, vec2(w, 4.0)), 2.0, color);
+        };
+        let dot = |x: f32, y: f32| {
+            p.circle_filled(rect.min + vec2(x, y + 2.0), 2.0, weak);
+        };
+        let soft = weak.gamma_multiply(0.5);
+        match value {
+            0 => {
+                // Two groups with their hosts below.
+                for (y, hosts) in [(12.0, 2), (48.0, 1)] {
+                    bar(12.0, y, 56.0, acc);
+                    for h in 0..hosts {
+                        let y = y + 12.0 * (h as f32 + 1.0);
+                        dot(26.0, y);
+                        bar(33.0, y, 64.0, weak);
+                    }
+                }
+            }
+            1 => {
+                for (n, w) in [60.0, 78.0, 52.0, 70.0, 62.0, 46.0].into_iter().enumerate() {
+                    let y = 12.0 + n as f32 * 10.0;
+                    dot(14.0, y);
+                    bar(21.0, y, w, weak);
+                }
+            }
+            _ => {
+                for (x, w) in [(12.0, 40.0), (66.0, 32.0), (110.0, 24.0)] {
+                    bar(x, 12.0, w, acc);
+                }
+                let y = rect.top() + 21.0;
+                p.line_segment(
+                    [pos2(rect.left() + 10.0, y), pos2(rect.right() - 10.0, y)],
+                    Stroke::new(1.0, soft),
+                );
+                for n in 0..4 {
+                    let y = 27.0 + n as f32 * 11.0;
+                    bar(12.0, y, 44.0, weak);
+                    bar(66.0, y, 36.0, soft);
+                    bar(110.0, y, 24.0, soft);
+                }
+            }
+        }
+    });
+}
+
+/// The same for the looks of the panel (`sessions::STYLES`).
+fn style_tile(ui: &mut egui::Ui, current: &mut u8, value: u8, name: &str) {
+    use crate::sessions::{CARDS, CLASSIC, EXPLORER};
+    use egui::{Rect, vec2};
+    let palette = crate::theme::current();
+    picture_tile(ui, current, value, name, |p, rect, acc, weak| {
+        let soft = weak.gamma_multiply(0.5);
+        let faint = weak.gamma_multiply(0.18);
+        let block = |x: f32, y: f32, w: f32, h: f32, round: f32, color: egui::Color32| {
+            let min = rect.min + vec2(x, y);
+            p.rect_filled(Rect::from_min_size(min, vec2(w, h)), round, color);
+        };
+        match value {
+            CLASSIC => {
+                for (y, hosts) in [(10.0, 2), (48.0, 1)] {
+                    block(12.0, y, 124.0, 10.0, 3.0, faint);
+                    block(18.0, y + 3.0, 44.0, 4.0, 2.0, acc);
+                    for h in 0..hosts {
+                        let y = y + 14.0 + 11.0 * h as f32;
+                        block(22.0, y, 4.0, 4.0, 2.0, weak);
+                        block(30.0, y, 50.0, 4.0, 2.0, weak);
+                        block(104.0, y, 28.0, 4.0, 2.0, soft);
+                    }
+                }
+            }
+            CARDS => {
+                for n in 0..3 {
+                    let y = 10.0 + 23.0 * n as f32;
+                    block(12.0, y, 124.0, 19.0, 4.0, faint);
+                    block(16.0, y + 4.0, 11.0, 11.0, 3.0, acc);
+                    block(33.0, y + 4.0, 52.0, 4.0, 2.0, weak);
+                    block(33.0, y + 11.0, 34.0, 4.0, 2.0, soft);
+                }
+            }
+            EXPLORER => {
+                for (y, hosts) in [(8.0, 2), (46.0, 2)] {
+                    block(1.0, y, 146.0, 9.0, 0.0, faint);
+                    block(12.0, y + 3.0, 36.0, 3.0, 1.5, weak);
+                    for h in 0..hosts {
+                        let y = y + 13.0 + 10.0 * h as f32;
+                        block(16.0, y - 3.0, 1.0, 10.0, 0.0, soft);
+                        block(23.0, y, 5.0, 4.0, 1.0, palette.ok);
+                        block(32.0, y, 42.0, 4.0, 2.0, weak);
+                        block(78.0, y, 28.0, 4.0, 2.0, soft);
+                    }
+                }
+            }
+            _ => {
+                for (y, color) in [(10.0, palette.info), (45.0, palette.ok)] {
+                    block(12.0, y, 124.0, 30.0, 3.0, faint);
+                    block(12.0, y, 124.0, 10.0, 3.0, color.gamma_multiply(0.35));
+                    block(12.0, y, 3.0, 30.0, 1.0, color);
+                    block(20.0, y + 3.0, 40.0, 4.0, 2.0, weak);
+                    for h in 0..2 {
+                        let y = y + 14.0 + 8.0 * h as f32;
+                        block(20.0, y, 44.0, 4.0, 2.0, weak);
+                        block(76.0, y, 32.0, 4.0, 2.0, soft);
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// A card with a small picture (painter, card, accent, weak colour) and a name.
+fn picture_tile(
+    ui: &mut egui::Ui,
+    current: &mut u8,
+    value: u8,
+    name: &str,
+    draw: impl FnOnce(&egui::Painter, egui::Rect, egui::Color32, egui::Color32),
+) {
     use egui::{Align2, FontId, Stroke, StrokeKind, pos2, vec2};
     let on = *current == value;
     let (rect, r) = ui.allocate_exact_size(vec2(148.0, 104.0), egui::Sense::click());
@@ -881,50 +1019,7 @@ fn view_tile(ui: &mut egui::Ui, current: &mut u8, value: u8, name: &str) {
         Stroke::new(if on { 2.0 } else { 1.0 }, edge),
         StrokeKind::Inside,
     );
-    let bar = |x: f32, y: f32, w: f32, color: egui::Color32| {
-        let min = rect.min + vec2(x, y);
-        p.rect_filled(egui::Rect::from_min_size(min, vec2(w, 4.0)), 2.0, color);
-    };
-    let dot = |x: f32, y: f32| {
-        p.circle_filled(rect.min + vec2(x, y + 2.0), 2.0, weak);
-    };
-    let soft = weak.gamma_multiply(0.5);
-    match value {
-        0 => {
-            // Two groups with their hosts below.
-            for (y, hosts) in [(12.0, 2), (48.0, 1)] {
-                bar(12.0, y, 56.0, acc);
-                for h in 0..hosts {
-                    let y = y + 12.0 * (h as f32 + 1.0);
-                    dot(26.0, y);
-                    bar(33.0, y, 64.0, weak);
-                }
-            }
-        }
-        1 => {
-            for (n, w) in [60.0, 78.0, 52.0, 70.0, 62.0, 46.0].into_iter().enumerate() {
-                let y = 12.0 + n as f32 * 10.0;
-                dot(14.0, y);
-                bar(21.0, y, w, weak);
-            }
-        }
-        _ => {
-            for (x, w) in [(12.0, 40.0), (66.0, 32.0), (110.0, 24.0)] {
-                bar(x, 12.0, w, acc);
-            }
-            let y = rect.top() + 21.0;
-            p.line_segment(
-                [pos2(rect.left() + 10.0, y), pos2(rect.right() - 10.0, y)],
-                Stroke::new(1.0, soft),
-            );
-            for n in 0..4 {
-                let y = 27.0 + n as f32 * 11.0;
-                bar(12.0, y, 44.0, weak);
-                bar(66.0, y, 36.0, soft);
-                bar(110.0, y, 24.0, soft);
-            }
-        }
-    }
+    draw(p, rect, acc, weak);
     p.text(
         pos2(rect.center().x, rect.bottom() - 14.0),
         Align2::CENTER_CENTER,
