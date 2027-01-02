@@ -56,10 +56,11 @@ mod pal {
 
 const ICON: f32 = 16.0;
 const STROKE: f32 = 1.6;
-const BAR_H: f32 = 32.0;
-const HANDLE_H: f32 = 5.0;
-/// Where the bar sits (below the top edge of the picture) when it is shown.
-const TOP_GAP: f32 = 8.0;
+/// How far from the edge of the picture the bar sits.
+const GAP: f32 = 8.0;
+/// A new bar stays this long, so that it is found.
+const INTRO: Duration = Duration::from_millis(3000);
+const HIDE_AFTER: Duration = Duration::from_millis(600);
 const TOAST_FOR: Duration = Duration::from_millis(2600);
 
 /// Speed and quality profile of the connection.
@@ -323,6 +324,23 @@ impl Scale {
     ];
 
     /// The zoom, if it is a fixed one.
+    /// As saved: 0 match the tab, 1 fit, otherwise the percent.
+    pub fn code(self) -> u16 {
+        match self {
+            Scale::MatchClient => 0,
+            Scale::Fit => 1,
+            Scale::Percent(p) => p,
+        }
+    }
+
+    pub fn from_code(code: u16) -> Self {
+        match code {
+            0 => Scale::MatchClient,
+            1 => Scale::Fit,
+            p => Scale::Percent(p.clamp(25, 400)),
+        }
+    }
+
     pub fn percent(self) -> Option<f32> {
         match self {
             Scale::Percent(p) => Some(f32::from(p) / 100.0),
@@ -331,21 +349,168 @@ impl Scale {
     }
 }
 
+/// The edge of the picture the bar is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Edge {
+    fn vertical(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+}
+
+/// Where the bar was left, and how the picture is scaled; kept in the
+/// settings for all remote desktops.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BarPlace {
+    pub edge: Edge,
+    /// The spot along the edge, 0 (left, top) to 1.
+    pub pos: f32,
+    /// Stays instead of hiding.
+    pub pinned: bool,
+    /// See [`Scale::code`].
+    pub scale: u16,
+}
+
+impl Default for BarPlace {
+    fn default() -> Self {
+        Self {
+            edge: Edge::Top,
+            pos: 0.5,
+            pinned: false,
+            scale: 0,
+        }
+    }
+}
+
+impl BarPlace {
+    /// The rectangle of a bar of `size` inside `view`.
+    fn rect(&self, view: Rect, size: Vec2) -> Rect {
+        let t = self.pos.clamp(0.0, 1.0);
+        let x = view.left() + t * (view.width() - size.x).max(0.0);
+        let y = view.top() + t * (view.height() - size.y).max(0.0);
+        let min = match self.edge {
+            Edge::Top => pos2(x, view.top() + GAP),
+            Edge::Bottom => pos2(x, view.bottom() - GAP - size.y),
+            Edge::Left => pos2(view.left() + GAP, y),
+            Edge::Right => pos2(view.right() - GAP - size.x, y),
+        };
+        Rect::from_min_size(min, size)
+    }
+
+    /// The tab left at the edge while the bar of `size` is hidden.
+    fn handle(&self, view: Rect, size: Vec2) -> Rect {
+        let c = self.rect(view, size).center();
+        let (center, size) = match self.edge {
+            Edge::Top => (pos2(c.x, view.top() + 4.0), vec2(56.0, 8.0)),
+            Edge::Bottom => (pos2(c.x, view.bottom() - 4.0), vec2(56.0, 8.0)),
+            Edge::Left => (pos2(view.left() + 4.0, c.y), vec2(8.0, 56.0)),
+            Edge::Right => (pos2(view.right() - 4.0, c.y), vec2(8.0, 56.0)),
+        };
+        Rect::from_center_size(center, size)
+    }
+
+    /// The pointer drags the bar: it goes to the nearest edge.
+    fn drag(&mut self, view: Rect, p: Pos2, size: Vec2) {
+        let w = view.width().max(1.0);
+        let h = view.height().max(1.0);
+        // Distances as parts of the picture, so that the sides of a wide
+        // picture can be reached too.
+        let near = [
+            (Edge::Top, (p.y - view.top()) / h),
+            (Edge::Bottom, (view.bottom() - p.y) / h),
+            (Edge::Left, (p.x - view.left()) / w),
+            (Edge::Right, (view.right() - p.x) / w),
+        ];
+        let edge = near
+            .into_iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(Edge::Top, |n| n.0);
+        // The bar turns when it changes between a side and top or bottom.
+        let size = if edge.vertical() == self.edge.vertical() {
+            size
+        } else {
+            vec2(size.y, size.x)
+        };
+        self.edge = edge;
+        let (at, start, len, own) = if edge.vertical() {
+            (p.y, view.top(), h, size.y)
+        } else {
+            (p.x, view.left(), w, size.x)
+        };
+        self.pos = ((at - start - own / 2.0) / (len - own).max(1.0)).clamp(0.0, 1.0);
+    }
+}
+
+/// The connection as the plugin reports it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Link {
+    /// Round trip to the server when connecting; 0 is unknown.
+    pub ping_ms: u32,
+    /// Bytes in the last second.
+    pub down: u32,
+    pub up: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpecialKey {
     CtrlAltDel,
     WinL,
     AltTab,
+    Win,
+    TaskManager,
+    Explorer,
+    Run,
+    Desktop,
+    PrintScreen,
 }
 
 impl SpecialKey {
-    const ALL: [SpecialKey; 3] = [SpecialKey::CtrlAltDel, SpecialKey::WinL, SpecialKey::AltTab];
+    const BASIC: [SpecialKey; 2] = [SpecialKey::WinL, SpecialKey::AltTab];
+    const ALL: [SpecialKey; 8] = [
+        SpecialKey::Win,
+        SpecialKey::WinL,
+        SpecialKey::AltTab,
+        SpecialKey::TaskManager,
+        SpecialKey::Explorer,
+        SpecialKey::Run,
+        SpecialKey::Desktop,
+        SpecialKey::PrintScreen,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             SpecialKey::CtrlAltDel => "Ctrl+Alt+Del",
             SpecialKey::WinL => "Win+L",
             SpecialKey::AltTab => "Alt+Tab",
+            SpecialKey::Win => "Win",
+            SpecialKey::TaskManager => "Ctrl+Shift+Esc",
+            SpecialKey::Explorer => "Win+E",
+            SpecialKey::Run => "Win+R",
+            SpecialKey::Desktop => "Win+D",
+            SpecialKey::PrintScreen => "Print Screen",
+        }
+    }
+
+    /// The byte of message 24 (Ctrl+Alt+Del has its own message).
+    pub fn code(self) -> u8 {
+        match self {
+            SpecialKey::CtrlAltDel | SpecialKey::WinL => 0,
+            SpecialKey::AltTab => 1,
+            SpecialKey::Win => 2,
+            SpecialKey::TaskManager => 3,
+            SpecialKey::Explorer => 4,
+            SpecialKey::Run => 5,
+            SpecialKey::Desktop => 6,
+            SpecialKey::PrintScreen => 7,
         }
     }
 }
@@ -371,7 +536,7 @@ enum Open {
     None,
     Env,
     Scale,
-    Keys,
+    More,
     Conn,
     Clip,
     Files,
@@ -386,10 +551,15 @@ pub struct RdpBar {
     pub profile: RdpProfile,
     /// What the running connection uses.
     applied: RdpProfile,
-    pub pinned: bool,
-    /// Where the user dragged the bar to, from its default spot (top centre).
-    pub offset: egui::Vec2,
+    pub place: BarPlace,
+    /// The connection numbers, once the plugin sent them.
+    pub link: Option<Link>,
     dragging: bool,
+    /// Only the handle is shown.
+    hidden: bool,
+    born: Option<Instant>,
+    /// Since when the pointer is away from the bar.
+    left: Option<Instant>,
     pub scale: Scale,
     /// Fit to Window keeps the proportions (off: the picture fills the tab).
     pub keep_aspect: bool,
@@ -408,8 +578,6 @@ pub struct RdpBar {
     /// Where the bar and the box are, so that clicks there stay out of the
     /// remote picture.
     covered: Vec<Rect>,
-    /// Since when the pointer is away from the bar and its open box.
-    away_since: Option<Instant>,
 }
 
 impl RdpBar {
@@ -422,9 +590,12 @@ impl RdpBar {
             env,
             applied: profile.clone(),
             profile,
-            pinned: true,
-            offset: egui::Vec2::ZERO,
+            place: BarPlace::default(),
+            link: None,
             dragging: false,
+            hidden: false,
+            born: None,
+            left: None,
             scale: Scale::default(),
             keep_aspect: true,
             fullscreen: false,
@@ -436,7 +607,6 @@ impl RdpBar {
             files: true,
             remote_files: false,
             covered: Vec::new(),
-            away_since: None,
         }
     }
 
@@ -466,121 +636,147 @@ impl RdpBar {
             self.open = Open::None;
         }
 
-        // F11 and Ctrl+Alt+F, as written in the display menu.
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F11)) {
+        // Ctrl+Alt+Enter and Ctrl+Alt+F, as written in the display menu.
+        let chord = egui::Modifiers::CTRL | egui::Modifiers::ALT;
+        if ctx.input_mut(|i| i.consume_key(chord, egui::Key::Enter)) {
             self.fullscreen = !self.fullscreen;
             events.push(BarEvent::FullScreen(self.fullscreen));
         }
-        if ctx.input_mut(|i| {
-            i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::ALT, egui::Key::F)
-        }) {
+        if ctx.input_mut(|i| i.consume_key(chord, egui::Key::F)) {
             self.scale = Scale::Fit;
         }
 
-        // The width the bar had last frame (it sizes itself to its buttons).
-        let width = ctx
-            .data(|d| d.get_temp::<f32>(self.id.with("width")))
-            .unwrap_or(420.0);
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        // The dragged spot, kept inside the picture.
-        let base_x = view.center().x - width / 2.0;
-        let base_y = view.top() + TOP_GAP;
-        let shown_x =
-            (base_x + self.offset.x).clamp(view.left(), (view.right() - width).max(view.left()));
-        let drag_y =
-            (base_y + self.offset.y).clamp(view.top(), (view.bottom() - BAR_H).max(view.top()));
-        let near = pointer.is_some_and(|p| {
-            Rect::from_min_max(
-                pos2(shown_x - 12.0, view.top()),
-                pos2(shown_x + width + 12.0, drag_y + BAR_H + 6.0),
-            )
-            .contains(p)
+        let vertical = self.place.edge.vertical();
+        // The size the bar had last frame (it sizes itself to its buttons).
+        let size_id = self.id.with(("size", vertical));
+        let size = ctx
+            .data(|d| d.get_temp::<Vec2>(size_id))
+            .unwrap_or(if vertical {
+                vec2(40.0, 340.0)
+            } else {
+                vec2(360.0, 36.0)
+            });
+        let shown = self.place.rect(view, size);
+        let handle = self.place.handle(view, size);
+        let since = *self.born.get_or_insert_with(Instant::now);
+        let intro = since.elapsed() < INTRO;
+        // An open box closes with a click outside it.
+        let near_bar = pointer.is_some_and(|p| {
+            if self.hidden {
+                handle.expand(16.0).contains(p)
+            } else {
+                shown.union(handle).expand(12.0).contains(p)
+            }
         });
-        // An open box closes with a click outside it. Unpinned, it also closes a
-        // moment after the pointer left the bar and the box.
         if self.open != Open::None {
-            let over = near
+            let over = near_bar
                 || pointer.is_some_and(|p| prev_covered.iter().any(|r| r.expand(4.0).contains(p)));
             if !over && ctx.input(|i| i.pointer.any_pressed()) {
                 self.open = Open::None;
             }
-            if over || self.pinned {
-                self.away_since = None;
+        }
+        let keep = self.place.pinned || self.dragging || self.open != Open::None || intro;
+        if keep || near_bar {
+            self.left = None;
+            self.hidden = false;
+        } else if !self.hidden {
+            // A moment of grace, so that it does not vanish under the pointer.
+            let left = *self.left.get_or_insert_with(Instant::now);
+            if left.elapsed() >= HIDE_AFTER {
+                self.hidden = true;
+                self.left = None;
             } else {
-                let since = *self.away_since.get_or_insert_with(Instant::now);
-                if since.elapsed() >= Duration::from_millis(700) {
-                    self.open = Open::None;
-                    self.away_since = None;
-                } else {
-                    ctx.request_repaint_after(Duration::from_millis(100));
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+        }
+        if intro && !self.place.pinned {
+            ctx.request_repaint_after(INTRO.saturating_sub(since.elapsed()));
+        }
+
+        let mut drag_to = None;
+        let mut dragging = false;
+        let mut bar_rect = shown;
+        if self.hidden {
+            // Only the handle stays at the edge.
+            let area = egui::Area::new(self.id.with("handle"))
+                .order(Order::Foreground)
+                .fixed_pos(handle.min)
+                .sense(Sense::click_and_drag())
+                .show(ctx, |ui| {
+                    let (r, _) = ui.allocate_exact_size(handle.size(), Sense::hover());
+                    ui.painter().rect(
+                        r,
+                        CornerRadius::same(4),
+                        pal::bar_fill().gamma_multiply(0.85),
+                        Stroke::new(1.0, pal::border()),
+                        StrokeKind::Inside,
+                    );
+                });
+            if area.response.dragged() {
+                dragging = true;
+                drag_to = area.response.interact_pointer_pos();
+            }
+            self.covered.push(handle);
+            self.open = Open::None;
+        } else {
+            let area = egui::Area::new(self.id.with("bar"))
+                .order(Order::Foreground)
+                .fixed_pos(shown.min)
+                .sense(Sense::click_and_drag())
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(pal::bar_fill().gamma_multiply(0.93))
+                        .stroke(Stroke::new(1.0, pal::border()))
+                        .corner_radius(CornerRadius::same(18))
+                        .inner_margin(egui::Margin::symmetric(
+                            if vertical { 5 } else { 8 },
+                            if vertical { 8 } else { 4 },
+                        ))
+                        .show(ui, |ui| {
+                            let layout = if vertical {
+                                egui::Layout::top_down(egui::Align::Center)
+                            } else {
+                                egui::Layout::left_to_right(egui::Align::Center)
+                            };
+                            let room = if vertical {
+                                vec2(30.0, 0.0)
+                            } else {
+                                vec2(0.0, 26.0)
+                            };
+                            ui.allocate_ui_with_layout(room, layout, |ui| {
+                                ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                                self.contents(ui, &mut events)
+                            })
+                            .inner
+                        })
+                });
+            bar_rect = area.response.rect;
+            let grip = area.inner.inner;
+            // The grip, or any free spot of the bar, moves it.
+            for r in [&grip, &area.response] {
+                if r.dragged() {
+                    dragging = true;
+                    drag_to = r.interact_pointer_pos();
                 }
             }
-        } else {
-            self.away_since = None;
+            if bar_rect.size() != size {
+                ctx.data_mut(|d| d.insert_temp(size_id, bar_rect.size()));
+                ctx.request_repaint();
+            }
+            self.covered.push(bar_rect.expand(1.0));
         }
-        // Unpinned, the bar goes up to the edge and leaves a handle.
-        let up = !self.pinned && !near && !self.dragging && self.open == Open::None;
-        let t =
-            ctx.animate_value_with_time(self.id.with("slide"), if up { 0.0 } else { 1.0 }, 0.16);
-        let hidden_y = view.top() - BAR_H + HANDLE_H;
-        let shown_y = drag_y;
-        let y = hidden_y + (shown_y - hidden_y) * t;
-
-        let area = egui::Area::new(self.id.with("bar"))
-            .order(Order::Foreground)
-            .fixed_pos(pos2(shown_x, y))
-            .sense(Sense::click_and_drag())
-            .show(ctx, |ui| {
-                // Never draw outside the picture: unpinned, the bar slides up
-                // and must not cover the tab strip above it.
-                ui.set_clip_rect(ui.clip_rect().intersect(view));
-                let framed = egui::Frame::new()
-                    .fill(pal::bar_fill())
-                    .stroke(Stroke::new(1.0, pal::border()))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(egui::Margin::symmetric(6, 3))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
-                            self.contents(ui, &mut events);
-                        });
-                    });
-                let rect = framed.response.rect;
-                if t < 0.98 {
-                    // The grab handle that stays at the edge.
-                    let h = Rect::from_center_size(
-                        pos2(rect.center().x, rect.bottom() - HANDLE_H / 2.0),
-                        vec2(36.0, 3.0),
-                    );
-                    ui.painter()
-                        .rect_filled(h, CornerRadius::same(2), pal::muted());
-                }
-                rect
-            });
-        let bar_rect = area.inner;
-        // Drag the bar by its free spots (not the buttons).
-        self.dragging = area.response.dragged();
-        if self.dragging {
+        self.dragging = dragging;
+        if let Some(p) = drag_to {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-            let d = area.response.drag_delta();
-            let nx = (shown_x + d.x).clamp(
-                view.left(),
-                (view.right() - bar_rect.width()).max(view.left()),
-            );
-            let ny = (drag_y + d.y).clamp(view.top(), (view.bottom() - BAR_H).max(view.top()));
-            self.offset = vec2(nx - base_x, ny - base_y);
-            ctx.request_repaint();
-        } else if area.response.hovered() {
-            ctx.set_cursor_icon(egui::CursorIcon::Grab);
-        }
-        ctx.data_mut(|d| d.insert_temp(self.id.with("width"), bar_rect.width()));
-        self.covered.push(bar_rect.expand(1.0));
-
-        let anchor = self.anchor(ctx);
-        if t > 0.9 {
-            self.boxes(ctx, bar_rect, anchor, &mut events);
-        } else if self.open != Open::None {
+            self.place.drag(view, p, size);
             self.open = Open::None;
+            ctx.request_repaint();
+        }
+
+        if !self.hidden {
+            let anchor = self.anchor(ctx);
+            self.boxes(ctx, bar_rect, anchor, &mut events);
         }
         self.show_toast(ctx, bar_rect);
         events
@@ -592,69 +788,43 @@ impl RdpBar {
             .unwrap_or_default()
     }
 
-    fn contents(&mut self, ui: &mut egui::Ui, events: &mut Vec<BarEvent>) {
+    /// The buttons; returns the grip that moves the bar.
+    fn contents(&mut self, ui: &mut egui::Ui, events: &mut Vec<BarEvent>) -> egui::Response {
         let mut anchors = Anchors::default();
+        let vertical = self.place.edge.vertical();
 
-        // 1. Pin.
-        let pin = icon_button(
-            ui,
-            Icon::Pin,
-            self.pinned,
-            if self.pinned {
-                "Unpin (auto-hide)"
-            } else {
-                "Pin the bar"
-            },
-        );
-        if pin.clicked() {
-            self.pinned = !self.pinned;
+        let grip =
+            grip(ui, vertical).on_hover_text(crate::lang::tr("Drag to move the bar to any edge"));
+
+        // The state of the connection.
+        let mut tip = format!("{}\nTLS + NLA", self.host);
+        let mut ping = None;
+        if let Some(link) = self.link {
+            if link.ping_ms > 0 {
+                ping = Some(link.ping_ms);
+                tip += &format!("\nPing: {} ms", link.ping_ms);
+            }
+            tip += &format!(
+                "\n\u{2193} {} KB/s  \u{2191} {} KB/s",
+                link.down / 1024,
+                link.up / 1024
+            );
         }
-        separator(ui);
-
-        // 2. Environment badge and host.
-        let label = if let Some(env) = self.env {
-            let r = badge_button(ui, env, &self.host);
+        status_dot(ui, ping, vertical).on_hover_text(tip);
+        if let Some(env) = self.env {
+            let r = badge(ui, env);
+            let r = ui.interact(r.rect, self.id.with("env badge"), Sense::click());
             if r.clicked() {
                 self.toggle(Open::Env);
             }
             anchors.env = r.rect;
-            r
-        } else {
-            let r = ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&self.host)
-                        .size(12.5)
-                        .color(pal::text_color()),
-                )
-                .sense(Sense::hover()),
-            );
-            anchors.env = r.rect;
-            r
-        };
-        label.on_hover_text(crate::lang::tr("Environment of this host"));
-        separator(ui);
-
-        // 3. Connection profile.
-        let r = profile_button(ui, self.applied.speed, self.open == Open::Conn);
-        if r.clicked() {
-            self.toggle(Open::Conn);
+            r.on_hover_text(crate::lang::tr("Environment of this host"));
         }
-        anchors.conn = r.rect;
-        r.on_hover_text(crate::lang::tr("Connection settings"));
-        separator(ui);
+        separator(ui, vertical);
 
-        // 4. Quick actions.
-        let r = icon_button(
-            ui,
-            Icon::Display,
-            self.open == Open::Scale,
-            "Display / Scaling",
-        );
-        if r.clicked() {
-            self.toggle(Open::Scale);
+        if text_button(ui, "CAD", "Ctrl+Alt+Del").clicked() {
+            events.push(BarEvent::Keys(SpecialKey::CtrlAltDel));
         }
-        anchors.scale = r.rect;
-
         // Copy and paste: its box shows and changes the clipboard settings.
         let tip = if self.applied.clipboard {
             "Clipboard: on"
@@ -694,26 +864,94 @@ impl RdpBar {
             }
             anchors.files = r.rect;
         }
+        separator(ui, vertical);
 
-        let r = icon_button(ui, Icon::Keys, self.open == Open::Keys, "Special keys");
+        let r = profile_button(ui, self.applied.speed, self.open == Open::Conn);
         if r.clicked() {
-            self.toggle(Open::Keys);
+            self.toggle(Open::Conn);
         }
-        anchors.keys = r.rect;
+        anchors.conn = r.rect;
+        r.on_hover_text(format!(
+            "{}: {}",
+            crate::lang::tr("Connection settings"),
+            crate::lang::tr(self.applied.speed.label())
+        ));
+        let r = icon_button(
+            ui,
+            Icon::Display,
+            self.open == Open::Scale,
+            "Display / Scaling",
+        );
+        if r.clicked() {
+            self.toggle(Open::Scale);
+        }
+        anchors.scale = r.rect;
+        separator(ui, vertical);
 
-        separator(ui);
-        if icon_button(ui, Icon::Camera, false, "Screenshot").clicked() {
-            events.push(BarEvent::Screenshot);
+        let tip = if self.fullscreen {
+            "Leave full screen (Ctrl+Alt+Enter)"
+        } else {
+            "Full screen (Ctrl+Alt+Enter)"
+        };
+        if icon_button(ui, Icon::Fullscreen, self.fullscreen, tip).clicked() {
+            self.fullscreen = !self.fullscreen;
+            events.push(BarEvent::FullScreen(self.fullscreen));
+            self.open = Open::None;
         }
         if danger_button(ui, Icon::Power, "Disconnect").clicked() {
             events.push(BarEvent::Disconnect);
         }
+        separator(ui, vertical);
+        let pin = icon_button(
+            ui,
+            Icon::Pin,
+            self.place.pinned,
+            if self.place.pinned {
+                "Unpin (auto-hide)"
+            } else {
+                "Pin the bar"
+            },
+        );
+        if pin.clicked() {
+            self.place.pinned = !self.place.pinned;
+            // Unpinned by a click: do not vanish at once.
+            self.born = None;
+        }
+        let r = icon_button(ui, Icon::More, self.open == Open::More, "More");
+        if r.clicked() {
+            self.toggle(Open::More);
+        }
+        anchors.more = r.rect;
+
         ui.ctx()
             .data_mut(|d| d.insert_temp(self.id.with("anchors"), anchors));
+        grip
     }
 
     fn toggle(&mut self, what: Open) {
         self.open = if self.open == what { Open::None } else { what };
+    }
+
+    /// Where a box opens: beside the button, away from the edge of the bar.
+    fn at(&self, button: Rect, bar: Rect) -> At {
+        match self.place.edge {
+            Edge::Top => (
+                pos2(button.left() - 8.0, bar.bottom() + 6.0),
+                Align2::LEFT_TOP,
+            ),
+            Edge::Bottom => (
+                pos2(button.left() - 8.0, bar.top() - 6.0),
+                Align2::LEFT_BOTTOM,
+            ),
+            Edge::Left => (
+                pos2(bar.right() + 6.0, button.top() - 8.0),
+                Align2::LEFT_TOP,
+            ),
+            Edge::Right => (
+                pos2(bar.left() - 6.0, button.top() - 8.0),
+                Align2::RIGHT_TOP,
+            ),
+        }
     }
 
     fn boxes(
@@ -726,7 +964,7 @@ impl RdpBar {
         match self.open {
             Open::None => {}
             Open::Env => {
-                let at = pos2(anchor.env.left(), bar.bottom() + 6.0);
+                let at = self.at(anchor.env, bar);
                 let env = self.env;
                 let rect = popup(ctx, self.id.with("env"), at, 250.0, |ui| {
                     ui.label(
@@ -752,38 +990,53 @@ impl RdpBar {
                 self.covered.push(rect);
             }
             Open::Scale => {
-                let at = pos2(anchor.scale.left() - 4.0, bar.bottom() + 6.0);
+                let at = self.at(anchor.scale, bar);
                 let rect = self.scale_box(ctx, at, events);
                 self.covered.push(rect);
             }
-            Open::Keys => {
-                let at = pos2(anchor.keys.left(), bar.bottom() + 6.0);
+            Open::More => {
+                let at = self.at(anchor.more, bar);
+                // The VNC plugin knows only the first keys.
+                let keys = if self.remote_files {
+                    &SpecialKey::BASIC[..]
+                } else {
+                    &SpecialKey::ALL[..]
+                };
                 let mut pick = None;
-                let rect = popup(ctx, self.id.with("keys"), at, 170.0, |ui| {
-                    for k in SpecialKey::ALL {
+                let mut shot = false;
+                let rect = popup(ctx, self.id.with("more"), at, 210.0, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 1.0);
+                    small_title(ui, "Special keys");
+                    for k in keys {
                         if menu_row(ui, Icon::Keys, k.label(), false).clicked() {
-                            pick = Some(k);
+                            pick = Some(*k);
                         }
                     }
+                    menu_separator(ui);
+                    shot = menu_row(ui, Icon::Camera, "Screenshot", false).clicked();
                 });
                 self.covered.push(rect);
                 if let Some(k) = pick {
                     self.open = Open::None;
                     events.push(BarEvent::Keys(k));
                 }
+                if shot {
+                    self.open = Open::None;
+                    events.push(BarEvent::Screenshot);
+                }
             }
             Open::Files => {
-                let at = pos2(anchor.files.left() - 20.0, bar.bottom() + 6.0);
+                let at = self.at(anchor.files, bar);
                 let rect = self.files_box(ctx, at, events);
                 self.covered.push(rect);
             }
             Open::Clip => {
-                let at = pos2(anchor.clip.left() - 20.0, bar.bottom() + 6.0);
+                let at = self.at(anchor.clip, bar);
                 let rect = self.clip_box(ctx, at, events);
                 self.covered.push(rect);
             }
             Open::Conn => {
-                let at = pos2(anchor.conn.left() - 20.0, bar.bottom() + 6.0);
+                let at = self.at(anchor.conn, bar);
                 let rect = self.conn_box(ctx, at, events);
                 self.covered.push(rect);
             }
@@ -791,7 +1044,7 @@ impl RdpBar {
     }
 
     /// The display menu: how the picture is fitted, zoom, full screen.
-    fn scale_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
+    fn scale_box(&mut self, ctx: &egui::Context, at: At, events: &mut Vec<BarEvent>) -> Rect {
         let (scale, keep, full, mut pct) = (
             self.scale,
             self.keep_aspect,
@@ -890,28 +1143,19 @@ impl RdpBar {
             }
             menu_separator(ui);
             let m = if full { Mark::Check } else { Mark::None };
-            if menu_item(ui, Icon::Fullscreen, "Full Screen", "F11", m, None, true).clicked() {
+            if menu_item(
+                ui,
+                Icon::Fullscreen,
+                "Full Screen",
+                "Ctrl+Alt+Enter",
+                m,
+                None,
+                true,
+            )
+            .clicked()
+            {
                 toggle_full = true;
             }
-            menu_item(
-                ui,
-                Icon::Monitors,
-                "Span All Monitors",
-                "",
-                Mark::None,
-                Some("Multi-Monitor Mode"),
-                false,
-            );
-            menu_separator(ui);
-            menu_item(
-                ui,
-                Icon::Gear,
-                "Display Settings...",
-                "",
-                Mark::None,
-                None,
-                false,
-            );
         });
         if open_custom {
             self.custom_open = true;
@@ -940,7 +1184,7 @@ impl RdpBar {
         rect
     }
 
-    fn conn_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
+    fn conn_box(&mut self, ctx: &egui::Context, at: At, events: &mut Vec<BarEvent>) -> Rect {
         let mut save = false;
         let mut apply = false;
         let mut configure = false;
@@ -1011,7 +1255,7 @@ impl RdpBar {
             ui.label(egui::RichText::new(line).size(11.5).color(pal::muted()));
 
             section_icon(ui, Icon::Share, "Sharing & Redirection");
-            switch_row(ui, "Clipboard (text and images)", &mut profile.clipboard);
+            switch_row(ui, "Clipboard (text and files)", &mut profile.clipboard);
             if switch_link_row(
                 ui,
                 "File transfer (share folders)",
@@ -1025,12 +1269,9 @@ impl RdpBar {
                 "Printers (redirect local printers)",
                 &mut profile.printer,
             );
-            disabled_switch(ui, "Audio & Sound (remote audio playback)", false, "Soon");
-            disabled_switch(ui, "Microphone & USB devices (redirection)", false, "Soon");
 
             section_icon(ui, Icon::Lock, "Advanced & Security");
             disabled_switch(ui, "Network level authentication (NLA)", true, "Always on");
-            disabled_switch(ui, "Persistent bitmap caching", false, "Soon");
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -1105,11 +1346,13 @@ impl RdpBar {
 
     /// The clipboard box. Only the switch works so far (it needs a new
     /// connection); the rest is marked as coming.
-    fn clip_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
+    fn clip_box(&mut self, ctx: &egui::Context, at: At, events: &mut Vec<BarEvent>) -> Rect {
         let mut save = false;
         let mut apply = false;
         let dirty = self.profile != self.applied;
         let active = self.applied.clipboard;
+        // The RDP plugin has no clipboard elsewhere; VNC does.
+        let windows_only = !self.remote_files && !cfg!(windows);
         let changed = self.profile.clipboard != self.applied.clipboard;
         let profile = &mut self.profile;
         let rect = popup(ctx, self.id.with("clip"), at, 380.0, |ui| {
@@ -1121,30 +1364,6 @@ impl RdpBar {
                 &mut profile.clipboard,
             );
 
-            section(ui, "Sync Direction");
-            radio_row(ui, "Bi-directional (Local \u{21c4} Remote)", true);
-            disabled_radio(ui, "Local to Remote only (Local \u{2192} Remote)", "Soon");
-            disabled_radio(ui, "Remote to Local only (Remote \u{2192} Local)", "Soon");
-
-            section(ui, "Allowed Formats");
-            disabled_check(ui, "Text", true, "Always on");
-            disabled_check(ui, "Images & Screenshots", true, "Always on");
-            disabled_check(ui, "Files & Folders (Copy-Paste)", false, "Soon");
-
-            section(ui, "Quick Actions");
-            ui.horizontal(|ui| {
-                let w = (ui.available_width() - 6.0) / 2.0;
-                for text in ["Send Local Clipboard to Remote", "Fetch Remote Clipboard"] {
-                    let b =
-                        egui::Button::new(egui::RichText::new(crate::lang::tr(text)).size(11.5))
-                            .stroke(Stroke::new(1.0, pal::border()))
-                            .corner_radius(CornerRadius::same(6))
-                            .min_size(vec2(w, 26.0));
-                    ui.add_enabled(false, b)
-                        .on_disabled_hover_text(crate::lang::tr("Soon"));
-                }
-            });
-
             section(ui, "Status & Activity");
             ui.horizontal(|ui| {
                 ui.label(
@@ -1152,7 +1371,9 @@ impl RdpBar {
                         .size(12.5)
                         .color(pal::text2()),
                 );
-                let (text, color) = if active {
+                let (text, color) = if windows_only {
+                    ("Works on Windows only", pal::yellow())
+                } else if active {
                     ("Connected & Synchronized", pal::green())
                 } else {
                     ("Off in this connection", pal::muted())
@@ -1235,7 +1456,7 @@ impl RdpBar {
     }
 
     /// The file transfer box: share a local folder with the remote side.
-    fn files_box(&mut self, ctx: &egui::Context, at: Pos2, events: &mut Vec<BarEvent>) -> Rect {
+    fn files_box(&mut self, ctx: &egui::Context, at: At, events: &mut Vec<BarEvent>) -> Rect {
         let mut apply = false;
         let dirty = self.profile != self.applied;
         let shared = self.profile.shared_folder();
@@ -1263,19 +1484,6 @@ impl RdpBar {
                         profile.drive_path = dir.display().to_string();
                     }
                 });
-                small_title(ui, "Share name:");
-                let mut name = String::from("xTemir");
-                ui.add_enabled(
-                    false,
-                    egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY),
-                )
-                .on_disabled_hover_text(crate::lang::tr(
-                    "The drive is always called xTemir for now",
-                ));
-                small_title(ui, "Access permissions:");
-                radio_row(ui, "Read & Write", true);
-                disabled_radio(ui, "Read-only", "Soon");
-
                 small_title(ui, "Shared folders list");
                 let mut stop = false;
                 egui::Frame::new()
@@ -1305,11 +1513,6 @@ impl RdpBar {
                                 );
                             });
                         }
-                        ui.add_enabled(
-                            false,
-                            egui::Button::new(format!("+ {}", crate::lang::tr("Add Folder"))),
-                        )
-                        .on_disabled_hover_text(crate::lang::tr("One folder for now"));
                     });
                 if stop {
                     profile.drive = false;
@@ -1345,14 +1548,6 @@ impl RdpBar {
                         }
                     });
             }
-            section(ui, "Transfer Queue / Progress");
-            ui.label(
-                egui::RichText::new(crate::lang::tr(
-                    "Progress of transfers will be shown here (soon).",
-                ))
-                .size(11.5)
-                .color(pal::muted()),
-            );
             if profile.drive {
                 ui.label(
                     egui::RichText::new(crate::lang::tr(
@@ -1428,7 +1623,7 @@ struct Anchors {
     env: Rect,
     conn: Rect,
     scale: Rect,
-    keys: Rect,
+    more: Rect,
     clip: Rect,
     files: Rect,
 }
@@ -1439,7 +1634,7 @@ impl Default for Anchors {
             env: Rect::ZERO,
             conn: Rect::ZERO,
             scale: Rect::ZERO,
-            keys: Rect::ZERO,
+            more: Rect::ZERO,
             clip: Rect::ZERO,
             files: Rect::ZERO,
         }
@@ -1448,17 +1643,15 @@ impl Default for Anchors {
 
 // ---- Widgets -------------------------------------------------------------
 
-/// A box under the bar. Returns the rectangle it covers.
-fn popup(
-    ctx: &egui::Context,
-    id: Id,
-    at: Pos2,
-    width: f32,
-    add: impl FnOnce(&mut egui::Ui),
-) -> Rect {
+/// Where a box goes: a point and which of its corners is there.
+type At = (Pos2, Align2);
+
+/// A box beside the bar. Returns the rectangle it covers.
+fn popup(ctx: &egui::Context, id: Id, at: At, width: f32, add: impl FnOnce(&mut egui::Ui)) -> Rect {
     let area = egui::Area::new(id)
         .order(Order::Foreground)
-        .fixed_pos(at)
+        .pivot(at.1)
+        .fixed_pos(at.0)
         // Clicks on the empty parts of the box stay in the box (the area
         // is below its own widgets, unlike a widget added after them).
         .sense(Sense::click_and_drag())
@@ -1617,20 +1810,104 @@ fn switch_row(ui: &mut egui::Ui, text: &str, on: &mut bool) -> bool {
     false
 }
 
-fn separator(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(9.0, 18.0), Sense::hover());
-    ui.painter().line_segment(
-        [r.center_top(), r.center_bottom()],
-        Stroke::new(1.0, pal::border()),
+/// The dots that move the bar.
+fn grip(ui: &mut egui::Ui, vertical: bool) -> egui::Response {
+    let size = if vertical {
+        vec2(28.0, 12.0)
+    } else {
+        vec2(12.0, 26.0)
+    };
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let color = if r.hovered() || r.dragged() {
+        pal::text_color()
+    } else {
+        pal::muted()
+    };
+    for a in [-4.0_f32, 0.0, 4.0] {
+        for b in [-2.0_f32, 2.0] {
+            let d = if vertical { vec2(a, b) } else { vec2(b, a) };
+            ui.painter().circle_filled(rect.center() + d, 1.2, color);
+        }
+    }
+    if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    r
+}
+
+/// Green dot, with the ping beside (or below) it.
+fn status_dot(ui: &mut egui::Ui, ping: Option<u32>, vertical: bool) -> egui::Response {
+    let text = ping.map(|p| {
+        let text = if vertical {
+            format!("{p}")
+        } else {
+            format!("{p} ms")
+        };
+        ui.painter()
+            .layout_no_wrap(text, FontId::proportional(10.5), pal::text2())
+    });
+    let tw = text.as_ref().map_or(0.0, |g| g.size().x);
+    let size = if vertical {
+        vec2(28.0, if text.is_some() { 24.0 } else { 14.0 })
+    } else {
+        vec2(16.0 + if tw > 0.0 { tw + 4.0 } else { 0.0 }, 26.0)
+    };
+    let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
+    let dot = if vertical {
+        pos2(rect.center().x, rect.top() + 7.0)
+    } else {
+        pos2(rect.left() + 8.0, rect.center().y)
+    };
+    ui.painter().circle_filled(dot, 4.0, pal::green());
+    if let Some(g) = text {
+        let at = if vertical {
+            pos2(rect.center().x - g.size().x / 2.0, rect.top() + 12.0)
+        } else {
+            pos2(rect.left() + 16.0, rect.center().y - g.size().y / 2.0)
+        };
+        ui.painter().galley(at, g, pal::text2());
+    }
+    r
+}
+
+fn text_button(ui: &mut egui::Ui, text: &str, tip: &str) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(30.0, 26.0), Sense::click());
+    if r.hovered() || r.has_focus() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), pal::hover_fill());
+    }
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(11.0),
+        pal::text_color(),
     );
+    r.on_hover_text(tip)
+}
+
+fn separator(ui: &mut egui::Ui, vertical: bool) {
+    let size = if vertical {
+        vec2(18.0, 9.0)
+    } else {
+        vec2(9.0, 18.0)
+    };
+    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+    let line = if vertical {
+        [r.left_center(), r.right_center()]
+    } else {
+        [r.center_top(), r.center_bottom()]
+    };
+    ui.painter()
+        .line_segment(line, Stroke::new(1.0, pal::border()));
 }
 
 fn badge(ui: &mut egui::Ui, env: Env) -> egui::Response {
-    let font = FontId::proportional(10.5);
+    let font = FontId::proportional(9.5);
     let galley = ui
         .painter()
         .layout_no_wrap(env.label().into(), font, env.ink());
-    let size = galley.size() + vec2(12.0, 4.0);
+    let size = galley.size() + vec2(6.0, 4.0);
     let (rect, r) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter()
         .rect_filled(rect, CornerRadius::same(4), env.fill());
@@ -1639,59 +1916,14 @@ fn badge(ui: &mut egui::Ui, env: Env) -> egui::Response {
     r
 }
 
-fn badge_button(ui: &mut egui::Ui, env: Env, host: &str) -> egui::Response {
-    let font = FontId::proportional(12.5);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(host.into(), font, pal::text_color());
-    let tag =
-        ui.painter()
-            .layout_no_wrap(env.label().into(), FontId::proportional(10.5), env.ink());
-    let size = vec2(
-        6.0 + tag.size().x + 12.0 + 8.0 + galley.size().x + 6.0,
-        26.0,
-    );
-    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
-    if r.hovered() || r.has_focus() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), pal::hover_fill());
-    }
-    let badge_rect = Rect::from_min_size(
-        pos2(rect.left() + 6.0, rect.center().y - 9.0),
-        vec2(tag.size().x + 12.0, 18.0),
-    );
-    ui.painter()
-        .rect_filled(badge_rect, CornerRadius::same(4), env.fill());
-    ui.painter()
-        .galley(badge_rect.center() - tag.size() / 2.0, tag, env.ink());
-    ui.painter().galley(
-        pos2(
-            badge_rect.right() + 8.0,
-            rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        pal::text_color(),
-    );
-    r
-}
-
+/// Three bars: as many lit as the quality asks for.
 fn profile_button(ui: &mut egui::Ui, speed: Speed, open: bool) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(
-        crate::lang::tr(speed.label()).to_string(),
-        FontId::proportional(12.5),
-        pal::text_color(),
-    );
-    let size = vec2(6.0 + ICON + 6.0 + galley.size().x + 8.0, 26.0);
-    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, r) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
     if open || r.hovered() || r.has_focus() {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), pal::hover_fill());
     }
-    let icon = Rect::from_center_size(
-        pos2(rect.left() + 6.0 + ICON / 2.0, rect.center().y),
-        Vec2::splat(ICON),
-    );
-    // Three bars: as many lit as the quality asks for.
+    let icon = Rect::from_center_size(rect.center(), Vec2::splat(ICON));
     let lit = match speed {
         Speed::Low => 1,
         Speed::Medium => 2,
@@ -1711,11 +1943,6 @@ fn profile_button(ui: &mut egui::Ui, speed: Speed, open: bool) -> egui::Response
         };
         ui.painter().rect_filled(bar, CornerRadius::same(1), c);
     }
-    ui.painter().galley(
-        pos2(icon.right() + 6.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        pal::text_color(),
-    );
     r
 }
 
@@ -1734,11 +1961,11 @@ enum Icon {
     Zoom,
     Custom,
     Fullscreen,
-    Monitors,
     Gear,
     Gauge,
     Share,
     Lock,
+    More,
 }
 
 fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool, tip: &str) -> egui::Response {
@@ -1782,6 +2009,11 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
         p.line_segment([a, b], s);
     };
     match icon {
+        Icon::More => {
+            for x in [3.0, 8.0, 13.0] {
+                p.circle_filled(at(x, 8.0), 1.4, color);
+            }
+        }
         Icon::Pin => {
             // A pin: head, body and needle.
             line(at(5.0, 2.0), at(11.0, 2.0));
@@ -1911,20 +2143,6 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
             line(at(10.0, 6.0), at(14.5, 1.5));
             line(at(14.5, 1.5), at(14.5, 5.0));
             line(at(14.5, 1.5), at(11.0, 1.5));
-        }
-        Icon::Monitors => {
-            p.rect_stroke(
-                Rect::from_min_max(at(1.5, 1.5), at(11.0, 8.5)),
-                CornerRadius::same(1),
-                s,
-                StrokeKind::Middle,
-            );
-            p.rect_stroke(
-                Rect::from_min_max(at(5.0, 7.0), at(14.5, 13.5)),
-                CornerRadius::same(1),
-                s,
-                StrokeKind::Middle,
-            );
         }
         Icon::Gear => {
             let c = at(8.0, 8.0);
@@ -2243,53 +2461,6 @@ fn paint_tick(ui: &egui::Ui, b: Rect, on: bool, enabled: bool) {
     }
 }
 
-/// A tick box that cannot be changed, with a note on the right.
-fn disabled_check(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-    paint_tick(
-        ui,
-        Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), Vec2::splat(15.0)),
-        on,
-        false,
-    );
-    ui.painter().text(
-        pos2(rect.left() + 28.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        crate::lang::tr(text),
-        FontId::proportional(12.5),
-        pal::text2().gamma_multiply(0.6),
-    );
-    ui.painter().text(
-        pos2(rect.right() - 8.0, rect.center().y),
-        Align2::RIGHT_CENTER,
-        crate::lang::tr(note),
-        FontId::proportional(11.0),
-        pal::muted(),
-    );
-}
-
-/// A radio row that cannot be chosen yet.
-fn disabled_radio(ui: &mut egui::Ui, text: &str, note: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-    let c = pos2(rect.left() + 12.0, rect.center().y);
-    ui.painter()
-        .circle_stroke(c, 6.0, Stroke::new(1.5, pal::muted().gamma_multiply(0.5)));
-    ui.painter().text(
-        pos2(rect.left() + 28.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        crate::lang::tr(text),
-        FontId::proportional(12.5),
-        pal::text2().gamma_multiply(0.6),
-    );
-    ui.painter().text(
-        pos2(rect.right() - 8.0, rect.center().y),
-        Align2::RIGHT_CENTER,
-        crate::lang::tr(note),
-        FontId::proportional(11.0),
-        pal::muted(),
-    );
-}
-
 /// A switch that is not available: drawn dim with a note beside it.
 fn disabled_switch(ui: &mut egui::Ui, text: &str, on: bool, note: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
@@ -2464,6 +2635,23 @@ mod tests {
         p.drive = true;
         p.drive_path = " /tmp/x ".into();
         assert_eq!(p.shared_folder().as_deref(), Some("/tmp/x"));
+    }
+
+    #[test]
+    fn the_bar_goes_to_the_nearest_edge() {
+        let view = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 500.0));
+        let mut place = BarPlace::default();
+        let size = vec2(300.0, 36.0);
+        place.drag(view, pos2(10.0, 250.0), size);
+        assert_eq!(place.edge, Edge::Left);
+        let r = place.rect(view, vec2(36.0, 300.0));
+        assert_eq!(r.left(), GAP);
+        assert!((r.center().y - 250.0).abs() < 1.0);
+        place.drag(view, pos2(990.0, 495.0), vec2(36.0, 300.0));
+        assert!(matches!(place.edge, Edge::Right | Edge::Bottom));
+        assert!(view.contains_rect(place.rect(view, size)));
+        let text = toml::to_string(&place).unwrap();
+        assert_eq!(toml::from_str::<BarPlace>(&text).unwrap(), place);
     }
 
     #[test]

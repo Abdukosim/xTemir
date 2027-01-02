@@ -7,17 +7,22 @@
 //! `kind: u8, length: u32 (little endian), payload`.
 //!
 //! plugin -> xTemir: 0 token, 1 size (w u16, h u16), 2 rectangle (x, y, w, h
-//! u16, then RGBA bytes), 3 status text, 4 ended (text), 5 needs a password.
+//! u16, then RGBA bytes), 3 status text, 4 ended (text), 5 needs a password,
+//! 6 the server certificate changed (old and new fingerprint on two lines),
+//! 7 why it ends (u8, see `End`; before 4), 8 remote cursor (u8: 0 arrow,
+//! 1 none, 2 picture: w, h, hot x, hot y u16, RGBA), 9 link (ping ms, bytes
+//! down, bytes up in the last second; u32).
 //!
 //! xTemir -> plugin: 10 key (pressed u8, key name), 11 modifiers (bit 1 ctrl,
 //! 2 alt, 4 shift), 12 mouse move (x, y u16 in remote pixels), 13 mouse button
 //! (pressed u8, button u8: 0 left, 1 right, 2 middle, 3 and 4 extra), 14 wheel
 //! (vertical u8, units i16), 15 Ctrl+Alt+Del, 16 password (text), 17 close,
-//! 18 release all keys, 19 speed profile (0 low, 1 medium, 2 quality, 3 custom;
+//! 18 release all keys, 26 size of the tab (w, h, screen scale in percent;
+//! u16), 29 trust the new certificate, 19 speed profile (0 low, 1 medium, 2 quality, 3 custom;
 //! sent last: the plugin connects again, once, when it or the switches before
 //! it differ from what it uses), 20 tap (key name), 28 typed text (UTF-8, for any keyboard layout), 21 switches that are on
 //! (1 wallpaper, 2 animations, 4 shadows, 8 smoothing, 16 32-bit colour,
-//! 32 themes), 23 clipboard in the connection (u8), 24 special keys (0 Win+L, 1 Alt+Tab), 25 folder to share
+//! 32 themes), 23 clipboard in the connection (u8), 24 special keys (see `SpecialKey::code`), 25 folder to share
 //! (text, empty = none).
 //!
 //! What happens is written to `xtemir-frames.log` in the temp folder.
@@ -30,7 +35,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Event, EventFilter, PointerButton, Sense, TextureOptions, vec2};
 
-use crate::rdpbar::{BarEvent, Env, RdpBar, RdpProfile, Scale, SpecialKey};
+use crate::rdpbar::{BarEvent, BarPlace, Env, Link, RdpBar, RdpProfile, Scale, SpecialKey};
 
 const MAX_PAYLOAD: usize = 64 << 20;
 
@@ -209,6 +214,40 @@ struct Shared {
     ended: Option<String>,
     need_password: bool,
     connected: bool,
+    /// When the first picture came.
+    connected_at: Option<Instant>,
+    /// Why the session ended (message 7).
+    end: Option<u8>,
+    /// Old and new fingerprint of a changed certificate.
+    cert: Option<(String, String)>,
+    cursor: Cursor,
+    /// A cursor picture that is not a texture yet.
+    cursor_new: Option<(egui::ColorImage, [u16; 2])>,
+    link: Option<Link>,
+    /// The user asked to disconnect: do not connect again by itself.
+    user_closed: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Cursor {
+    #[default]
+    Arrow,
+    Hidden,
+    Picture,
+}
+
+/// The numbers of message 7.
+const END_CLOSED: u8 = 0;
+const END_UNREACHABLE: u8 = 1;
+const END_LOST: u8 = 3;
+
+/// What `show` asks of the caller.
+#[derive(Default)]
+pub struct Shown {
+    /// Save this profile in the session.
+    pub save: Option<RdpProfile>,
+    /// Connect the tab again.
+    pub reconnect: bool,
 }
 
 #[derive(Default)]
@@ -224,8 +263,14 @@ struct View {
     /// The size (pixels) the tab has had since `want_since`.
     want: (u16, u16),
     want_since: Option<Instant>,
-    /// The size last asked of the remote side.
-    asked: (u16, u16),
+    /// The size and screen scale last asked of the remote side.
+    asked: (u16, u16, u16),
+    /// The remote cursor as a texture, and its hot spot.
+    cursor: Option<(egui::TextureHandle, [u16; 2])>,
+    /// Wheel turns of a touchpad not yet sent (vertical, horizontal).
+    wheel: [f32; 2],
+    /// A paste was passed on while V was down.
+    pasted: bool,
 }
 
 /// What the bar shows: the host and the profile saved for it.
@@ -327,6 +372,22 @@ impl Frames {
         Ok(frames)
     }
 
+    /// The connection broke (not closed by the user or the server): it is
+    /// worth connecting again.
+    pub fn lost(&self) -> bool {
+        let s = lock(&self.shared);
+        s.ended.is_some() && !s.user_closed && matches!(s.end, Some(END_UNREACHABLE | END_LOST))
+    }
+
+    /// For how long the picture has been coming.
+    pub fn connected_for(&self) -> Option<Duration> {
+        let s = lock(&self.shared);
+        if s.ended.is_some() {
+            return None;
+        }
+        s.connected_at.map(|t| t.elapsed())
+    }
+
     /// What the tool bar shows: the host label (`name (address)`), its
     /// environment tag and the speed profile saved for it.
     pub fn configure(&self, host: String, env: Option<Env>, profile: RdpProfile, rdp: bool) {
@@ -407,6 +468,7 @@ impl Frames {
                     s.dirty.clear();
                     s.dirty.add((0, 0, w, h));
                     s.connected = true;
+                    s.connected_at.get_or_insert_with(Instant::now);
                 }
                 2 => {
                     let (x, y, w, h) = (
@@ -444,7 +506,35 @@ impl Frames {
                 30..=32 => lock(&self.files).on_message(kind, &body),
                 5 => {
                     s.need_password = true;
-                    s.status = "Password needed".into();
+                }
+                6 => {
+                    let text = String::from_utf8_lossy(&body);
+                    let (old, new) = text.split_once('\n').unwrap_or(("", &text));
+                    s.cert = Some((old.to_string(), new.to_string()));
+                }
+                7 => s.end = body.first().copied(),
+                8 => match body.first() {
+                    Some(0) => s.cursor = Cursor::Arrow,
+                    Some(1) => s.cursor = Cursor::Hidden,
+                    Some(2) => {
+                        let (w, h) = (u16_at(&body, 1), u16_at(&body, 3));
+                        let hot = [u16_at(&body, 5) as u16, u16_at(&body, 7) as u16];
+                        let data = body.get(9..).unwrap_or(&[]);
+                        if w > 0 && h > 0 && w <= 384 && h <= 384 && data.len() == w * h * 4 {
+                            s.cursor = Cursor::Picture;
+                            s.cursor_new =
+                                Some((egui::ColorImage::from_rgba_unmultiplied([w, h], data), hot));
+                        }
+                    }
+                    _ => {}
+                },
+                9 => {
+                    let u32_at = |i: usize| (u16_at(&body, i) | u16_at(&body, i + 2) << 16) as u32;
+                    s.link = Some(Link {
+                        ping_ms: u32_at(0),
+                        down: u32_at(4),
+                        up: u32_at(8),
+                    });
                 }
                 _ => {}
             }
@@ -502,8 +592,9 @@ impl Frames {
     }
 
     /// Draws the toolbar and the remote screen in the free area of `ui`;
-    /// `active` is false while a dialog covers the tab.
-    pub fn show(&self, ui: &mut egui::Ui, active: bool) -> Option<RdpProfile> {
+    /// `active` is false while a dialog covers the tab. `place` is where the
+    /// bar was left; it is updated when the user moves it.
+    pub fn show(&self, ui: &mut egui::Ui, active: bool, place: &mut BarPlace) -> Shown {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
         let t_show = Instant::now();
         self.stats.with(|i| {
@@ -512,7 +603,7 @@ impl Frames {
             }
             i.last_show = Some(t_show);
         });
-        let r = self.show_inner(ui, active);
+        let r = self.show_inner(ui, active, place);
         let took = us(t_show.elapsed());
         self.stats.with(|i| {
             i.frames += 1;
@@ -522,46 +613,107 @@ impl Frames {
         r
     }
 
-    fn show_inner(&self, ui: &mut egui::Ui, active: bool) -> Option<RdpProfile> {
+    fn show_inner(&self, ui: &mut egui::Ui, active: bool, place: &mut BarPlace) -> Shown {
         let mut view = lock(&self.view);
-        let (status, ended, need_password, size, connected) = {
-            let s = lock(&self.shared);
+        let mut shown_result = Shown::default();
+        let (status, ended, need_password, size, connected, cert, end, link, cursor) = {
+            let mut s = lock(&self.shared);
+            if let Some((img, hot)) = s.cursor_new.take() {
+                let tex = ui
+                    .ctx()
+                    .load_texture("remote-cursor", img, TextureOptions::LINEAR);
+                view.cursor = Some((tex, hot));
+            }
             (
                 s.status.clone(),
                 s.ended.clone(),
                 s.need_password,
                 s.size,
                 s.connected,
+                s.cert.clone(),
+                s.end,
+                s.link,
+                s.cursor,
             )
         };
+        let waiting = ended.is_some() || !connected || need_password || cert.is_some();
         // Full Screen only lasts while the picture (with its tool bar, the way
         // out) is shown: after the connection ends the panels come back.
-        if view.fullscreen && (ended.is_some() || !connected || need_password) {
+        if view.fullscreen && waiting {
             view.fullscreen = false;
+            if let Some(bar) = &mut view.bar {
+                bar.fullscreen = false;
+            }
         }
         if view.fullscreen {
             FULL.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        // Once the picture is there the tool bar floats over it; before that
-        // (and after the end) one line tells what happens.
-        if ended.is_some() || !connected || need_password {
-            ui.horizontal(|ui| {
-                if lock(&self.cfg).as_ref().is_none_or(|c| c.rdp) {
-                    ui.colored_label(crate::theme::ok(), "TLS+NLA");
+        // Without a picture to work with, a card in the middle says what
+        // happens and what can be done.
+        if let Some(text) = &ended {
+            let title = match end {
+                Some(END_CLOSED) => "Disconnected",
+                Some(END_UNREACHABLE) => "The server cannot be reached",
+                Some(END_LOST) => "The connection was lost",
+                _ => "The session has ended",
+            };
+            card(ui, |ui| {
+                ui.heading(crate::lang::tr(title));
+                ui.add_space(4.0);
+                ui.weak(crate::lang::msg(text));
+                ui.add_space(10.0);
+                if ui.button(crate::lang::tr("Reconnect")).clicked() {
+                    shown_result.reconnect = true;
                 }
-                ui.label(if let Some(e) = &ended { e } else { &status });
             });
+            return shown_result;
         }
-        if ended.is_some() {
-            return None;
+        if let Some((old, new)) = cert {
+            card(ui, |ui| {
+                ui.heading(
+                    egui::RichText::new(crate::lang::tr("The server certificate has changed"))
+                        .color(crate::theme::warn()),
+                );
+                ui.add_space(4.0);
+                ui.label(crate::lang::tr(
+                    "Trust it only if the server was reinstalled or its certificate renewed. Otherwise someone may be between you and the server.",
+                ));
+                ui.add_space(6.0);
+                ui.weak(crate::lang::tr("Remembered:"));
+                ui.label(egui::RichText::new(&old).monospace().size(10.5));
+                ui.weak(crate::lang::tr("Now:"));
+                ui.label(egui::RichText::new(&new).monospace().size(10.5));
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(crate::lang::tr("Trust the new certificate"))
+                        .clicked()
+                    {
+                        lock(&self.shared).cert = None;
+                        self.send(29, &[]);
+                    }
+                    if ui.button(crate::lang::tr("Disconnect")).clicked() {
+                        self.close();
+                        lock(&self.shared).cert = None;
+                    }
+                });
+            });
+            return shown_result;
         }
         if need_password {
-            ui.horizontal(|ui| {
+            card(ui, |ui| {
+                ui.heading(crate::lang::msg(if status.is_empty() {
+                    "Password needed"
+                } else {
+                    &status
+                }));
+                ui.add_space(8.0);
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut view.password)
                         .password(true)
                         .hint_text(crate::lang::tr("Password")),
                 );
+                ui.add_space(6.0);
                 let go = ui.button(crate::lang::tr("Connect")).clicked()
                     || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 if go && !view.password.is_empty() {
@@ -570,7 +722,15 @@ impl Frames {
                     lock(&self.shared).need_password = false;
                 }
             });
-            return None;
+            return shown_result;
+        }
+        if !connected {
+            card(ui, |ui| {
+                ui.spinner();
+                ui.add_space(8.0);
+                ui.label(crate::lang::msg(&status));
+            });
+            return shown_result;
         }
         // Copy what changed out of the shared screen (short lock), then upload.
         let t_up = Instant::now();
@@ -625,7 +785,7 @@ impl Frames {
         }
         let Some(tex) = view.texture.clone() else {
             ui.label(crate::lang::tr("Waiting for the first picture..."));
-            return None;
+            return shown_result;
         };
         let avail = ui.available_rect_before_wrap();
         let (w, h) = (size.0 as f32, size.1 as f32);
@@ -641,6 +801,10 @@ impl Frames {
             bar.remote_files = !rdp;
             bar
         });
+        // The settings say where the bar is and how the picture is scaled.
+        bar.place = *place;
+        bar.scale = Scale::from_code(place.scale);
+        bar.link = link;
         let (bar_scale, keep_aspect) = (bar.scale, bar.keep_aspect);
         let fit = (avail.width() / w).min(avail.height() / h);
         let is_rdp = lock(&self.cfg).as_ref().is_none_or(|c| c.rdp);
@@ -657,10 +821,16 @@ impl Frames {
         // edge does not flood the server.
         if bar_scale == Scale::MatchClient && avail.width() > 150.0 && avail.height() > 100.0 {
             let even = |v: f32| ((v * ppp).round() as i64).clamp(200, 8192) as u16 & !1;
-            let want = (even(avail.width()), even(avail.height()));
+            // The scale of the local screen, so that the remote text is not
+            // tiny on a dense one.
+            let native = ui
+                .input(|i| i.viewport().native_pixels_per_point)
+                .unwrap_or(1.0);
+            let percent = ((native * 100.0).round() as u16).clamp(100, 500);
+            let want = (even(avail.width()), even(avail.height()), percent);
             let now = Instant::now();
-            if view.want != want {
-                view.want = want;
+            if view.want != (want.0, want.1) {
+                view.want = (want.0, want.1);
                 view.want_since = Some(now);
             }
             if want != view.asked {
@@ -669,10 +839,11 @@ impl Frames {
                     .is_some_and(|t| now.duration_since(t) >= Duration::from_millis(350));
                 if settled {
                     view.asked = want;
-                    if want != (size.0 as u16, size.1 as u16) {
+                    if (want.0, want.1) != (size.0 as u16, size.1 as u16) || want.2 != 100 {
                         log(&format!("resize request {}x{}", want.0, want.1));
                         let mut p = want.0.to_le_bytes().to_vec();
                         p.extend_from_slice(&want.1.to_le_bytes());
+                        p.extend_from_slice(&want.2.to_le_bytes());
                         self.send(26, &p);
                     }
                 } else {
@@ -709,9 +880,12 @@ impl Frames {
         ui.painter().rect_filled(avail, 0.0, Color32::BLACK);
         ui.painter().image(tex.id(), rect, uv, Color32::WHITE);
 
-        let bar = view.bar.as_mut()?;
+        let Some(bar) = view.bar.as_mut() else {
+            return shown_result;
+        };
         let events = bar.show(ui.ctx(), avail);
-        let mut saved = None;
+        *place = bar.place;
+        place.scale = bar.scale.code();
         let mut shot = false;
         for event in events {
             match event {
@@ -725,13 +899,12 @@ impl Frames {
                     }
                 }
                 BarEvent::Keys(SpecialKey::CtrlAltDel) => self.send(15, &[]),
-                BarEvent::Keys(SpecialKey::WinL) => self.send(24, &[0]),
-                BarEvent::Keys(SpecialKey::AltTab) => self.send(24, &[1]),
+                BarEvent::Keys(key) => self.send(24, &[key.code()]),
                 BarEvent::Screenshot => shot = true,
-                BarEvent::Disconnect => self.send(17, &[]),
+                BarEvent::Disconnect => self.close(),
                 BarEvent::Files => lock(&self.files).toggle(),
                 BarEvent::Apply(p) => self.send_profile(&p),
-                BarEvent::SaveProfile(p) => saved = Some(p),
+                BarEvent::SaveProfile(p) => shown_result.save = Some(p),
             }
         }
         let file_msgs = lock(&self.files).show(ui.ctx(), ui.scope_id());
@@ -748,6 +921,31 @@ impl Frames {
             }
         }
         let covered = view.bar.as_ref().map(|b| b.clone_covers());
+        // The remote cursor, where the local pointer is.
+        if cursor != Cursor::Arrow
+            && active
+            && resp.hovered()
+            && let Some(p) = ui.input(|i| i.pointer.hover_pos())
+            && !covered.iter().flatten().any(|r| r.contains(p))
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+            if cursor == Cursor::Picture
+                && let Some((tex, hot)) = &view.cursor
+            {
+                // As large as the remote pixels are shown.
+                let zoom = vec2(
+                    rect.width() / (uv.width() * w),
+                    rect.height() / (uv.height() * h),
+                );
+                let min = p - vec2(f32::from(hot[0]), f32::from(hot[1])) * zoom;
+                ui.painter().image(
+                    tex.id(),
+                    egui::Rect::from_min_size(min, tex.resolution_vec2() * zoom),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+        }
         let focused = resp.has_focus() && active;
         if focused {
             ui.memory_mut(|m| {
@@ -774,7 +972,13 @@ impl Frames {
             view.mods = 0;
         }
         view.had_focus = focused;
-        saved
+        shown_result
+    }
+
+    /// The user disconnects.
+    fn close(&self) {
+        lock(&self.shared).user_closed = true;
+        self.send(17, &[]);
     }
 
     /// Tells the plugin the profile. The speed goes last: it makes the
@@ -861,6 +1065,14 @@ impl Frames {
                     if repeat && !pressed {
                         continue;
                     }
+                    // Ctrl+V with files on the clipboard gives no paste event,
+                    // only the release of V: press it then.
+                    if !pressed && key == egui::Key::V {
+                        if mods.command && !view.pasted {
+                            self.send_key(20, None, egui::Key::V.name());
+                        }
+                        view.pasted = false;
+                    }
                     let name = physical_key.unwrap_or(key).name();
                     if !typed.is_empty()
                         && !mods.command
@@ -877,7 +1089,10 @@ impl Frames {
                 }
                 Event::Copy => self.send_key(20, None, egui::Key::C.name()),
                 Event::Cut => self.send_key(20, None, egui::Key::X.name()),
-                Event::Paste(_) => self.send_key(20, None, egui::Key::V.name()),
+                Event::Paste(_) | Event::PasteImage(_) => {
+                    view.pasted = true;
+                    self.send_key(20, None, egui::Key::V.name());
+                }
                 Event::PointerMoved(p) if rect.contains(p) && !over(p) => self.send(12, &remote(p)),
                 Event::PointerButton {
                     pos,
@@ -895,13 +1110,13 @@ impl Frames {
                     self.send(12, &remote(pos));
                     self.send(13, &[u8::from(pressed), b]);
                 }
-                Event::MouseWheel { delta, .. }
+                Event::MouseWheel { unit, delta, .. }
                     if !ui.input(|i| i.pointer.hover_pos()).is_some_and(over) =>
                 {
-                    for (vertical, d) in [(1u8, delta.y), (0u8, delta.x)] {
-                        if d != 0.0 {
-                            let units = (d.signum() * 120.0) as i16;
-                            let mut p = vec![vertical];
+                    for (axis, d) in [(0usize, delta.y), (1, delta.x)] {
+                        let units = wheel_units(unit, d, &mut view.wheel[axis]);
+                        if units != 0 {
+                            let mut p = vec![u8::from(axis == 0)];
                             p.extend_from_slice(&units.to_le_bytes());
                             self.send(14, &p);
                         }
@@ -917,9 +1132,47 @@ impl Frames {
     }
 }
 
+/// RDP wheel units (120 is one notch). A mouse turns whole notches; a
+/// touchpad gives points, which are collected so that it does not race.
+fn wheel_units(unit: egui::MouseWheelUnit, delta: f32, rest: &mut f32) -> i16 {
+    if delta == 0.0 {
+        return 0;
+    }
+    if unit != egui::MouseWheelUnit::Point {
+        return (delta.signum() * 120.0) as i16;
+    }
+    *rest += delta / 50.0 * 120.0;
+    if rest.abs() < 12.0 {
+        return 0;
+    }
+    let units = rest.clamp(-255.0, 255.0).trunc();
+    *rest -= units;
+    units as i16
+}
+
+/// A narrow column in the middle of the tab.
+fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() * 0.28).max(12.0));
+        ui.set_max_width(440.0_f32.min(ui.available_width()));
+        add(ui);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_touchpad_scrolls_slowly_and_a_mouse_by_notches() {
+        let mut rest = 0.0;
+        assert_eq!(
+            wheel_units(egui::MouseWheelUnit::Line, -1.0, &mut rest),
+            -120
+        );
+        assert_eq!(wheel_units(egui::MouseWheelUnit::Point, 2.0, &mut rest), 0);
+        assert_eq!(wheel_units(egui::MouseWheelUnit::Point, 5.0, &mut rest), 16);
+    }
 
     #[test]
     fn far_apart_changes_stay_separate() {
