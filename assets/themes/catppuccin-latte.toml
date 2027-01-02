@@ -1,0 +1,29 @@
+id = "catppuccin_latte"
+name = "Catppuccin Latte"
+
+[interface]
+panel = "#e6e9ef"
+window = "#eff1f5"
+sunken = "#eff1f5"
+faint = "#e6e9ef"
+text = "#303246"
+weak_text = "#5c5f77"
+line = "#ccd0da"
+button = "#e6e9ef"
+button_hover = "#dce0e8"
+accent = "#8839ef"
+ok = "#2b7a1c"
+warn = "#a24a00"
+error = "#d20f39"
+info = "#6f42c1"
+
+[terminal]
+background = "#eff1f5"
+foreground = "#303246"
+cursor = "#303246"
+selection = "#d5c4f5"
+# black, red, green, yellow, blue, magenta, cyan, white; then bright.
+ansi = [
+  "#303246", "#d20f39", "#2b7a1c", "#a24a00", "#1e55d0", "#8839ef", "#0f7278", "#6c6f85",
+  "#5c5f77", "#b00d30", "#236517", "#873e00", "#1746ad", "#6f2ac9", "#0b5d62", "#8c8fa1",
+]

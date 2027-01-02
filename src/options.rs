@@ -18,6 +18,7 @@ use widgets::{empty_note, group_row, item_row, panel};
 mod backups;
 mod extra;
 mod servers;
+mod themes;
 pub(crate) mod widgets;
 use widgets::{
     card_begin, card_end, helper, path_field, path_field_move, primary, row, seg, seg_group,
@@ -40,6 +41,8 @@ pub enum Page {
     Icons,
     Snippets,
     Appearance,
+    /// The list of themes: export, import, copy, rename, delete.
+    Themes,
     /// Where the tab bar and the Session Manager are.
     Layout,
     /// Looks of the tab bar module.
@@ -86,6 +89,7 @@ const TREE: [Group; 9] = [
         "Window",
         &[
             (Page::Appearance, "Theme and colors"),
+            (Page::Themes, "Themes"),
             (Page::Layout, "Tabs and panels"),
             (Page::TabBar, "Tab bar"),
             (Page::Status, "Server status"),
@@ -1602,6 +1606,7 @@ impl App {
                                         Page::Icons => self.page_icons(ui),
                                         Page::Snippets => self.page_snippets(ui),
                                         Page::Appearance => self.page_appearance(ui, false),
+                                        Page::Themes => self.page_themes(ui),
                                         Page::FontColors => self.page_appearance(ui, true),
                                         Page::General => self.page_general(ui),
                                         Page::Audit => self.page_audit(ui),
@@ -4144,7 +4149,6 @@ impl App {
                 }
             });
         if !font_page {
-            self.theme_files(ui);
             self.look_section(ui);
             card_end(card, outer);
             let mut frame_card = card_begin(
@@ -4195,9 +4199,22 @@ impl App {
     }
 
     /// Applies the font and the theme when the page changed them.
-    fn appearance_applied(&mut self, ctx: &egui::Context, before: &crate::settings::Settings) {
+    pub(crate) fn appearance_applied(
+        &mut self,
+        ctx: &egui::Context,
+        before: &crate::settings::Settings,
+    ) {
         if self.settings.font != before.font {
             self.apply_font(ctx);
+        }
+        // A theme with terminal colours of its own brings them; leaving it
+        // takes them away again.
+        if self.settings.ui_theme != before.ui_theme {
+            if let Some(scheme) = theme::theme_scheme(&self.settings.ui_theme) {
+                self.settings.scheme = scheme.into();
+            } else if theme::theme_scheme(&before.ui_theme) == Some(self.settings.scheme.as_str()) {
+                self.settings.scheme = "xTemir".into();
+            }
         }
         if self.settings.ui_theme != before.ui_theme
             || self.settings.custom_accent != before.custom_accent
@@ -4236,7 +4253,8 @@ impl App {
             .spacing([12.0, 8.0])
             .show(ui, |ui| {
                 ui.label(crate::lang::tr("Theme"));
-                let name = theme::THEMES
+                let themes = theme::interface_themes();
+                let name = themes
                     .iter()
                     .find(|(k, _)| *k == self.settings.ui_theme)
                     .map_or("Dark", |(_, n)| *n);
@@ -4244,7 +4262,7 @@ impl App {
                     .width(200.0)
                     .selected_text(crate::lang::tr(name))
                     .show_ui(ui, |ui| {
-                        for (key, name) in theme::THEMES {
+                        for (key, name) in &themes {
                             ui.selectable_value(
                                 &mut self.settings.ui_theme,
                                 (*key).to_string(),
@@ -4726,54 +4744,6 @@ impl App {
     }
 
     /// Where the custom themes live, and the buttons to start and reload one.
-    fn theme_files(&mut self, ui: &mut egui::Ui) {
-        let dir = theme::dir_of(&self.path);
-        let note_id = ui.make_persistent_id("theme note");
-        ui.add_space(4.0);
-        row(ui, &crate::lang::tr("Custom themes:"), |ui| {
-            helper(ui, dir.display().to_string());
-            if ui.small_button(crate::lang::tr("Copy path")).clicked() {
-                ui.ctx().copy_text(dir.display().to_string());
-            }
-        });
-        ui.horizontal(|ui| {
-            if ui
-                .button(crate::lang::tr("New theme file from these colors"))
-                .on_hover_text(crate::lang::tr(
-                    "Saves the colors shown below as a file you can edit.",
-                ))
-                .clicked()
-            {
-                let name = format!("My {}", self.settings.scheme);
-                let file = dir.join(format!("{}.toml", name.replace(' ', "-").to_lowercase()));
-                let text = theme::template(theme::find(&self.settings.scheme), &name);
-                let note = if file.exists() {
-                    format!("{} exists already.", file.display())
-                } else if let Err(e) =
-                    std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, text))
-                {
-                    format!("{e}")
-                } else {
-                    theme::load_custom(&dir);
-                    format!("Saved {}", file.display())
-                };
-                ui.data_mut(|d| d.insert_temp(note_id, note));
-            }
-            if ui.button(crate::lang::tr("Reload themes")).clicked() {
-                let problems = theme::load_custom(&dir);
-                let note = if problems.is_empty() {
-                    "Themes reloaded.".to_string()
-                } else {
-                    problems.join("  ")
-                };
-                ui.data_mut(|d| d.insert_temp(note_id, note));
-            }
-        });
-        if let Some(note) = ui.data(|d| d.get_temp::<String>(note_id)) {
-            helper(ui, note);
-        }
-    }
-
     fn page_files(&mut self, ui: &mut egui::Ui) {
         page_title(ui, &crate::lang::tr("Files (SFTP)"));
         ui.label(crate::lang::tr(

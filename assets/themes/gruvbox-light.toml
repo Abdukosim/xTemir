@@ -1,0 +1,29 @@
+id = "gruvbox_light"
+name = "Gruvbox Light"
+
+[interface]
+panel = "#f2e5bc"
+window = "#fbf1c7"
+sunken = "#fbf1c7"
+faint = "#f2e5bc"
+text = "#282828"
+weak_text = "#5a4f47"
+line = "#d5c4a1"
+button = "#f2e5bc"
+button_hover = "#ebdbb2"
+accent = "#af3a03"
+ok = "#5f5b0a"
+warn = "#8f5a0c"
+error = "#9d0006"
+info = "#8f3f71"
+
+[terminal]
+background = "#fbf1c7"
+foreground = "#282828"
+cursor = "#282828"
+selection = "#eac98a"
+# black, red, green, yellow, blue, magenta, cyan, white; then bright.
+ansi = [
+  "#282828", "#9d0006", "#5f5b0a", "#8f5a0c", "#076678", "#8f3f71", "#3a6b47", "#665c54",
+  "#504945", "#7c0005", "#4c4908", "#75490a", "#055260", "#74325b", "#2e5639", "#7c6f64",
+]

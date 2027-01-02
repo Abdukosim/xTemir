@@ -1,0 +1,12 @@
+name = "Solarized Dark"
+
+[terminal]
+background = "#002b36"
+foreground = "#93a1a1"
+cursor = "#93a1a1"
+selection = "#0f4b5a"
+# black, red, green, yellow, blue, magenta, cyan, white; then bright.
+ansi = [
+  "#073642", "#dc322f", "#859900", "#b58900", "#268bd2", "#d33682", "#2aa198", "#eee8d5",
+  "#586e75", "#cb4b16", "#859900", "#b58900", "#268bd2", "#6c71c4", "#2aa198", "#93a1a1",
+]

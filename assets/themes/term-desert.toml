@@ -1,0 +1,12 @@
+name = "Desert"
+
+[terminal]
+background = "#333333"
+foreground = "#ffffff"
+cursor = "#f0e68c"
+selection = "#6b6b2f"
+# black, red, green, yellow, blue, magenta, cyan, white; then bright.
+ansi = [
+  "#4d4d4d", "#ff6b6b", "#9acd32", "#f0e68c", "#87ceeb", "#ffa0a0", "#ffd700", "#f5deb3",
+  "#7f7f7f", "#ff8787", "#98fb98", "#ffff9e", "#add8ff", "#ffc0c0", "#ffe34d", "#ffffff",
+]

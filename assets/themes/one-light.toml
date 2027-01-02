@@ -1,0 +1,29 @@
+id = "one_light"
+name = "One Light"
+
+[interface]
+panel = "#eaeaeb"
+window = "#fafafa"
+sunken = "#fafafa"
+faint = "#eaeaeb"
+text = "#232429"
+weak_text = "#5c5e66"
+line = "#d0d0d3"
+button = "#eaeaeb"
+button_hover = "#dfdfe1"
+accent = "#3b66d6"
+ok = "#35792f"
+warn = "#8f5e00"
+error = "#ca1243"
+info = "#a626a4"
+
+[terminal]
+background = "#fafafa"
+foreground = "#232429"
+cursor = "#232429"
+selection = "#d3dcf5"
+# black, red, green, yellow, blue, magenta, cyan, white; then bright.
+ansi = [
+  "#232429", "#ca1243", "#35792f", "#8f5e00", "#3161d6", "#9c239a", "#0a7285", "#6a6c74",
+  "#4f525d", "#a80f38", "#2a6325", "#754d00", "#2450b5", "#831d81", "#085d6d", "#8e9099",
+]

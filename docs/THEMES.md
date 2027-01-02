@@ -1,17 +1,16 @@
 # Color themes
 
-xTemir ships with several terminal color schemes (Dark, Desert, Light, Solarized, Monokai, ...). Choose one under **Options > Window > Appearance > Colors**.
+A theme is one TOML file. It colors the interface, the terminal, or both. All of them are listed under **Options > Window > Themes**, where each one can be applied, exported, duplicated and imported. Your own themes can also be renamed and deleted; the built-in ones stay.
 
 ## Your own theme
 
-A custom theme is one small text file in the `themes` folder next to your sessions file. Options > Window > Appearance shows the exact folder and has a **Copy path** button.
+Themes of your own live in the `themes` folder next to your sessions file (the page shows the path and has a **Copy path** button). The quickest start:
 
-The quickest start:
+1. Press **Duplicate** on the theme closest to what you want.
+2. Open the new file in any editor and change the colors.
+3. Press **Reload themes**.
 
-1. Choose the scheme that is closest to what you want.
-2. Press **New theme file from these colors**. xTemir writes `themes/my-<scheme>.toml`.
-3. Open the file in any editor and change the colors.
-4. Press **Reload themes**. The theme appears in the Colors list.
+**Import theme…** takes a file someone else exported. If its name is taken, it gets a number.
 
 ## File format
 
@@ -32,3 +31,26 @@ ansi = [
 ```
 
 Colors are written `#rrggbb`. A file with a mistake is skipped, and **Reload themes** names the file and the problem. Themes are read when xTemir starts and when you press Reload.
+
+## Interface colors
+
+An `[interface]` section makes the theme appear in the **Theme** list. The built-in files in [`assets/themes`](../assets/themes) are full examples.
+
+```toml
+name = "My Light"
+
+[interface]
+panel = "#f6f8fa"
+window = "#ffffff"
+sunken = "#ffffff"
+faint = "#f6f8fa"
+text = "#1f2328"
+weak_text = "#59636e"
+line = "#d0d7de"
+button = "#f6f8fa"
+button_hover = "#eaeef2"
+accent = "#0969da"
+# ok, warn, error and info are optional.
+```
+
+The terminal colors can be in the same file under `[terminal]`, with the keys shown above. A theme with both switches the terminal colors when you pick it.

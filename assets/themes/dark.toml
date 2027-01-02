@@ -1,0 +1,18 @@
+id = "dark"
+name = "Dark"
+
+[interface]
+panel = "#232832"
+window = "#1d2129"
+sunken = "#171b22"
+faint = "#2a303c"
+text = "#e8ebf0"
+weak_text = "#a3acba"
+line = "#444d5f"
+button = "#323948"
+button_hover = "#3d4658"
+accent = "#4c9be8"
+ok = "#52bd66"
+warn = "#e6b04a"
+error = "#f0686c"
+info = "#ab8ff2"

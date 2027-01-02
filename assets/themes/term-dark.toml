@@ -1,0 +1,12 @@
+name = "Dark"
+
+[terminal]
+background = "#101216"
+foreground = "#d0d4da"
+cursor = "#d0d4da"
+selection = "#2d4f7c"
+# black, red, green, yellow, blue, magenta, cyan, white; then bright.
+ansi = [
+  "#1c1f26", "#cd4a4a", "#4eb05c", "#c7a23a", "#4a7fd6", "#a862c4", "#3aa7b5", "#c4c8d0",
+  "#686f7d", "#f06c6c", "#71d47f", "#ecc85a", "#6fa3f5", "#cb85e6", "#5ccbda", "#f4f6fa",
+]

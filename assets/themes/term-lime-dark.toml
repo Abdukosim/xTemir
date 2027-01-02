@@ -1,0 +1,12 @@
+name = "Lime Dark"
+
+[terminal]
+background = "#000000"
+foreground = "#c9d4c3"
+cursor = "#ccff00"
+selection = "#3d4f00"
+# black, red, green, yellow, blue, magenta, cyan, white; then bright.
+ansi = [
+  "#141b15", "#ff6b5e", "#a4e22e", "#e6d84a", "#6ab0f3", "#c792ea", "#4fd6b8", "#c6cfc0",
+  "#465046", "#ff8a7e", "#ccff00", "#f5ea6a", "#8cc8ff", "#dcaaff", "#7ff0d4", "#f6fff0",
+]

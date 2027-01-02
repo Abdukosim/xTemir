@@ -1,0 +1,29 @@
+id = "github_light"
+name = "GitHub Light"
+
+[interface]
+panel = "#f6f8fa"
+window = "#ffffff"
+sunken = "#ffffff"
+faint = "#f6f8fa"
+text = "#1f2328"
+weak_text = "#59636e"
+line = "#d0d7de"
+button = "#f6f8fa"
+button_hover = "#eaeef2"
+accent = "#0969da"
+ok = "#116329"
+warn = "#953800"
+error = "#cf222e"
+info = "#8250df"
+
+[terminal]
+background = "#ffffff"
+foreground = "#1f2328"
+cursor = "#1f2328"
+selection = "#b6e3ff"
+# black, red, green, yellow, blue, magenta, cyan, white; then bright.
+ansi = [
+  "#24292f", "#cf222e", "#116329", "#953800", "#0550ae", "#8250df", "#1b7c83", "#6e7781",
+  "#57606a", "#a40e26", "#1a7f37", "#633c01", "#0969da", "#6639ba", "#136e75", "#8c959f",
+]
