@@ -635,6 +635,8 @@ pub struct Settings {
     pub toolbar_labels: bool,
     /// Toolbar icons from the picked icon style instead of thin outlines.
     pub toolbar_own_icons: bool,
+    /// The row of buttons under the menu bar is shown.
+    pub toolbar_visible: bool,
     /// Small kind icon and a number on tabs of the same name.
     pub tab_icons: bool,
     /// The tab bar module: looks and its own settings.
@@ -850,6 +852,7 @@ impl Default for Settings {
             tab_size: 1.0,
             toolbar_labels: true,
             toolbar_own_icons: true,
+            toolbar_visible: true,
             tab_icons: true,
             tabbar: Default::default(),
             tab_color: String::new(),
