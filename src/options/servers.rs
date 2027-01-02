@@ -4,7 +4,7 @@
 use eframe::egui;
 
 use super::page_title;
-use super::widgets::{helper, primary};
+use super::widgets::{empty_note, group_row, helper, item_row, panel, primary};
 use crate::app::App;
 use crate::config::Session;
 use crate::dialogs::Dialog;
@@ -37,11 +37,21 @@ fn in_folder(s: &Session, folder: &Option<String>) -> bool {
     }
 }
 
-fn kind_label(s: &Session) -> String {
-    match s.protocol.as_str() {
-        "" => "SSH".into(),
-        p => p.to_uppercase(),
+/// `user@host:port`, and the protocol when it is not SSH.
+fn sub_line(s: &Session) -> String {
+    let user = if s.user.is_empty() {
+        String::new()
+    } else {
+        format!("{}@", s.user)
+    };
+    let kind = match s.protocol.as_str() {
+        "" => String::new(),
+        p => format!("{} · ", p.to_uppercase()),
+    };
+    if s.is_local() || s.is_serial() {
+        return kind.trim_end_matches(" · ").into();
     }
+    format!("{kind}{user}{}:{}", s.host, s.port)
 }
 
 impl App {
@@ -58,6 +68,7 @@ impl App {
             ui.add(
                 egui::TextEdit::singleline(&mut st.search)
                     .hint_text(crate::lang::tr("Search: name, host, tag…"))
+                    .margin(egui::Margin::symmetric(8, 5))
                     .desired_width(240.0),
             );
             if primary(ui, &crate::lang::tr("+ Server")).clicked() {
@@ -96,49 +107,41 @@ impl App {
         // Each column is laid out top-down; a plain `allocate_ui` inside a
         // horizontal row would inherit the horizontal layout and put every
         // label side by side.
-        let height = (ui.available_height() - 28.0).max(200.0);
+        let height = (ui.available_height() - 40.0).max(200.0);
         let total = ui.available_width();
         let groups_w = (total * 0.22).clamp(110.0, 200.0);
         let list_w = (total * 0.33).clamp(150.0, 340.0);
         let col = egui::Layout::top_down(egui::Align::Min);
         ui.horizontal_top(|ui| {
+            ui.set_max_height(height);
             // Groups.
             ui.allocate_ui_with_layout(egui::vec2(groups_w, height), col, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("servers groups")
+                    .max_height(height)
+                    .min_scrolled_height(height)
                     .show(ui, |ui| {
                         ui.set_width(groups_w - 10.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         let all = self.store.sessions.len();
-                        if ui
-                            .selectable_label(
-                                st.folder.is_none(),
-                                format!("{} ({all})", crate::lang::tr("All")),
-                            )
-                            .clicked()
-                        {
+                        let name = crate::lang::tr("All");
+                        if group_row(ui, st.folder.is_none(), 0, &name, all).clicked() {
                             st.folder = None;
                         }
                         for f in &folders {
                             let depth = f.matches('/').count();
+                            // With the hosts of the groups inside, like the list.
                             let n = self
                                 .store
                                 .sessions
                                 .iter()
-                                .filter(|s| s.folder == *f)
+                                .filter(|s| in_folder(s, &Some(f.clone())))
                                 .count();
                             let leaf = f.rsplit('/').next().unwrap_or(f);
-                            ui.horizontal(|ui| {
-                                ui.add_space(12.0 * depth as f32);
-                                if ui
-                                    .selectable_label(
-                                        st.folder.as_deref() == Some(f.as_str()),
-                                        format!("{leaf} ({n})"),
-                                    )
-                                    .clicked()
-                                {
-                                    st.folder = Some(f.clone());
-                                }
-                            });
+                            let on = st.folder.as_deref() == Some(f.as_str());
+                            if group_row(ui, on, depth, leaf, n).clicked() {
+                                st.folder = Some(f.clone());
+                            }
                         }
                     });
             });
@@ -147,21 +150,34 @@ impl App {
             ui.allocate_ui_with_layout(egui::vec2(list_w, height), col, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("servers list")
+                    .max_height(height)
+                    .min_scrolled_height(height)
                     .show(ui, |ui| {
                         ui.set_width(list_w - 10.0);
                         let mut pick = None;
-                        for (i, s) in self.store.sessions.iter().enumerate() {
-                            if !in_folder(s, &st.folder) || !matches(s, &q) {
-                                continue;
-                            }
-                            let label = format!(
-                                "[{}]  {}{}   {}",
-                                kind_label(s),
-                                s.name,
-                                if s.favorite { " ★" } else { "" },
-                                s.host
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let mut shown: Vec<usize> = (0..self.store.sessions.len())
+                            .filter(|&i| {
+                                let s = &self.store.sessions[i];
+                                in_folder(s, &st.folder) && matches(s, &q)
+                            })
+                            .collect();
+                        shown.sort_by_key(|&i| self.store.sessions[i].name.to_lowercase());
+                        if shown.is_empty() {
+                            empty_note(ui, &crate::lang::tr("No sessions here."));
+                        }
+                        for i in shown {
+                            let s = &self.store.sessions[i];
+                            let r = item_row(
+                                ui,
+                                st.selected == Some(i),
+                                crate::kindicon::kind_for_session(s),
+                                &s.name,
+                                &sub_line(s),
+                                &s.tag_list(),
+                                s.favorite,
                             );
-                            if ui.selectable_label(st.selected == Some(i), label).clicked() {
+                            if r.clicked() {
                                 pick = Some(i);
                             }
                         }
@@ -180,7 +196,9 @@ impl App {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), col, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("servers editor")
-                    .show(ui, |ui| self.server_panel(ui, st));
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .show(ui, |ui| panel(ui, |ui| self.server_panel(ui, st)));
             });
         });
         ui.add_space(4.0);
@@ -196,7 +214,7 @@ impl App {
 
     fn server_panel(&mut self, ui: &mut egui::Ui, st: &mut ServersState) {
         let Some((index, draft, port)) = &mut st.draft else {
-            helper(ui, crate::lang::tr("Choose a server to edit it."));
+            empty_note(ui, &crate::lang::tr("Choose a server to edit it."));
             return;
         };
         let index = *index;
@@ -217,12 +235,13 @@ impl App {
             v
         };
         let folders = self.store.all_folders();
+        let wide = (ui.available_width() - 110.0).clamp(120.0, 320.0);
         egui::Grid::new("server form")
             .num_columns(2)
             .spacing([10.0, 6.0])
             .show(ui, |ui| {
                 ui.label(crate::lang::tr("Name"));
-                ui.add(egui::TextEdit::singleline(&mut draft.name).desired_width(210.0));
+                ui.add(egui::TextEdit::singleline(&mut draft.name).desired_width(wide));
                 ui.end_row();
                 ui.label(crate::lang::tr("Protocol"));
                 let shown = protocols
@@ -239,12 +258,12 @@ impl App {
                 ui.end_row();
                 ui.label(crate::lang::tr("Host"));
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut draft.host).desired_width(130.0));
-                    ui.add(egui::TextEdit::singleline(port).desired_width(50.0));
+                    ui.add(egui::TextEdit::singleline(&mut draft.host).desired_width(wide - 72.0));
+                    ui.add(egui::TextEdit::singleline(port).desired_width(56.0));
                 });
                 ui.end_row();
                 ui.label(crate::lang::tr("User"));
-                ui.add(egui::TextEdit::singleline(&mut draft.user).desired_width(210.0));
+                ui.add(egui::TextEdit::singleline(&mut draft.user).desired_width(wide));
                 ui.end_row();
                 ui.label(crate::lang::tr("Group"));
                 egui::ComboBox::from_id_salt("server group")
@@ -264,11 +283,11 @@ impl App {
                 ui.add(
                     egui::TextEdit::singleline(&mut draft.tags)
                         .hint_text("PROD, TEST")
-                        .desired_width(210.0),
+                        .desired_width(wide),
                 );
                 ui.end_row();
                 ui.label(crate::lang::tr("KeePass entry"));
-                ui.add(egui::TextEdit::singleline(&mut draft.keepass_entry).desired_width(210.0));
+                ui.add(egui::TextEdit::singleline(&mut draft.keepass_entry).desired_width(wide));
                 ui.end_row();
                 ui.label("");
                 ui.checkbox(&mut draft.favorite, crate::lang::tr("Favorite"));

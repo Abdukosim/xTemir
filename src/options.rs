@@ -13,6 +13,7 @@ use crate::keystore::KeePass;
 use crate::settings::{Gateway, Proxy, ProxyKind};
 use crate::theme;
 use crate::vault::Vault;
+use widgets::{empty_note, group_row, item_row, panel};
 
 mod backups;
 mod extra;
@@ -2402,6 +2403,7 @@ impl App {
         ui.add(
             egui::TextEdit::singleline(&mut form.filter)
                 .hint_text(crate::lang::tr("Search: title, user, host, tag…"))
+                .margin(egui::Margin::symmetric(8, 5))
                 .desired_width(240.0),
         );
         ui.add_space(4.0);
@@ -2409,7 +2411,7 @@ impl App {
             None => true,
             Some(g) => e.group == *g || e.group.starts_with(&format!("{g}/")),
         };
-        let height = (ui.available_height() - 28.0).max(200.0);
+        let height = (ui.available_height() - 40.0).max(200.0);
         let total = ui.available_width();
         let groups_w = (total * 0.22).clamp(110.0, 200.0);
         let list_w = (total * 0.36).clamp(150.0, 340.0);
@@ -2418,31 +2420,31 @@ impl App {
         let mut pick = None;
         let mut group_pick: Option<Option<String>> = None;
         ui.horizontal_top(|ui| {
+            ui.set_max_height(height);
             ui.allocate_ui_with_layout(egui::vec2(groups_w, height), col, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("keepass groups")
+                    .max_height(height)
+                    .min_scrolled_height(height)
                     .show(ui, |ui| {
                         ui.set_width(groups_w - 10.0);
-                        let all = format!("{} ({})", crate::lang::tr("All"), entries.len());
-                        if ui.selectable_label(form.group.is_none(), all).clicked() {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        let all = crate::lang::tr("All");
+                        if group_row(ui, form.group.is_none(), 0, &all, entries.len()).clicked() {
                             group_pick = Some(None);
                         }
                         for g in &groups {
                             let depth = g.matches('/').count();
-                            let n = entries.iter().filter(|e| e.group == *g).count();
+                            let prefix = format!("{g}/");
+                            let n = entries
+                                .iter()
+                                .filter(|e| e.group == *g || e.group.starts_with(&prefix))
+                                .count();
                             let leaf = g.rsplit('/').next().unwrap_or(g);
-                            ui.horizontal(|ui| {
-                                ui.add_space(12.0 * depth as f32);
-                                if ui
-                                    .selectable_label(
-                                        form.group.as_deref() == Some(g.as_str()),
-                                        format!("{leaf} ({n})"),
-                                    )
-                                    .clicked()
-                                {
-                                    group_pick = Some(Some(g.clone()));
-                                }
-                            });
+                            let on = form.group.as_deref() == Some(g.as_str());
+                            if group_row(ui, on, depth, leaf, n).clicked() {
+                                group_pick = Some(Some(g.clone()));
+                            }
                         }
                     });
             });
@@ -2450,17 +2452,21 @@ impl App {
             ui.allocate_ui_with_layout(egui::vec2(list_w, height), col, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("keepass list")
+                    .max_height(height)
+                    .min_scrolled_height(height)
                     .show(ui, |ui| {
                         ui.set_width(list_w - 10.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         for e in entries.iter().filter(|e| in_group(e) && e.matches(&form.filter))
                         {
-                            let label = if e.user.is_empty() {
-                                e.title.clone()
-                            } else {
-                                format!("{}   {}", e.title, e.user)
+                            let sub = match (e.user.is_empty(), e.url.is_empty()) {
+                                (false, false) => format!("{} · {}", e.user, e.url),
+                                (false, true) => e.user.clone(),
+                                _ => e.url.clone(),
                             };
                             let chosen = form.selected.as_deref() == Some(e.id.as_str());
-                            if ui.selectable_label(chosen, label).clicked() {
+                            let r = item_row(ui, chosen, "key", &e.title, &sub, &e.tags, false);
+                            if r.clicked() {
                                 pick = Some(e.id.clone());
                             }
                         }
@@ -2470,12 +2476,14 @@ impl App {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), col, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("keepass detail")
-                    .show(ui, |ui| {
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .show(ui, |ui| panel(ui, |ui| {
                         let Some(e) = entries
                             .iter()
                             .find(|e| form.selected.as_deref() == Some(e.id.as_str()))
                         else {
-                            helper(ui, crate::lang::tr("Choose an entry to see it."));
+                            empty_note(ui, &crate::lang::tr("Choose an entry to see it."));
                             return;
                         };
                         egui::Grid::new("keepass detail grid")
@@ -2555,7 +2563,7 @@ impl App {
                                 );
                             }
                         }
-                    });
+                    }));
             });
         });
         if let Some(g) = group_pick {

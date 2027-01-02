@@ -127,7 +127,7 @@ const CARD_H: f32 = 128.0;
 const ROW_H: f32 = 48.0;
 
 fn btn_w(ui: &egui::Ui, text: &str) -> f32 {
-    text_w(ui, text, egui::FontId::proportional(13.0)) + 24.0
+    text_w(ui, text, egui::FontId::proportional(13.0)) + 20.0
 }
 
 /// A button in a fixed rectangle: it cannot grow or overlap its neighbours.
@@ -387,7 +387,7 @@ impl App {
         );
         let new_button = right.add(
             egui::Button::new(
-                RichText::new(format!("    {}", tr("New Session")))
+                RichText::new(format!("       {}", tr("New Session")))
                     .strong()
                     .color(crate::theme::on(accent)),
             )
@@ -412,32 +412,32 @@ impl App {
         }
         right.add_space(6.0);
         let mut style = self.settings.hub.style;
-        for (n, name) in [(2u8, "Chips"), (1, "Table"), (0, "Tree")] {
-            if right
-                .add(
-                    egui::Button::new(tr(name))
-                        .selected(style == n)
-                        .min_size(egui::vec2(0.0, 30.0)),
-                )
-                .clicked()
-            {
-                style = n;
-            }
-        }
+        right.scope(|ui| {
+            crate::options::widgets::seg_group(ui, |ui| {
+                // Drawn from the right, like the row it stands in.
+                for (n, name) in [(2u8, "Chips"), (1, "Table"), (0, "Tree")] {
+                    crate::options::widgets::seg(ui, &mut style, n, tr(name));
+                }
+            });
+        });
         if style != self.settings.hub.style {
             self.settings.hub.style = style;
             self.save_settings();
         }
+        let mut enter = false;
         let edge = right.available_rect_before_wrap().right();
         let left_rect = Rect::from_min_max(bar.min, egui::pos2(edge - 8.0, bar.max.y));
         if left_rect.width() > 60.0 {
             let w = left_rect.width().min(380.0);
-            ui.put(
+            let search = ui.put(
                 Rect::from_min_size(left_rect.min, egui::vec2(w, 30.0)),
                 egui::TextEdit::singleline(&mut self.hub.query)
                     .hint_text(format!("🔍  {}", tr("Search host, IP, user, group…")))
                     .margin(egui::Margin::symmetric(8, 6)),
             );
+            enter = search.lost_focus()
+                && !self.hub.query.trim().is_empty()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter));
         }
         ui.add_space(8.0);
 
@@ -448,7 +448,7 @@ impl App {
         }
 
         let q = self.hub.query.trim().to_lowercase();
-        let shown: Vec<usize> = all
+        let mut shown: Vec<usize> = all
             .iter()
             .copied()
             .filter(|&i| {
@@ -475,6 +475,15 @@ impl App {
                             .any(|v| v.to_lowercase().contains(&q)))
             })
             .collect();
+        // Favorites first, then by name.
+        shown.sort_by_key(|&i| {
+            let s = &self.store.sessions[i];
+            (!s.favorite, s.name.to_lowercase())
+        });
+        // Enter in the search box connects to the first one found.
+        if enter && let Some(&i) = shown.first() {
+            actions.push(Action::Connect(vec![self.store.sessions[i].clone()]));
+        }
         if shown.is_empty() {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
@@ -514,9 +523,15 @@ impl App {
                         self.hub_item(ui, rect, it, false, th, accent, actions);
                     }
                 } else {
-                    let cols = (((width + gap) / (th.card_min_width.max(200.0) + gap)).floor()
-                        as usize)
-                        .max(1);
+                    // Never narrower than the buttons of a card.
+                    let buttons = btn_w(ui, &tr("Connect"))
+                        + btn_w(ui, "SFTP")
+                        + btn_w(ui, &tr("Edit"))
+                        + BTN_H
+                        + 3.0 * 6.0
+                        + 2.0 * th.card_padding.max(10.0);
+                    let least = th.card_min_width.max(200.0).max(buttons + 4.0);
+                    let cols = (((width + gap) / (least + gap)).floor() as usize).max(1);
                     let card_w = (width - gap * (cols as f32 - 1.0)) / cols as f32;
                     for chunk in items.chunks(cols) {
                         let (row, _) =
@@ -614,12 +629,12 @@ impl App {
     fn table_cols(w: f32) -> [(f32, f32); 5] {
         // Buttons: Connect, SFTP, Edit slots are pinned right (about 210 px).
         let l = (w - 262.0).max(120.0);
-        let name = (l * 0.27).max(110.0).min(l - 20.0);
+        let name = (l * 0.22).max(100.0).min(l - 20.0);
         let proto_x = 40.0 + name + 8.0;
         let addr_x = proto_x + 64.0;
-        let addr = l * 0.28;
+        let addr = l * 0.27;
         let group_x = addr_x + addr + 8.0;
-        let group = l * 0.2;
+        let group = l * 0.13;
         let tags_x = group_x + group + 8.0;
         [
             (40.0, name),
@@ -638,7 +653,7 @@ impl App {
         let cols = Self::table_cols(width);
         let names = [
             tr("NAME"),
-            tr("PROTOCOL"),
+            tr("TYPE"),
             tr("ADDRESS"),
             tr("GROUP"),
             tr("TAGS"),

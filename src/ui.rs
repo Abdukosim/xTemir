@@ -217,16 +217,10 @@ pub fn icon_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response
 /// An on/off switch with a text after it.
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
     let inner = ui.horizontal(|ui| {
-        let (track, response) = ui.allocate_exact_size(egui::vec2(32.0, 17.0), egui::Sense::click());
-        let fill = if *on {
-            crate::menu::accent()
-        } else {
-            ui.visuals().widgets.inactive.bg_fill
-        };
-        ui.painter().rect_filled(track, 8.5, fill);
-        let x = if *on { track.right() - 8.5 } else { track.left() + 8.5 };
-        let knob = if *on { crate::theme::on(fill) } else { ui.visuals().weak_text_color() };
-        ui.painter().circle_filled(egui::pos2(x, track.center().y), 6.5, knob);
+        let size = crate::options::widgets::SWITCH;
+        let (track, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let t = ui.ctx().animate_bool_responsive(response.id, *on);
+        crate::options::widgets::paint_switch(ui, track, t, *on, ui.is_enabled());
         ui.label(crate::lang::msg(text));
         response
     });

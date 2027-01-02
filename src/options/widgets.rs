@@ -31,8 +31,45 @@ pub fn field_stroke(ui: &Ui) -> Color32 {
     v.faint_bg_color.lerp_to_gamma(v.text_color(), 0.2)
 }
 
-/// A flat ON/OFF switch (56 x 22) followed by its text, like the mockup;
-/// the whole row is the target.
+/// The size of the track of a switch.
+pub const SWITCH: egui::Vec2 = vec2(38.0, 22.0);
+
+/// The track and the round knob of a switch; `t` is 0 (off) to 1 (on).
+pub fn paint_switch(ui: &Ui, track: egui::Rect, t: f32, on: bool, enabled: bool) {
+    let v = ui.visuals();
+    let acc = accent(ui);
+    // Off: a visible frame and a grey knob. On: filled with the accent.
+    let off_line = v.faint_bg_color.lerp_to_gamma(v.text_color(), 0.35);
+    let (fill, line) = if on {
+        (acc, acc)
+    } else {
+        (field_bg(ui), off_line)
+    };
+    // White on a dark accent, the theme's text on the accent on a light one.
+    let bright = 0.299 * acc.r() as f32 + 0.587 * acc.g() as f32 + 0.114 * acc.b() as f32;
+    let knob = if !on {
+        v.weak_text_color().lerp_to_gamma(v.text_color(), 0.35)
+    } else if bright > 165.0 {
+        on_accent(ui)
+    } else {
+        Color32::WHITE
+    };
+    let fade = if enabled { 1.0 } else { 0.45 };
+    let radius = track.height() / 2.0;
+    let p = ui.painter();
+    p.rect(
+        track,
+        radius,
+        fill.gamma_multiply(fade),
+        Stroke::new(1.5, line.gamma_multiply(fade)),
+        egui::StrokeKind::Inside,
+    );
+    let travel = track.width() - track.height();
+    let c = egui::pos2(track.left() + radius + travel * t, track.center().y);
+    p.circle_filled(c, radius - 4.0 + t, knob.gamma_multiply(fade));
+}
+
+/// A switch followed by its text; the whole row is the target.
 pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Response {
     let text: String = text.into();
     let galley = (!text.is_empty()).then(|| {
@@ -45,7 +82,7 @@ pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Respons
     let gap = if galley.is_some() { 10.0 } else { 0.0 };
     let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
     let (rect, mut response) =
-        ui.allocate_exact_size(vec2(56.0 + gap + text_w, 24.0), Sense::click());
+        ui.allocate_exact_size(vec2(SWITCH.x + gap + text_w, 24.0), Sense::click());
     if response.clicked() {
         *value = !*value;
         response.mark_changed();
@@ -53,63 +90,10 @@ pub fn switch(ui: &mut Ui, value: &mut bool, text: impl Into<String>) -> Respons
     let enabled = ui.is_enabled();
     let t = ui.ctx().animate_bool_responsive(response.id, *value);
     let track = egui::Rect::from_min_size(
-        egui::pos2(rect.left(), rect.center().y - 11.0),
-        vec2(56.0, 22.0),
+        egui::pos2(rect.left(), rect.center().y - SWITCH.y / 2.0),
+        SWITCH,
     );
-    let acc = accent(ui);
-    let (fill, line) = if *value {
-        (acc, acc)
-    } else {
-        (field_bg(ui), field_stroke(ui))
-    };
-    let fade = if enabled { 1.0 } else { 0.5 };
-    let label_color = if *value {
-        on_accent(ui)
-    } else {
-        ui.visuals().weak_text_color()
-    };
-    let p = ui.painter();
-    p.rect(
-        track,
-        CornerRadius::same(6),
-        fill.gamma_multiply(fade),
-        Stroke::new(1.0, line.gamma_multiply(fade)),
-        egui::StrokeKind::Inside,
-    );
-    // The thumb: 18 x 16, white, moves 32 px.
-    let thumb = egui::Rect::from_min_size(
-        egui::pos2(track.left() + 3.0 + 32.0 * t, track.top() + 3.0),
-        vec2(18.0, 16.0),
-    );
-    // The text colour of the accent when on; a soft tone of the text when off, so it does not glare.
-    let thumb_fill = if *value {
-        on_accent(ui)
-    } else {
-        ui.visuals()
-            .weak_text_color()
-            .lerp_to_gamma(Color32::WHITE, 0.55)
-    };
-    let p = ui.painter();
-    p.rect(
-        thumb,
-        CornerRadius::same(4),
-        thumb_fill.gamma_multiply(fade),
-        Stroke::new(1.0, Color32::from_black_alpha(26)),
-        egui::StrokeKind::Inside,
-    );
-    // ON on the left when on, OFF on the right when off.
-    let (word, align, x) = if *value {
-        ("ON", egui::Align2::LEFT_CENTER, track.left() + 8.0)
-    } else {
-        ("OFF", egui::Align2::RIGHT_CENTER, track.right() - 6.0)
-    };
-    p.text(
-        egui::pos2(x, track.center().y),
-        align,
-        word,
-        egui::FontId::monospace(9.5),
-        label_color.gamma_multiply(fade),
-    );
+    paint_switch(ui, track, t, *value, enabled);
     if response.hovered() && enabled {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -366,6 +350,156 @@ pub fn card_begin(ui: &mut Ui, title: &str) -> egui::frame::Prepared {
 pub fn card_end(card: egui::frame::Prepared, ui: &mut Ui) {
     card.end(ui);
     ui.add_space(16.0);
+}
+
+/// Text on one line, cut with "…" at `width`.
+fn one_line(
+    ui: &Ui,
+    text: &str,
+    size: f32,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.into(),
+        egui::FontId::proportional(size),
+        color,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    ui.painter().layout_job(job)
+}
+
+/// The fill of a picked or pointed at row of a list.
+fn row_fill(ui: &Ui, rect: egui::Rect, chosen: bool, hovered: bool) {
+    let v = ui.visuals();
+    let acc = accent(ui);
+    if chosen {
+        ui.painter()
+            .rect_filled(rect, 6.0, v.panel_fill.lerp_to_gamma(acc, 0.22));
+        let bar =
+            egui::Rect::from_min_size(rect.min + vec2(0.0, 6.0), vec2(3.0, rect.height() - 12.0));
+        ui.painter().rect_filled(bar, 1.5, acc);
+    } else if hovered {
+        ui.painter()
+            .rect_filled(rect, 6.0, v.panel_fill.lerp_to_gamma(v.text_color(), 0.07));
+    }
+}
+
+/// A group of a list: its name, and the number of things in it at the right.
+pub fn group_row(ui: &mut Ui, chosen: bool, depth: usize, name: &str, count: usize) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    row_fill(ui, rect, chosen, r.hovered());
+    let v = ui.visuals();
+    let n = one_line(ui, &count.to_string(), 12.0, v.weak_text_color(), 60.0);
+    let right = rect.right() - 8.0 - n.size().x;
+    ui.painter().galley(
+        egui::pos2(right, rect.center().y - n.size().y / 2.0),
+        n,
+        v.weak_text_color(),
+    );
+    let x = rect.left() + 10.0 + 14.0 * depth as f32;
+    let g = one_line(ui, name, 14.0, v.text_color(), right - x - 6.0);
+    ui.painter().galley(
+        egui::pos2(x, rect.center().y - g.size().y / 2.0),
+        g,
+        v.text_color(),
+    );
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// An entry of a list in two lines: a picture, a title, what it is below,
+/// and its tags at the right.
+pub fn item_row(
+    ui: &mut Ui,
+    chosen: bool,
+    picture: &str,
+    title: &str,
+    sub: &str,
+    tags: &[String],
+    star: bool,
+) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return r;
+    }
+    row_fill(ui, rect, chosen, r.hovered());
+    let v = ui.visuals().clone();
+    let tile = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 8.0, rect.center().y - 15.0),
+        vec2(30.0, 30.0),
+    );
+    ui.painter().rect_filled(tile, 6.0, v.extreme_bg_color);
+    crate::kindicon::draw(ui, tile.shrink(6.0), picture, v.text_color());
+    let mut right = rect.right() - 8.0;
+    for tag in tags.iter().rev().take(2) {
+        let color = crate::config::tag_color(tag);
+        let g = one_line(ui, tag, 10.5, color, 70.0);
+        let size = g.size() + vec2(10.0, 4.0);
+        let chip = egui::Rect::from_min_size(
+            egui::pos2(right - size.x, rect.center().y - size.y / 2.0),
+            size,
+        );
+        ui.painter().rect(
+            chip,
+            4.0,
+            color.gamma_multiply(0.14),
+            Stroke::new(1.0, color.gamma_multiply(0.7)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().galley(chip.min + vec2(5.0, 2.0), g, color);
+        right = chip.left() - 6.0;
+    }
+    if star {
+        let c = egui::pos2(right - 6.0, rect.center().y);
+        ui.painter().text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            "★",
+            egui::FontId::proportional(13.0),
+            crate::theme::warn(),
+        );
+        right -= 18.0;
+    }
+    let x = tile.right() + 10.0;
+    let g = one_line(ui, title, 14.0, v.text_color(), right - x);
+    let y = if sub.is_empty() {
+        rect.center().y - g.size().y / 2.0
+    } else {
+        rect.top() + 5.0
+    };
+    ui.painter().galley(egui::pos2(x, y), g, v.text_color());
+    if !sub.is_empty() {
+        let g = one_line(ui, sub, 11.5, v.weak_text_color(), right - x);
+        ui.painter().galley(
+            egui::pos2(x, rect.bottom() - 5.0 - g.size().y),
+            g,
+            v.weak_text_color(),
+        );
+    }
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A framed column: the editor or the details beside a list.
+pub fn panel<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let v = ui.visuals().clone();
+    egui::Frame::new()
+        .fill(v.faint_bg_color)
+        .stroke(Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+/// The text of a panel with nothing chosen, in its middle.
+pub fn empty_note(ui: &mut Ui, text: &str) {
+    ui.add_space(60.0);
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(text).color(ui.visuals().weak_text_color()));
+    });
 }
 
 /// A slider whose rail fills the row, with the value box at its end.

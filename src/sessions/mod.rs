@@ -119,8 +119,6 @@ struct Place {
     lane: Option<Color32>,
     /// The last row of its group.
     last: bool,
-    /// One of the small cards side by side.
-    mini: bool,
 }
 
 /// The address of a host in the chosen form (`SessionsLook::ip_format`).
@@ -165,7 +163,7 @@ enum Column {
     Name,
     Address,
     Group,
-    Type,
+    Tags,
     Last,
 }
 
@@ -176,8 +174,8 @@ fn table_columns(row: egui::Rect, style: u8) -> Vec<(Column, f32, f32)> {
     let (left, right) = (row.left() + 22.0, row.right() - 20.0);
     let width = (right - left).max(0.0);
     let parts: &[(Column, f32)] = match style {
-        COLORED if width >= 300.0 => &[(Name, 0.38), (Address, 0.32), (Type, 0.14), (Last, 0.16)],
-        COLORED if width >= 230.0 => &[(Name, 0.44), (Address, 0.38), (Type, 0.18)],
+        COLORED if width >= 300.0 => &[(Name, 0.38), (Address, 0.32), (Tags, 0.14), (Last, 0.16)],
+        COLORED if width >= 230.0 => &[(Name, 0.44), (Address, 0.38), (Tags, 0.18)],
         _ if style != COLORED && width >= 250.0 => &[(Name, 0.44), (Address, 0.32), (Group, 0.24)],
         _ => &[(Name, 0.58), (Address, 0.42)],
     };
@@ -190,35 +188,6 @@ fn table_columns(row: egui::Rect, style: u8) -> Vec<(Column, f32, f32)> {
             (*column, from, x - 6.0)
         })
         .collect()
-}
-
-/// A small label such as `RDP` or `SSH` in a thin frame, at `x`; returns the
-/// next free x.
-fn draw_badge(
-    painter: &egui::Painter,
-    x: f32,
-    rect: egui::Rect,
-    label: &str,
-    color: Color32,
-    th: &theme::Row,
-) -> f32 {
-    let g = painter.layout_no_wrap(
-        label.to_string(),
-        egui::FontId::proportional(th.badge_font),
-        color,
-    );
-    let r = egui::Rect::from_min_size(
-        egui::pos2(x, rect.center().y - g.size().y / 2.0 - 1.5),
-        g.size() + egui::vec2(8.0, 3.0),
-    );
-    painter.rect_stroke(
-        r,
-        th.badge_radius,
-        Stroke::new(1.0, color.gamma_multiply(0.7)),
-        StrokeKind::Inside,
-    );
-    painter.galley(r.min + egui::vec2(4.0, 1.5), g, color);
-    r.right() + 5.0
 }
 
 /// A section title with an arrow and a thin line: `▼ FAVORITES`. Returns
@@ -911,14 +880,7 @@ impl App {
                 egui::FontId::proportional(14.0),
                 weak,
             );
-            let x = draw_badge(
-                ui.painter(),
-                rect.left() + 28.0,
-                rect,
-                &self.proto_label(&s),
-                weak,
-                &th.row,
-            );
+            let x = rect.left() + 30.0;
             let when = ui.painter().layout_no_wrap(
                 crate::dashboard::ago(t),
                 egui::FontId::proportional(th.recent.time_size),
@@ -1288,7 +1250,6 @@ impl App {
             let place = Place {
                 lane,
                 last: last == Some(i) && !parent.contains('/'),
-                mini: false,
             };
             self.session_row(ui, i, folders, place, actions);
         }
@@ -1423,7 +1384,10 @@ impl App {
             4 => here.sort_by_key(|&i| !self.store.sessions[i].has_prod_tag()),
             5 => here.sort(),
             6 => here.sort_by_key(|&i| self.store.sessions[i].folder.to_lowercase()),
-            7 => here.sort_by_key(|&i| self.proto_label(&self.store.sessions[i])),
+            7 => here.sort_by_key(|&i| {
+                let tags = self.store.sessions[i].tag_list();
+                (tags.is_empty(), tags)
+            }),
             _ => {}
         }
     }
@@ -1479,8 +1443,8 @@ impl App {
                 (Column::Address, _) => ("Address", ""),
                 (Column::Group, 6) => ("Group", " ⏶"),
                 (Column::Group, _) => ("Group", ""),
-                (Column::Type, 7) => ("Type", " ⏶"),
-                (Column::Type, _) => ("Type", ""),
+                (Column::Tags, 7) => ("Tags", " ⏶"),
+                (Column::Tags, _) => ("Tags", ""),
                 (Column::Last, 3) => ("Last", " ⏷"),
                 (Column::Last, _) => ("Last", ""),
             };
@@ -1504,7 +1468,7 @@ impl App {
                     Column::Name => 0,
                     Column::Address => 2,
                     Column::Group => 6,
-                    Column::Type => 7,
+                    Column::Tags => 7,
                     Column::Last => 3,
                 };
             }
@@ -1596,16 +1560,13 @@ impl App {
         let mut look_now = self.settings.sessions_look.clone();
         let style = look_now.style.min(COLORED);
         if style != CLASSIC {
-            height = looks::row_height(&look_now, size, place);
-            look_now.hover_buttons &= !place.mini;
+            height = looks::row_height(&look_now, size);
         }
         if view == 2 || style != CLASSIC {
             look_now.wrap_names = false;
             look_now.dot_right = false;
         }
-        let icon_room = if look_now.proto_badge {
-            42.0
-        } else if look_now.show_os_icon {
+        let icon_room = if look_now.show_os_icon {
             size + 6.0
         } else {
             0.0
@@ -1902,10 +1863,7 @@ impl App {
                 } else {
                     dot.x + 10.0
                 };
-                if self.settings.sessions_look.proto_badge {
-                    let label = self.proto_label(&session);
-                    x = draw_badge(painter, x, rect, &label, weak, &th.row);
-                } else if self.settings.sessions_look.show_os_icon {
+                if self.settings.sessions_look.show_os_icon {
                     let isz = (size + 2.0 + self.settings.sessions_look.icon_delta).max(8.0);
                     let r = egui::Rect::from_min_size(
                         egui::pos2(x, rect.center().y - isz / 2.0),
