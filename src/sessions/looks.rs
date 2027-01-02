@@ -49,16 +49,15 @@ pub(super) struct GroupRow<'a> {
 }
 
 /// Height of a host row.
-pub(super) fn row_height(look: &SessionsLook, size: f32, place: Place) -> f32 {
+pub(super) fn row_height(look: &SessionsLook, size: f32) -> f32 {
     let dense = look.view != 0;
     let density = usize::from(look.density.min(2));
-    let text = if look.style == CARDS && (!dense || place.mini) {
+    let text = if look.style == CARDS && !dense {
         size + look.host_font
     } else {
         size
     };
     let add = match look.style {
-        CARDS if place.mini => 18.0,
         CARDS if dense => 13.0,
         CARDS => [13.0, 18.0, 26.0][density],
         COLORED if dense => 11.0,
@@ -675,31 +674,10 @@ impl App {
             && self.looks_section(ui, "favorites", "Favorites", Pic::Star, favorites.len())
         {
             self.looks_body(ui, |app, ui| {
-                // Two small cards side by side, when there is room.
-                let columns = if style == CARDS && ui.available_width() >= 210.0 {
-                    2
-                } else {
-                    1
-                };
-                let place = Place {
-                    mini: style == CARDS,
-                    ..Default::default()
-                };
-                for pair in favorites.chunks(columns) {
-                    let mut row = |ui: &mut egui::Ui, i: usize| {
-                        ui.push_id(("favorite", i), |ui| {
-                            app.session_row(ui, i, folders, place, actions)
-                        });
-                    };
-                    if columns == 1 {
-                        row(ui, pair[0]);
-                        continue;
-                    }
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.columns(columns, |uis| {
-                        for (ui, &i) in uis.iter_mut().zip(pair) {
-                            row(ui, i);
-                        }
+                // The same rows as in the groups: one look everywhere.
+                for &i in favorites {
+                    ui.push_id(("favorite", i), |ui| {
+                        app.session_row(ui, i, folders, Place::default(), actions)
                     });
                 }
             });
@@ -770,7 +748,7 @@ impl App {
             ui.add_space(6.0);
         }
         let height = match style {
-            EXPLORER => row_height(&look, size, Place::default()),
+            EXPLORER => row_height(&look, size),
             _ => size + 14.0,
         };
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
@@ -1036,7 +1014,7 @@ impl App {
         let v = ui.visuals();
         let p = ui.painter();
         let accent = v.selection.bg_fill;
-        let Place { lane, last, mini } = row.place;
+        let Place { lane, last } = row.place;
         let mid = rect.center().y;
 
         // The background.
@@ -1095,8 +1073,6 @@ impl App {
                 Stroke::new(1.0, red.gamma_multiply(0.8)),
                 StrokeKind::Inside,
             );
-        } else if mini {
-            p.rect_stroke(band, corner, Stroke::new(1.0, line), StrokeKind::Inside);
         }
         if row.selected && style == CARDS {
             p.rect_stroke(band, corner, Stroke::new(1.0, accent), StrokeKind::Inside);
@@ -1166,7 +1142,7 @@ impl App {
             }
         };
         let name = |from: egui::Pos2, to: f32| {
-            let star = look.show_star && session.favorite && !mini;
+            let star = look.show_star && session.favorite;
             let room = if star { size + 3.0 } else { 0.0 };
             let end = put(p, from, to - room, &session.name, name_font.clone(), text);
             if !star || end <= from.x {
@@ -1200,18 +1176,8 @@ impl App {
             plain.clone()
         };
         let tags = self.settings.tag_cfg.badge_in_tree && !session.tag_list().is_empty();
-        let icon = look.proto_badge || look.show_os_icon;
+        let icon = look.show_os_icon;
 
-        if mini {
-            let x = left + 10.0;
-            let high = mid - look.host_font / 2.0 - 1.0;
-            let low = mid + size / 2.0 + 1.0;
-            let dot_x = right - 4.0;
-            dot(pos2(dot_x, high));
-            name(pos2(x, high), dot_x - 8.0);
-            put(p, pos2(x, low), right, &address, small, weak);
-            return;
-        }
         if look.view == 2 || (style == COLORED && look.view == 0) {
             dot(pos2(rect.left() + 13.0, mid));
             for (column, from, to) in table_columns(rect, style) {
@@ -1219,7 +1185,8 @@ impl App {
                 let cell = match column {
                     Column::Name => {
                         let end = name(pos2(from, mid), to);
-                        if tags {
+                        // The coloured groups have a column for them.
+                        if tags && style != COLORED {
                             // Only the tags that fit before the next column.
                             let cell = Rect::from_x_y_ranges(from..=to, rect.y_range());
                             draw_tags(p, session, end + 5.0, cell, -40.0, size);
@@ -1228,7 +1195,13 @@ impl App {
                     }
                     Column::Address => plain.clone(),
                     Column::Group => session.folder.clone(),
-                    Column::Type => self.proto_label(session),
+                    Column::Tags => {
+                        if tags {
+                            let cell = Rect::from_x_y_ranges(from..=to, rect.y_range());
+                            draw_tags(p, session, from, cell, -40.0, size - 1.0);
+                        }
+                        continue;
+                    }
                     Column::Last => self
                         .settings
                         .last_connected
@@ -1266,25 +1239,19 @@ impl App {
                     }
                 }
                 let x = tile.right() + 9.0;
+                // The tags stand at the right, where the protocol would be.
                 let mut end = right;
-                if look.proto_badge && !row.hover {
-                    let label = self.proto_label(session);
-                    let font = FontId::proportional(size - 2.5);
-                    end = put_right(p, pos2(right, mid), x + 50.0, &label, font, weak) - 6.0;
+                if tags && !row.hover {
+                    end = draw_tags_right(p, session, right, rect, size, x + 70.0, true) - 6.0;
                 }
-                if address.is_empty() && !tags {
+                if address.is_empty() {
                     name(pos2(x, mid), end);
                     return;
                 }
                 let high = mid - look.host_font / 2.0 - 1.0;
                 let low = mid + size / 2.0 + 1.0;
                 name(pos2(x, high), end);
-                let after = put(p, pos2(x, low), end, &address, small, weak);
-                if tags {
-                    let gap = if after > x { 6.0 } else { 0.0 };
-                    let cell = Rect::from_x_y_ranges(x..=end, low - 8.0..=low + 8.0);
-                    draw_tags(p, session, after + gap, cell, -40.0, size - 1.5);
-                }
+                put(p, pos2(x, low), end, &address, small, weak);
             }
             EXPLORER => {
                 let mut x = left + 10.0;

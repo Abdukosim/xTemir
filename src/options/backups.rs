@@ -208,15 +208,21 @@ impl App {
             .map(|(_, _, list)| list.clone())
             .unwrap_or_default();
 
-        self.backup_now_card(ui, form, entries.first());
-        self.backup_schedule_card(ui, form, &folder);
+        self.backup_now_card(ui, form, &folder, entries.first());
+        self.backup_schedule_card(ui, form);
         self.backup_list_card(ui, form, &entries);
         if form.restore.is_some() {
             self.restore_window(ui, form);
         }
     }
 
-    fn backup_now_card(&mut self, ui: &mut egui::Ui, form: &mut BackupsForm, last: Option<&Entry>) {
+    fn backup_now_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        form: &mut BackupsForm,
+        folder: &Path,
+        last: Option<&Entry>,
+    ) {
         let locked = self.backup_lock().is_ok_and(|l| l.is_some());
         options_card(ui, "Back up now", |ui| {
             let db = self.settings.keepass_database.trim().to_string();
@@ -241,6 +247,30 @@ impl App {
                 format!("{keys} {}", tr("files")),
             ];
             parts_grid(ui, &mut self.settings.backup.parts, has, notes);
+            row(ui, &tr("Save to"), |ui| {
+                let hint = folder.display().to_string();
+                let w = (ui.available_width() - 210.0).max(140.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.settings.backup.folder)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text(hint)
+                        .desired_width(w),
+                );
+                if ui.button(tr("Browse…")).clicked()
+                    && let Some(dir) = rfd::FileDialog::new()
+                        .set_title(tr("Choose the backup folder"))
+                        .pick_folder()
+                {
+                    self.settings.backup.folder = dir.display().to_string();
+                }
+                if ui
+                    .add_enabled(folder.is_dir(), egui::Button::new(tr("Open")))
+                    .clicked()
+                {
+                    let _ = crate::files::view::open_default(folder);
+                }
+            });
+            helper(ui, tr("Automatic backups are saved to the same folder."));
             if !locked {
                 helper(
                     ui,
@@ -286,7 +316,7 @@ impl App {
         });
     }
 
-    fn backup_schedule_card(&mut self, ui: &mut egui::Ui, form: &mut BackupsForm, folder: &Path) {
+    fn backup_schedule_card(&mut self, ui: &mut egui::Ui, form: &mut BackupsForm) {
         options_card(ui, "Automatic backup", |ui| {
             switch(ui, &mut self.settings.backup.auto, tr("Back up by itself"));
             let b = &mut self.settings.backup;
@@ -310,29 +340,6 @@ impl App {
             });
             row(ui, &tr("Copies to keep"), |ui| {
                 ui.add(egui::DragValue::new(&mut b.keep).range(1..=365));
-            });
-            row(ui, &tr("Folder"), |ui| {
-                let hint = folder.display().to_string();
-                let w = (ui.available_width() - 210.0).max(140.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut b.folder)
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text(hint)
-                        .desired_width(w),
-                );
-                if ui.button(tr("Browse…")).clicked()
-                    && let Some(dir) = rfd::FileDialog::new()
-                        .set_title(tr("Choose the backup folder"))
-                        .pick_folder()
-                {
-                    b.folder = dir.display().to_string();
-                }
-                if ui
-                    .add_enabled(folder.is_dir(), egui::Button::new(tr("Open")))
-                    .clicked()
-                {
-                    let _ = crate::files::view::open_default(folder);
-                }
             });
             row(ui, &tr("Encrypt with"), |ui| {
                 seg_group(ui, |ui| {

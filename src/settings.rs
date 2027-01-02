@@ -505,8 +505,6 @@ pub struct SessionsLook {
     pub group_tint: f32,
     /// Icon of a new group, saved as `kind:<name> #rrggbb`; empty = by name.
     pub new_group_icon: String,
-    /// A small RDP / SSH label in front of a name instead of the system icon.
-    pub proto_badge: bool,
     /// The RECENT SESSIONS list at the bottom of the panel.
     pub show_recent: bool,
     pub recent_max: u32,
@@ -572,7 +570,6 @@ impl Default for SessionsLook {
             group_bg: true,
             group_tint: 0.18,
             new_group_icon: String::new(),
-            proto_badge: true,
             show_recent: true,
             recent_max: 5,
             show_footer: true,

@@ -101,15 +101,33 @@ pub fn triangle(ui: &mut egui::Ui, dir: Tri, color: Color32) {
     let c = rect.center();
     let h = 4.0;
     let points = match dir {
-        Tri::Up => vec![c + egui::vec2(-h, 2.5), c + egui::vec2(h, 2.5), c + egui::vec2(0.0, -3.0)],
-        Tri::Down => vec![c + egui::vec2(-h, -2.5), c + egui::vec2(h, -2.5), c + egui::vec2(0.0, 3.0)],
-        Tri::Right => vec![c + egui::vec2(-2.5, -h), c + egui::vec2(-2.5, h), c + egui::vec2(3.0, 0.0)],
+        Tri::Up => vec![
+            c + egui::vec2(-h, 2.5),
+            c + egui::vec2(h, 2.5),
+            c + egui::vec2(0.0, -3.0),
+        ],
+        Tri::Down => vec![
+            c + egui::vec2(-h, -2.5),
+            c + egui::vec2(h, -2.5),
+            c + egui::vec2(0.0, 3.0),
+        ],
+        Tri::Right => vec![
+            c + egui::vec2(-2.5, -h),
+            c + egui::vec2(-2.5, h),
+            c + egui::vec2(3.0, 0.0),
+        ],
     };
-    ui.painter().add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+    ui.painter()
+        .add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
 /// A clickable line: a drawn triangle and a text.
-pub fn triangle_text(ui: &mut egui::Ui, dir: Tri, text: egui::RichText, color: Color32) -> egui::Response {
+pub fn triangle_text(
+    ui: &mut egui::Ui,
+    dir: Tri,
+    text: egui::RichText,
+    color: Color32,
+) -> egui::Response {
     let inner = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
         triangle(ui, dir, color);
@@ -180,7 +198,11 @@ pub fn icon_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response
         }
         Glyph::Play => {
             p.add(egui::Shape::convex_polygon(
-                vec![c + egui::vec2(-3.5, -5.5), c + egui::vec2(-3.5, 5.5), c + egui::vec2(5.0, 0.0)],
+                vec![
+                    c + egui::vec2(-3.5, -5.5),
+                    c + egui::vec2(-3.5, 5.5),
+                    c + egui::vec2(5.0, 0.0),
+                ],
                 color,
                 Stroke::NONE,
             ));
@@ -193,14 +215,22 @@ pub fn icon_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response
         Glyph::Hide => {
             let s = Stroke::new(1.5, color);
             p.add(egui::Shape::line(
-                vec![c + egui::vec2(-4.0, -3.5), c + egui::vec2(0.0, 0.5), c + egui::vec2(4.0, -3.5)],
+                vec![
+                    c + egui::vec2(-4.0, -3.5),
+                    c + egui::vec2(0.0, 0.5),
+                    c + egui::vec2(4.0, -3.5),
+                ],
                 s,
             ));
             p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(4.0, 4.0)], s);
         }
         Glyph::Skip => {
             p.add(egui::Shape::convex_polygon(
-                vec![c + egui::vec2(-5.0, -5.0), c + egui::vec2(-5.0, 5.0), c + egui::vec2(3.0, 0.0)],
+                vec![
+                    c + egui::vec2(-5.0, -5.0),
+                    c + egui::vec2(-5.0, 5.0),
+                    c + egui::vec2(3.0, 0.0),
+                ],
                 color,
                 Stroke::NONE,
             ));
@@ -211,22 +241,18 @@ pub fn icon_button(ui: &mut egui::Ui, glyph: Glyph, tip: &str) -> egui::Response
             );
         }
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip)
 }
 
 /// An on/off switch with a text after it.
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
     let inner = ui.horizontal(|ui| {
-        let (track, response) = ui.allocate_exact_size(egui::vec2(32.0, 17.0), egui::Sense::click());
-        let fill = if *on {
-            crate::menu::accent()
-        } else {
-            ui.visuals().widgets.inactive.bg_fill
-        };
-        ui.painter().rect_filled(track, 8.5, fill);
-        let x = if *on { track.right() - 8.5 } else { track.left() + 8.5 };
-        let knob = if *on { crate::theme::on(fill) } else { ui.visuals().weak_text_color() };
-        ui.painter().circle_filled(egui::pos2(x, track.center().y), 6.5, knob);
+        let size = crate::options::widgets::SWITCH;
+        let (track, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let t = ui.ctx().animate_bool_responsive(response.id, *on);
+        crate::options::widgets::paint_switch(ui, track, t, *on, ui.is_enabled());
         ui.label(crate::lang::msg(text));
         response
     });
@@ -243,21 +269,50 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
 }
 
 /// A small button with a drawn picture before its text.
-pub fn icon_text_button(ui: &mut egui::Ui, glyph: Glyph, text: &str, danger: bool) -> egui::Response {
+pub fn icon_text_button(
+    ui: &mut egui::Ui,
+    glyph: Glyph,
+    text: &str,
+    danger: bool,
+) -> egui::Response {
     let width = 34.0 + 7.0 * text.chars().count() as f32;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::click());
     let visuals = ui.style().interact(&response);
     let red = crate::theme::error();
-    let stroke = if danger { red.gamma_multiply(0.6) } else { ui.visuals().widgets.noninteractive.bg_stroke.color };
-    let fill = if response.hovered() { visuals.bg_fill } else if danger { red.gamma_multiply(0.10) } else { Color32::TRANSPARENT };
-    ui.painter().rect(rect, 5.0, fill, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
-    let color = if danger { red } else { ui.visuals().text_color() };
+    let stroke = if danger {
+        red.gamma_multiply(0.6)
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke.color
+    };
+    let fill = if response.hovered() {
+        visuals.bg_fill
+    } else if danger {
+        red.gamma_multiply(0.10)
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect(
+        rect,
+        5.0,
+        fill,
+        Stroke::new(1.0, stroke),
+        egui::StrokeKind::Inside,
+    );
+    let color = if danger {
+        red
+    } else {
+        ui.visuals().text_color()
+    };
     let c = egui::pos2(rect.left() + 13.0, rect.center().y);
     let p = ui.painter();
     match glyph {
         Glyph::Play => {
             p.add(egui::Shape::convex_polygon(
-                vec![c + egui::vec2(-3.0, -5.0), c + egui::vec2(-3.0, 5.0), c + egui::vec2(5.0, 0.0)],
+                vec![
+                    c + egui::vec2(-3.0, -5.0),
+                    c + egui::vec2(-3.0, 5.0),
+                    c + egui::vec2(5.0, 0.0),
+                ],
                 color,
                 Stroke::NONE,
             ));
@@ -269,7 +324,11 @@ pub fn icon_text_button(ui: &mut egui::Ui, glyph: Glyph, text: &str, danger: boo
         }
         Glyph::Pause => {
             for dx in [-2.5, 2.5] {
-                p.rect_filled(egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(3.0, 10.0)), 1.0, color);
+                p.rect_filled(
+                    egui::Rect::from_center_size(c + egui::vec2(dx, 0.0), egui::vec2(3.0, 10.0)),
+                    1.0,
+                    color,
+                );
             }
         }
         Glyph::Skip | Glyph::Hide => {}
@@ -330,7 +389,10 @@ pub fn pic(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32) {
 pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: f32) {
     let st = Stroke::new(if k < 1.0 { 1.3 } else { 1.5 }, color);
     let line = |points: &[(f32, f32)]| {
-        let points = points.iter().map(|&(x, y)| c + k * egui::vec2(x, y)).collect();
+        let points = points
+            .iter()
+            .map(|&(x, y)| c + k * egui::vec2(x, y))
+            .collect();
         p.add(egui::Shape::line(points, st));
     };
     match pic {
@@ -440,13 +502,29 @@ pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: 
         }
         Pic::Chevron => line(&[(-3.5, -1.7), (0.0, 1.8), (3.5, -1.7)]),
         Pic::Pencil => {
-            line(&[(-6.0, 6.0), (-5.0, 2.0), (3.0, -6.0), (6.0, -3.0), (-2.0, 5.0), (-6.0, 6.0)]);
+            line(&[
+                (-6.0, 6.0),
+                (-5.0, 2.0),
+                (3.0, -6.0),
+                (6.0, -3.0),
+                (-2.0, 5.0),
+                (-6.0, 6.0),
+            ]);
             line(&[(1.0, -4.0), (4.0, -1.0)]);
         }
         Pic::Copy => {
-            let sheet = egui::Rect::from_min_max(c + k * egui::vec2(-2.5, -2.5), c + k * egui::vec2(6.0, 6.0));
+            let sheet = egui::Rect::from_min_max(
+                c + k * egui::vec2(-2.5, -2.5),
+                c + k * egui::vec2(6.0, 6.0),
+            );
             p.rect_stroke(sheet, 1.5, st, egui::StrokeKind::Middle);
-            line(&[(-4.5, 3.0), (-6.0, 3.0), (-6.0, -6.0), (3.0, -6.0), (3.0, -4.5)]);
+            line(&[
+                (-4.5, 3.0),
+                (-6.0, 3.0),
+                (-6.0, -6.0),
+                (3.0, -6.0),
+                (3.0, -4.5),
+            ]);
         }
         Pic::Trash => {
             line(&[(-6.0, -4.0), (6.0, -4.0)]);
@@ -465,7 +543,13 @@ pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: 
         }
         Pic::Folder | Pic::FolderPlus => {
             line(&[
-                (-6.5, 5.5), (-6.5, -5.0), (-2.0, -5.0), (-0.3, -3.0), (6.5, -3.0), (6.5, 5.5), (-6.5, 5.5),
+                (-6.5, 5.5),
+                (-6.5, -5.0),
+                (-2.0, -5.0),
+                (-0.3, -3.0),
+                (6.5, -3.0),
+                (6.5, 5.5),
+                (-6.5, 5.5),
             ]);
             if pic == Pic::FolderPlus {
                 line(&[(-2.5, 1.2), (2.5, 1.2)]);
@@ -478,7 +562,14 @@ pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: 
             line(&[(-1.5, 4.0), (1.5, 4.0)]);
         }
         Pic::Tag => {
-            line(&[(-6.0, -6.0), (0.0, -6.0), (6.5, 0.5), (0.5, 6.5), (-6.0, 0.0), (-6.0, -6.0)]);
+            line(&[
+                (-6.0, -6.0),
+                (0.0, -6.0),
+                (6.5, 0.5),
+                (0.5, 6.5),
+                (-6.0, 0.0),
+                (-6.0, -6.0),
+            ]);
             p.circle_filled(c + k * egui::vec2(-3.0, -3.0), 1.2 * k, color);
         }
         Pic::Clock => {
@@ -490,7 +581,10 @@ pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: 
             line(&[(0.5, 5.0), (6.0, 5.0)]);
         }
         Pic::Screen => {
-            let screen = egui::Rect::from_min_max(c + k * egui::vec2(-6.5, -5.5), c + k * egui::vec2(6.5, 3.0));
+            let screen = egui::Rect::from_min_max(
+                c + k * egui::vec2(-6.5, -5.5),
+                c + k * egui::vec2(6.5, 3.0),
+            );
             p.rect_stroke(screen, 1.5, st, egui::StrokeKind::Middle);
             line(&[(0.0, 3.0), (0.0, 6.0)]);
             line(&[(-3.0, 6.0), (3.0, 6.0)]);
@@ -509,7 +603,9 @@ pub fn pic_button_width(ui: &egui::Ui, text: &str) -> f32 {
         return BUTTON_H;
     }
     let font = egui::FontId::proportional(13.0);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
     galley.size().x + 41.0
 }
 
@@ -518,19 +614,25 @@ pub fn pic_button_width(ui: &egui::Ui, text: &str) -> f32 {
 pub fn pic_button(ui: &mut egui::Ui, picture: Pic, text: &str, kind: Kind) -> egui::Response {
     let size = egui::vec2(pic_button_width(ui, text), BUTTON_H);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text));
     let look = ui.style().interact(&response);
     let r = radius(ui.ctx());
     let (fill, stroke, color) = if kind == Kind::Primary {
         let c = crate::theme::skin(ui.ctx()).accent;
-        let fill = if response.hovered() { c.gamma_multiply(0.88) } else { c };
+        let fill = if response.hovered() {
+            c.gamma_multiply(0.88)
+        } else {
+            c
+        };
         (fill, Stroke::NONE, on(c))
     } else {
         (look.weak_bg_fill, look.bg_stroke, look.fg_stroke.color)
     };
-    let ink = if kind == Kind::Danger { crate::theme::error() } else { color };
+    let ink = if kind == Kind::Danger {
+        crate::theme::error()
+    } else {
+        color
+    };
     let p = ui.painter();
     p.rect(rect, r, fill, stroke, egui::StrokeKind::Inside);
     let y = rect.center().y;
@@ -663,8 +765,11 @@ pub fn bar_group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> 
 pub fn bar_line(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, BAR_H), egui::Sense::hover());
     let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
-    ui.painter()
-        .vline(rect.center().x, rect.shrink2(egui::vec2(0.0, 7.0)).y_range(), stroke);
+    ui.painter().vline(
+        rect.center().x,
+        rect.shrink2(egui::vec2(0.0, 7.0)).y_range(),
+        stroke,
+    );
 }
 
 /// The frame that groups, path fields and search fields share, drawn in the
