@@ -25,6 +25,7 @@ pub struct Envelope {
 }
 
 /// The derived key, kept while the application is unlocked.
+#[derive(Clone)]
 pub struct Vault {
     key: Zeroizing<[u8; 32]>,
     salt: [u8; 16],

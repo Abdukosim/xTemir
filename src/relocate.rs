@@ -49,14 +49,17 @@ pub const KNOWN_FILES: &[&str] = &[
     "sessions.json",
     "settings.json",
     "tabs_theme.toml",
+    "sessions_theme.toml",
+    "status_theme.toml",
     "interrupted.json",
     "transfer-history.json",
     "audit.log",
+    crate::snapshot::STATE,
 ];
 
 /// Folders of the configuration folder that xTemir owns.
 pub const KNOWN_DIRS: &[&str] = &[
-    "plugins", "themes", "lang", "icons", "fonts", "logs", "snippets",
+    "plugins", "themes", "lang", "icons", "fonts", "logs", "snippets", "keepass", "keys",
 ];
 
 /// The folder made inside the one the user picks.
@@ -201,8 +204,13 @@ fn copy_checked(from: &Path, to: &Path) -> Result<()> {
         fs::create_dir_all(dir)?;
     }
     let tmp = to.with_extension("xtemir-part");
-    fs::copy(from, &tmp).with_context(|| format!("cannot copy {}", from.display()))?;
-    if fs::read(from)? != fs::read(&tmp)? {
+    // Compared with what was read, not with the file again: a log that grows
+    // while it is copied is not an error.
+    let data = fs::read(from).with_context(|| format!("cannot copy {}", from.display()))?;
+    fs::write(&tmp, &data).with_context(|| format!("cannot write {}", tmp.display()))?;
+    #[cfg(unix)]
+    fs::set_permissions(&tmp, fs::metadata(from)?.permissions())?;
+    if fs::read(&tmp)? != data {
         let _ = fs::remove_file(&tmp);
         bail!("the copy of {} differs from the original", from.display());
     }
@@ -382,6 +390,30 @@ pub fn write_pointer(default_dir: &Path, dir: Option<&Path>) -> Result<()> {
 pub fn rebase(path: &str, from: &Path, to: &Path) -> Option<String> {
     let rest = Path::new(path).strip_prefix(from).ok()?;
     Some(to.join(rest).display().to_string())
+}
+
+/// Points the paths that were inside `from` to `to`, where the file is there
+/// too. Returns (KeePass paths changed, SSH key paths changed).
+pub fn rebase_all(
+    settings: &mut crate::settings::Settings,
+    store: &mut crate::config::Store,
+    from: &Path,
+    to: &Path,
+) -> (bool, bool) {
+    let fix = |path: &mut String| match rebase(path, from, to) {
+        Some(new) if Path::new(&new).is_file() => {
+            *path = new;
+            true
+        }
+        _ => false,
+    };
+    let database = fix(&mut settings.keepass_database);
+    let key_file = fix(&mut settings.keepass_key_file);
+    let mut keys = false;
+    for session in &mut store.sessions {
+        keys |= fix(&mut session.identity_file);
+    }
+    (database || key_file, keys)
 }
 
 #[cfg(test)]
@@ -567,5 +599,41 @@ mod tests {
                 .to_string()
         );
         assert_eq!(rebase("/elsewhere/p.kdbx", from, to), None);
+    }
+
+    /// After a move (and after Undo) nothing may point to a file that was not copied.
+    #[test]
+    fn paths_follow_only_copied_files() {
+        let root = tmp("follow");
+        let (a, b) = (root.join("a"), root.join("b"));
+        fs::create_dir_all(a.join("keepass")).unwrap();
+        fs::create_dir_all(a.join("keys")).unwrap();
+        fs::write(a.join("keepass/p.kdbx"), "K").unwrap();
+        fs::write(a.join("keys/id"), "I").unwrap();
+        fs::write(a.join("my.keyx"), "not known").unwrap();
+        fs::write(a.join("sessions_theme.toml"), "T").unwrap();
+        copy_files(&a, &b, &plan(&a), false).unwrap();
+        assert!(b.join("sessions_theme.toml").is_file());
+        let text = |p: PathBuf| p.display().to_string();
+        let mut settings = crate::settings::Settings {
+            keepass_database: text(a.join("keepass").join("p.kdbx")),
+            keepass_key_file: text(a.join("my.keyx")),
+            ..Default::default()
+        };
+        let mut store = crate::config::Store::default();
+        store.sessions.push(crate::config::Session {
+            identity_file: text(a.join("keys").join("id")),
+            ..Default::default()
+        });
+        assert_eq!(rebase_all(&mut settings, &mut store, &a, &b), (true, true));
+        assert_eq!(
+            settings.keepass_database,
+            text(b.join("keepass").join("p.kdbx"))
+        );
+        assert_eq!(settings.keepass_key_file, text(a.join("my.keyx")));
+        assert_eq!(
+            store.sessions[0].identity_file,
+            text(b.join("keys").join("id"))
+        );
     }
 }

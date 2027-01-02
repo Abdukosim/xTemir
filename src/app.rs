@@ -819,6 +819,8 @@ pub struct App {
     /// Set after the pane prefix key (like Ctrl+B of tmux): the next key is a command.
     pub prefix_until: Option<std::time::Instant>,
     pub quit_confirmed: bool,
+    /// Backup & Restore: the schedule and the running backup.
+    pub backups: crate::backups::Backups,
     /// The icon in the Windows tray.
     tray: Option<crate::tray::Tray>,
     /// "Quit" of the tray menu was chosen: the window really closes.
@@ -874,6 +876,9 @@ impl App {
                 settings_path.parent().unwrap_or(std::path::Path::new("")),
             ),
             status: crate::status::State::new(
+                settings_path.parent().unwrap_or(std::path::Path::new("")),
+            ),
+            backups: crate::backups::Backups::new(
                 settings_path.parent().unwrap_or(std::path::Path::new("")),
             ),
             settings_path,
@@ -1058,18 +1063,34 @@ impl App {
             dir.display(),
             report.copied
         );
-        if let Some(moved) = crate::relocate::rebase(&self.settings.keepass_database, &old, dir) {
-            self.settings.keepass_database = moved;
-            self.keepass = None;
-            self.master_tried = false;
-        }
-        self.save_settings();
+        self.follow_move(&old, dir);
         self.open_keepass_with_master();
         if let Some(backup) = report.backup {
             text.push_str(&format!(" Replaced files saved in {}.", backup.display()));
         }
         text.push_str(" Restart xTemir to load plugins and themes from the new place.");
         Ok(text)
+    }
+
+    /// Closes the window without questions, past the tray too.
+    pub fn quit_now(&mut self, ctx: &egui::Context) {
+        self.quit_confirmed = true;
+        self.quit_from_tray = true;
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    /// The saved paths of files that were moved from `old` to `new`.
+    fn follow_move(&mut self, old: &std::path::Path, new: &std::path::Path) {
+        let (keepass, keys) =
+            crate::relocate::rebase_all(&mut self.settings, &mut self.store, old, new);
+        if keepass {
+            self.keepass = None;
+            self.master_tried = false;
+        }
+        if keys {
+            self.save();
+        }
+        self.save_settings();
     }
 
     /// Undoes the last move of the configuration folder: the files are copied
@@ -1089,14 +1110,7 @@ impl App {
         crate::relocate::write_pointer(&default_dir, (!back_home).then_some(moved.from.as_path()))?;
         self.path = moved.from.join("sessions.json");
         self.settings_path = crate::settings::Settings::path_for(&self.path);
-        if let Some(db) =
-            crate::relocate::rebase(&self.settings.keepass_database, &moved.to, &moved.from)
-        {
-            self.settings.keepass_database = db;
-            self.keepass = None;
-            self.master_tried = false;
-        }
-        self.save_settings();
+        self.follow_move(&moved.to, &moved.from);
         self.open_keepass_with_master();
         let mut text = format!(
             "Back in {} ({} files). {} is kept.",
@@ -6055,6 +6069,7 @@ impl eframe::App for App {
         self.tray_tick(&ctx);
         self.status_tick(&ctx);
         self.host_run_tick(&ctx);
+        self.backups_tick(&ctx);
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quit_confirmed
             && self.tabs.iter().any(Tab::is_running)
