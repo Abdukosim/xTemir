@@ -106,7 +106,7 @@ On Debian or Ubuntu the window system libraries are needed at run time
 | Keys | Action |
 |---|---|
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
-| Ctrl+Shift+W | Close tab |
+| Ctrl+Shift+W | Close tab (not a pinned one) |
 | Ctrl+Shift+R | Reopen closed tab |
 | Ctrl+1 … Ctrl+9 | Go to tab 1 … 9 |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
@@ -117,6 +117,10 @@ Right-click a tab for Close Tab, Close Other Tabs, Close Tabs to the Right,
 Close All Tabs, New Tab (same session) and Reconnect. Several tabs of one
 session are numbered: `server 1`, `server 2`, `server 3`. When the tabs do not
 fit, use the mouse wheel, the `<` `>` buttons or the list button on the left.
+
+A dot marks a background tab with new output or a bell. The open tabs (saved
+sessions and local terminals) are back at the next start and connect when you
+open them. Both can be switched off in Options > Window > Tab bar.
 
 
 ## SFTP

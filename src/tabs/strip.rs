@@ -2,8 +2,9 @@
 
 use eframe::egui::{self, Color32, Sense};
 
+use super::NewsKind;
 use super::style::{Close, Look, Prod, Proto, Width};
-use crate::app::{Action, App, Content, outline_icon};
+use crate::app::{Action, App, Content, Tab, outline_icon_scaled};
 use crate::settings::Side;
 use crate::theme;
 
@@ -65,6 +66,40 @@ fn fit(ui: &egui::Ui, name: &str, suffix: &str, font: &egui::FontId, max: f32) -
     format!("{}…{suffix}", &name[..end])
 }
 
+/// The icon of what a tab holds, when it is not a terminal or files.
+fn kind_icon(tab: &Tab) -> Option<&'static str> {
+    match tab.content {
+        Content::Dashboard => Some("tb-dashboard"),
+        Content::Hub | Content::Files(_) | Content::Asleep { files: true } => None,
+        _ => match tab.session.protocol.as_str() {
+            "rdp" => Some("tb-device-desktop"),
+            "vnc" => Some("tb-devices-pc"),
+            "serial" => Some("tb-plug"),
+            _ => None,
+        },
+    }
+}
+
+/// `c`, moved towards the text colour until it reads on `back` with a contrast
+/// of at least `want`.
+fn readable(c: Color32, back: Color32, text: Color32, want: f32) -> Color32 {
+    (0..=10)
+        .map(|k| c.lerp_to_gamma(text, k as f32 / 10.0))
+        .find(|c| theme::contrast(*c, back) >= want)
+        .unwrap_or(text)
+}
+
+/// The dot of a tab in the background where something happened.
+fn news_dot(ui: &egui::Ui, center: egui::Pos2, kind: NewsKind, accent: Color32, back: Color32) {
+    let c = match kind {
+        NewsKind::None => return,
+        NewsKind::Output => accent,
+        NewsKind::Bell => theme::warn(),
+    };
+    ui.painter().circle_filled(center, 4.5, back);
+    ui.painter().circle_filled(center, 3.0, c);
+}
+
 impl App {
     /// The tabs, and a list of all of them for when they do not fit.
     pub(crate) fn tab_bar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -103,6 +138,12 @@ impl App {
                                 let (dot, _) =
                                     ui.allocate_exact_size(egui::vec2(10.0, 16.0), Sense::hover());
                                 ui.painter().circle_filled(dot.center(), 4.0, color);
+                                if let Some(tab) = this.tabs.get(i) {
+                                    let at = dot.center() + egui::vec2(4.0, -4.0);
+                                    let back = ui.visuals().window_fill;
+                                    let accent = crate::menu::accent();
+                                    news_dot(ui, at, tab.news.kind, accent, back);
+                                }
                                 let (rect, resp) = ui.allocate_exact_size(
                                     egui::vec2(ui.available_width(), 22.0),
                                     Sense::click(),
@@ -215,16 +256,17 @@ impl App {
         } else {
             0.0
         };
-        let seen_id = ui.make_persistent_id("tabs seen");
-        let seen = (self.active, self.tabs.len());
-        let changed = ui.data_mut(|d| d.get_temp::<(usize, usize)>(seen_id)) != Some(seen);
-        ui.data_mut(|d| d.insert_temp(seen_id, seen));
-
         // Arrow buttons appear when the tabs do not fit.
         let layout_id = ui.make_persistent_id("tabs layout");
         let (overflow, offset, view) = ui
             .data_mut(|d| d.get_temp::<(bool, f32, egui::Rect)>(layout_id))
             .unwrap_or((false, 0.0, egui::Rect::NOTHING));
+        // Also once more when the arrows appear: they take room from the tabs,
+        // and the end of the tab that was just opened would be cut off.
+        let seen_id = ui.make_persistent_id("tabs seen");
+        let seen = (self.active, self.tabs.len(), overflow);
+        let changed = ui.data_mut(|d| d.get_temp::<(usize, usize, bool)>(seen_id)) != Some(seen);
+        ui.data_mut(|d| d.insert_temp(seen_id, seen));
         let mut jump = None;
         if overflow && !vertical {
             if ui
@@ -277,7 +319,7 @@ impl App {
             .map(|t| {
                 t.session
                     .alert_tag()
-                    .filter(|a| a.banner)
+                    .filter(|a| a.banner && tb.prod != Prod::Off)
                     .map(|a| crate::config::def_color(&a))
             })
             .collect();
@@ -404,6 +446,21 @@ impl App {
                                     .data(|d| d.get_temp::<egui::Rect>(rect_id))
                                     .zip(ui.input(|i| i.pointer.hover_pos()))
                                     .is_some_and(|(r, p)| r.contains(p));
+                                // What the state icon and the name are read on.
+                                let back_c = match alerts[i] {
+                                    Some(c) if look != Look::Minimal => {
+                                        let t = if current { 0.45 } else { 0.22 };
+                                        visuals.panel_fill.lerp_to_gamma(c, t)
+                                    }
+                                    _ => visuals.panel_fill,
+                                };
+                                let state = match tab.content {
+                                    Content::Asleep { .. } => tt.dim,
+                                    _ => tab.phase().dot_color(),
+                                };
+                                let state = readable(state, back_c, tt.text, 3.0);
+                                let news_c = readable(accent, back_c, tt.text, 3.0);
+                                let mut news_at = None;
                                 // A pinned tab has no close button.
                                 let close_shown = tb.close != Close::Hover || current || over;
                                 let close_left = tb.close == Close::Left;
@@ -427,14 +484,15 @@ impl App {
                                 if close_left && !pinned {
                                     left_close = Some(close_fn(ui));
                                 }
-                                let icon_tip = if matches!(tab.content, Content::Files(_)) {
-                                    "Open SFTP"
-                                } else {
-                                    "New Local Terminal"
+                                let icon_tip = match tab.content {
+                                    Content::Files(_) | Content::Asleep { files: true } => {
+                                        "Open SFTP"
+                                    }
+                                    Content::Hub => "Modern Hub",
+                                    _ => "New Local Terminal",
                                 };
-                                let picked = self
-                                    .settings
-                                    .tab_icons
+                                let kind = kind_icon(tab);
+                                let picked = (self.settings.tab_icons && kind.is_none())
                                     .then(|| {
                                         let icons = crate::iconset::current(ui);
                                         (!crate::iconset::is_plain(&icons.style))
@@ -460,10 +518,11 @@ impl App {
                                         let c = if proto_dot {
                                             tt.proto_color(&protos[i])
                                         } else {
-                                            tab.phase().dot_color()
+                                            state
                                         };
                                         ui.painter().circle_filled(dot.center(), 3.5, c);
                                     }
+                                    news_at = Some(dot.center() + egui::vec2(3.5, -4.5));
                                 }
                                 if self.settings.tab_icons {
                                     let (r, _) = ui.allocate_exact_size(
@@ -474,26 +533,66 @@ impl App {
                                         r.center(),
                                         egui::Vec2::splat(16.0 * size),
                                     );
+                                    let plain =
+                                        matches!(tab.content, Content::Dashboard | Content::Hub);
+                                    let ink = if tinted && !plain {
+                                        state
+                                    } else {
+                                        visuals.weak_text_color()
+                                    };
                                     if let Some(image) = picked {
                                         image.paint_at(ui, r);
+                                    } else if let Some(kind) = kind {
+                                        crate::kindicon::draw(ui, r.expand(size), kind, ink);
                                     } else {
-                                        let plain = matches!(
-                                            tab.content,
-                                            Content::Dashboard | Content::Hub
-                                        );
-                                        outline_icon(
+                                        outline_icon_scaled(
                                             ui.painter(),
                                             r.center(),
                                             icon_tip,
-                                            if tinted && !plain {
-                                                tab.phase().dot_color()
-                                            } else {
-                                                visuals.weak_text_color()
-                                            },
+                                            ink,
+                                            size,
                                         );
                                     }
+                                    news_at = Some(r.right_top() + egui::vec2(-1.0, 1.0));
                                 }
                                 // The tags come before the name: a thin outline.
+                                // Only as many as leave room for the name, where
+                                // the width of a tab has a limit.
+                                let alert_name = alerts[i].and_then(|_| {
+                                    tab.session.alert_tag().map(|t| t.name.to_uppercase())
+                                });
+                                let wide = |ui: &egui::Ui, text: &str, font: f32, pad: f32| {
+                                    ui.painter()
+                                        .layout_no_wrap(
+                                            text.to_string(),
+                                            egui::FontId::proportional(font),
+                                            Color32::WHITE,
+                                        )
+                                        .size()
+                                        .x
+                                        + 2.0 * pad
+                                        + 6.0
+                                };
+                                let inner = if vertical {
+                                    Some(full)
+                                } else if fixed_w {
+                                    Some(tb.fixed_width)
+                                } else if ranged {
+                                    Some(tb.max_width)
+                                } else {
+                                    None
+                                };
+                                let mut room = inner.map_or(f32::INFINITY, |w| {
+                                    let used = ui.cursor().left() - row_left;
+                                    let close = if close_left { 0.0 } else { 12.0 * size + 6.0 };
+                                    w - 2.0 * f32::from(pad_x) - used - close - 56.0 * size
+                                });
+                                let chip_w = alert_name
+                                    .as_deref()
+                                    .map_or(0.0, |n| wide(ui, n, 8.5 * size.max(0.9), 5.0));
+                                // Too narrow for the word: PROD is a dot then.
+                                let prod_dot = tb.prod == Prod::Dot || chip_w > room;
+                                room -= if prod_dot { 14.0 } else { chip_w };
                                 if self.settings.tag_cfg.tab_show && !pinned {
                                     for tag in tab.session.tag_list() {
                                         if !crate::config::tag_def(&tag).is_none_or(|d| d.on_tab) {
@@ -501,16 +600,18 @@ impl App {
                                         }
                                         // The alert tag (PROD) is drawn once, by
                                         // its own setting.
-                                        if alerts[i].is_some()
-                                            && tab
-                                                .session
-                                                .alert_tag()
-                                                .is_some_and(|a| a.name.eq_ignore_ascii_case(&tag))
-                                        {
+                                        if tab.session.alert_tag().is_some_and(|a| {
+                                            a.banner && a.name.eq_ignore_ascii_case(&tag)
+                                        }) {
                                             continue;
                                         }
                                         let look = crate::config::tag_look(&tag, true);
                                         let c = look.border.gamma_multiply(look.opacity);
+                                        let need = wide(ui, &tag, look.font * size, 5.0);
+                                        if need > room {
+                                            break;
+                                        }
+                                        room -= need;
                                         let stroke = if self.settings.tag_cfg.tab_border {
                                             egui::Stroke::new(1.0, c)
                                         } else {
@@ -552,11 +653,13 @@ impl App {
                                 let suffix = labels[i].strip_prefix(&name).unwrap_or_default();
                                 let shown = fit(ui, &name, suffix, &font, limit);
                                 let title = ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(shown)
-                                            .font(font)
-                                            .color(if current || over { tt.text } else { tt.dim }),
-                                    )
+                                    egui::Label::new(egui::RichText::new(shown).font(font).color(
+                                        if current || over {
+                                            tt.text
+                                        } else {
+                                            readable(tt.dim, back_c, tt.text, 4.5)
+                                        },
+                                    ))
                                     .wrap_mode(egui::TextWrapMode::Extend)
                                     .selectable(false)
                                     .sense(Sense::click_and_drag()),
@@ -591,27 +694,15 @@ impl App {
                                                     );
                                                 });
                                         };
-                                    if alerts[i].is_some() {
-                                        match tb.prod {
-                                            Prod::Chip => {
-                                                let name = tab.session.alert_tag().map_or_else(
-                                                    || "PROD".to_string(),
-                                                    |t| t.name.to_uppercase(),
-                                                );
-                                                chip(ui, &name, tt.prod, true);
-                                            }
-                                            Prod::Dot => {
-                                                let (r, _) = ui.allocate_exact_size(
-                                                    egui::vec2(8.0, line_h),
-                                                    Sense::hover(),
-                                                );
-                                                ui.painter().circle_filled(
-                                                    r.center(),
-                                                    3.5,
-                                                    tt.prod,
-                                                );
-                                            }
-                                            Prod::Off => {}
+                                    if let Some(name) = &alert_name {
+                                        if prod_dot {
+                                            let (r, _) = ui.allocate_exact_size(
+                                                egui::vec2(8.0, line_h),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(r.center(), 3.5, tt.prod);
+                                        } else {
+                                            chip(ui, name, tt.prod, true);
                                         }
                                     }
                                     if !protos[i].is_empty() {
@@ -635,6 +726,21 @@ impl App {
                                         }
                                     }
                                 }
+                                if pinned {
+                                    let (r, _) = ui.allocate_exact_size(
+                                        egui::vec2(12.0 * size, line_h),
+                                        Sense::hover(),
+                                    );
+                                    let r = egui::Rect::from_center_size(
+                                        r.center(),
+                                        egui::Vec2::splat(12.0 * size),
+                                    );
+                                    crate::kindicon::draw(ui, r, "tb-pinned", tt.dim);
+                                }
+                                let at = news_at.unwrap_or_else(|| {
+                                    title.rect.left_top() + egui::vec2(-4.0, 2.0)
+                                });
+                                news_dot(ui, at, tab.news.kind, news_c, back_c);
                                 // Room of everything but the name, for the next frame.
                                 // (The cursor, not the width: a wide tab has empty room.)
                                 let after = ui.cursor().left() - 6.0 - title.rect.right();
@@ -773,11 +879,21 @@ impl App {
                     {
                         actions.push(Action::CloseTab(tab.id));
                     }
-                    let title = whole.on_hover_text(format!(
-                        "{}\n{}",
-                        labels[i],
-                        super::session_detail(&tab.session)
-                    ));
+                    let mut tip = format!("{}\n{}", labels[i], super::session_detail(&tab.session));
+                    let tags = tab.session.tag_list();
+                    if !tags.is_empty() {
+                        tip.push_str(&format!("\n{}", tags.join(", ")));
+                    }
+                    let note = match (&tab.content, tab.news.kind) {
+                        (Content::Asleep { .. }, _) => "This tab is not connected yet.",
+                        (_, NewsKind::Output) => "New output",
+                        (_, NewsKind::Bell) => "The bell rang",
+                        _ => "",
+                    };
+                    if !note.is_empty() {
+                        tip.push_str(&format!("\n{}", crate::lang::tr(note)));
+                    }
+                    let title = whole.on_hover_text(tip);
                     let dot = color.unwrap_or(tab.status_color());
                     title.context_menu(|ui| {
                         self.tab_menu(ui, actions, tab, &labels[i], dot, i, &ids);
@@ -790,7 +906,11 @@ impl App {
                 ui.horizontal(body);
             }
         });
+        let was = overflow;
         let overflow = !vertical && out.content_size.x > out.inner_rect.width() + 1.0;
+        if overflow != was {
+            ui.ctx().request_repaint();
+        }
         ui.data_mut(|d| {
             d.insert_temp(
                 layout_id,

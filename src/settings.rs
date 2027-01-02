@@ -644,6 +644,8 @@ pub struct Settings {
     pub tab_icons: bool,
     /// The tab bar module: looks and its own settings.
     pub tabbar: crate::tabs::style::TabBarSettings,
+    /// The tabs of the last time are there again at the next start.
+    pub restore_tabs: bool,
     /// Color for tabs that have none of their own (`#rrggbb`); empty keeps
     /// them plain. (Tab groups and their settings went in 0.6.38: their old
     /// keys are ignored.)
@@ -876,6 +878,7 @@ impl Default for Settings {
             sidebar_pinned: true,
             dashboard_on_start: true,
             tab_bar: Side::Top,
+            restore_tabs: true,
             manager_right: false,
             rdp_bar: crate::rdpbar::BarPlace::default(),
             legacy_ssh: false,

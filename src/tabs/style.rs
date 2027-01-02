@@ -50,6 +50,8 @@ pub struct TabBarSettings {
     pub fixed_width: f32,
     pub min_width: f32,
     pub max_width: f32,
+    /// A dot on tabs in the background that printed something or rang.
+    pub news: bool,
     /// `#rrggbb`; empty takes the accent of tabs_theme.toml.
     pub accent: String,
 }
@@ -67,6 +69,7 @@ impl Default for TabBarSettings {
             fixed_width: 170.0,
             min_width: 110.0,
             max_width: 240.0,
+            news: true,
             accent: String::new(),
         }
     }
