@@ -638,7 +638,7 @@ pub struct Settings {
     /// Small kind icon and a number on tabs of the same name.
     pub tab_icons: bool,
     /// The tab bar module: looks and its own settings.
-    pub tabbar: crate::tabstyle::TabBarSettings,
+    pub tabbar: crate::tabs::style::TabBarSettings,
     /// Color for tabs that have none of their own (`#rrggbb`); empty keeps
     /// them plain. (Tab groups and their settings went in 0.6.38: their old
     /// keys are ignored.)

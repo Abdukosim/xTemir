@@ -4541,7 +4541,7 @@ impl App {
 
     /// The tab bar module: looks, and the colours file beside them.
     fn page_tabbar(&mut self, ui: &mut egui::Ui) {
-        use crate::tabstyle::*;
+        use crate::tabs::style::*;
         page_title(ui, &crate::lang::tr("Tab bar"));
         crate::menu::check(
             ui,
