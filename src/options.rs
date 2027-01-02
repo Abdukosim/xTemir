@@ -4538,6 +4538,22 @@ impl App {
             &mut self.settings.tab_icons,
             crate::lang::tr("Kind icon on tabs"),
         );
+        switch(
+            ui,
+            &mut self.settings.tabbar.news,
+            crate::lang::tr("Mark background tabs with new output or a bell"),
+        );
+        switch(
+            ui,
+            &mut self.settings.restore_tabs,
+            crate::lang::tr("Bring back the open tabs at the next start"),
+        );
+        helper(
+            ui,
+            crate::lang::tr(
+                "Local terminals and saved sessions; each one connects when you open its tab.",
+            ),
+        );
         row(ui, &crate::lang::tr("Tab size"), |ui| {
             let mut percent = (self.settings.tab_size * 100.0).round();
             ui.spacing_mut().slider_width = 260.0;

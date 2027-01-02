@@ -48,6 +48,7 @@ fn inside_known(child: &Path, parent: &Path) -> bool {
 pub const KNOWN_FILES: &[&str] = &[
     "sessions.json",
     "settings.json",
+    crate::tabs::restore::FILE,
     "tabs_theme.toml",
     "sessions_theme.toml",
     "status_theme.toml",

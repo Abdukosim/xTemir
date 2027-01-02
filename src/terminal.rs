@@ -1,7 +1,7 @@
 //! One tab: a child process on a pseudo terminal and the emulated screen.
 
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -50,19 +50,34 @@ impl Size {
 
 /// Passes the emulator's replies (cursor reports and so on) back to the PTY.
 #[derive(Clone)]
-pub struct Listener(Sender<Vec<u8>>);
+pub struct Listener(Sender<Vec<u8>>, Arc<Heard>);
+
+/// How often something was printed and how often the bell rang, for the mark
+/// on a tab in the background.
+#[derive(Default)]
+struct Heard {
+    output: AtomicU64,
+    bells: AtomicU64,
+}
 
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         // Clipboard requests from the server are deliberately ignored.
-        if let Event::PtyWrite(text) = event {
-            let _ = self.0.send(text.into_bytes());
+        match event {
+            Event::PtyWrite(text) => {
+                let _ = self.0.send(text.into_bytes());
+            }
+            Event::Bell => {
+                self.1.bells.fetch_add(1, Ordering::Relaxed);
+            }
+            _ => {}
         }
     }
 }
 
 pub struct Terminal {
     term: Arc<Mutex<Term<Listener>>>,
+    heard: Arc<Heard>,
     input: Sender<Vec<u8>>,
     master: Option<Box<dyn MasterPty + Send>>,
     killer: Option<Box<dyn ChildKiller + Send + Sync>>,
@@ -212,11 +227,13 @@ impl Terminal {
             scrolling_history: scrollback,
             ..Default::default()
         };
+        let heard: Arc<Heard> = Arc::default();
         let term = Arc::new(Mutex::new(Term::new(
             config,
             &size,
-            Listener(input.clone()),
+            Listener(input.clone(), heard.clone()),
         )));
+        let printed = heard.clone();
 
         let stop = Arc::new(AtomicBool::new(false));
         let serial = master.is_none();
@@ -256,6 +273,7 @@ impl Terminal {
                             logger.feed(&buffer[..n]);
                         }
                         parser.advance(&mut *lock(&screen), &buffer[..n]);
+                        printed.output.fetch_add(1, Ordering::Relaxed);
                         let words = lock(&watching).clone();
                         if !words.is_empty() {
                             cleaner.push(&buffer[..n], &mut recent);
@@ -327,6 +345,7 @@ impl Terminal {
 
         Self {
             term,
+            heard,
             input,
             master,
             killer,
@@ -395,6 +414,14 @@ impl Terminal {
             .collect::<String>()
             .trim_end()
             .to_string()
+    }
+
+    /// Counters of the output and of the bell; they only grow.
+    pub fn heard(&self) -> (u64, u64) {
+        (
+            self.heard.output.load(Ordering::Relaxed),
+            self.heard.bells.load(Ordering::Relaxed),
+        )
     }
 
     pub fn quiet_for(&self) -> std::time::Duration {

@@ -38,6 +38,10 @@ pub enum Content {
     Dashboard,
     /// The Sessions as cards (Modern Hub).
     Hub,
+    /// A tab of the last time that is not connected again yet.
+    Asleep {
+        files: bool,
+    },
 }
 
 impl Content {
@@ -46,7 +50,7 @@ impl Content {
         match self {
             Content::Shell { terminal, .. } => terminal.as_ref().ok(),
             Content::Split(p) => p.focused().and_then(|p| p.terminal.as_ref().ok()),
-            Content::Files(_) | Content::Dashboard | Content::Hub => None,
+            Content::Files(_) | Content::Dashboard | Content::Hub | Content::Asleep { .. } => None,
         }
     }
 }
@@ -81,6 +85,8 @@ pub struct Tab {
     pub typing_ok: bool,
     /// Kept in front of the other tabs, without a close button.
     pub pinned: bool,
+    /// What happened in it while another tab was shown.
+    pub news: crate::tabs::News,
 }
 
 /// The name a tab has before it is numbered.
@@ -89,8 +95,11 @@ fn tab_title(session: &Session, content: &Content) -> String {
         Content::Shell { .. } | Content::Split(_) => session.name.clone(),
         Content::Dashboard => crate::lang::tr("Dashboard"),
         Content::Hub => crate::lang::tr("Sessions Hub"),
-        Content::Files(_) if session.is_ftp() => format!("FTP: {}", session.name),
-        Content::Files(_) => format!("SFTP: {}", session.name),
+        Content::Asleep { files: false } => session.name.clone(),
+        Content::Files(_) | Content::Asleep { .. } if session.is_ftp() => {
+            format!("FTP: {}", session.name)
+        }
+        Content::Files(_) | Content::Asleep { .. } => format!("SFTP: {}", session.name),
     }
 }
 
@@ -104,7 +113,7 @@ fn default_shell() -> String {
 }
 
 /// A session that is not saved: a terminal on this computer.
-fn local_session() -> Session {
+pub(crate) fn local_session() -> Session {
     Session {
         name: "Local".into(),
         protocol: "local".into(),
@@ -197,6 +206,7 @@ impl Tab {
                 .map_or(Phase::Aborted, |p| terminal_phase(&p.terminal, ssh)),
             Content::Files(files) => files.phase(),
             Content::Dashboard | Content::Hub => Phase::Connected,
+            Content::Asleep { .. } => Phase::Disconnected,
         }
     }
 
@@ -206,7 +216,7 @@ impl Tab {
             Content::Shell { terminal, .. } => terminal.as_ref().is_ok_and(Terminal::is_running),
             Content::Split(p) => p.any_running(),
             Content::Files(files) => files.is_transferring(),
-            Content::Dashboard | Content::Hub => false,
+            Content::Dashboard | Content::Hub | Content::Asleep { .. } => false,
         }
     }
 
@@ -226,7 +236,7 @@ impl Tab {
             Content::Shell { .. } => !self.is_running(),
             Content::Split(_) => !self.is_running(),
             Content::Files(files) => !files.is_alive(),
-            Content::Dashboard | Content::Hub => false,
+            Content::Dashboard | Content::Hub | Content::Asleep { .. } => false,
         }
     }
 
@@ -248,7 +258,9 @@ impl Tab {
                 .map_or(theme::error(), |p| terminal_color(&p.terminal)),
             Content::Files(files) if !files.is_alive() => theme::error(),
             Content::Files(files) if files.is_connected() => theme::ok(),
-            Content::Files(_) | Content::Dashboard | Content::Hub => theme::current().weak_text,
+            Content::Files(_) | Content::Dashboard | Content::Hub | Content::Asleep { .. } => {
+                theme::current().weak_text
+            }
         }
     }
 }
@@ -759,6 +771,8 @@ pub enum Action {
     DuplicateTab(u64),
     TogglePin(u64),
     ReopenTab,
+    /// Connects a tab of the last time.
+    WakeTab(u64),
     Reconnect,
     /// Asks for a new name for a tab.
     Rename(u64),
@@ -877,6 +891,9 @@ pub struct App {
     pub(crate) show_manager: bool,
     /// Closed tabs that can be opened again, the last one at the end.
     pub(crate) closed_tabs: Vec<crate::tabs::Closed>,
+    /// Where the tab that is being opened goes, when it stands for an earlier one.
+    pub(crate) landing: Option<crate::tabs::Landing>,
+    pub(crate) restore: crate::tabs::restore::Restore,
     pub dash: crate::dashboard::DashState,
     pub hub: crate::sessions::hub::HubState,
     /// The server status banner: theme, open tabs, the running reader.
@@ -991,6 +1008,8 @@ impl App {
             tag_filter: None,
             show_manager: true,
             closed_tabs: Vec::new(),
+            landing: None,
+            restore: Default::default(),
             dash: Default::default(),
             hub: Default::default(),
             proto_filter: None,
@@ -2050,7 +2069,8 @@ impl App {
                     Content::Split(panes) => panes.close_focused(),
                     _ => false,
                 };
-                if !closed {
+                // Like Ctrl+Shift+W: the keyboard does not close a pinned tab.
+                if !closed && !self.tabs[self.active].pinned {
                     self.run_now(Action::CloseTab(id), ctx);
                 }
             }
@@ -2328,7 +2348,7 @@ impl App {
         }
     }
 
-    fn add_tab(&mut self, session: Session, content: Content) {
+    pub(crate) fn add_tab(&mut self, session: Session, content: Content) {
         self.next_id += 1;
         // The lowest number not taken by a tab of the same name.
         let title = tab_title(&session, &content);
@@ -2351,8 +2371,10 @@ impl App {
             held: false,
             typing_ok: false,
             pinned: false,
+            news: Default::default(),
         });
         self.active = self.tabs.len() - 1;
+        self.land();
         self.focus_terminal = true;
     }
 
@@ -2583,7 +2605,7 @@ impl App {
     }
 
     /// Runs an action, first asking for the password database if it needs it.
-    fn run(&mut self, action: Action, ctx: &egui::Context) {
+    pub(crate) fn run(&mut self, action: Action, ctx: &egui::Context) {
         self.open_keepass_with_master();
         if let Action::Connect(sessions) = &action
             && self.settings.sessions_look.confirm_prod
@@ -3140,10 +3162,15 @@ impl App {
                 }
             }
             Action::SendSudo => self.send_sudo(),
+            Action::WakeTab(id) => self.wake_tab(id, ctx),
             Action::Reconnect => {
                 let Some(tab) = self.tabs.get(self.active) else {
                     return;
                 };
+                if matches!(tab.content, Content::Asleep { .. }) {
+                    self.wake_tab(tab.id, ctx);
+                    return;
+                }
                 let (id, session) = (tab.id, tab.session.clone());
                 // The file window keeps both folders (and what is marked).
                 if matches!(tab.content, Content::Files(_)) {
@@ -3167,7 +3194,10 @@ impl App {
                 }
                 let content = match tab.content {
                     Content::Shell { .. } | Content::Split(_) => Some(self.shell(&session, ctx)),
-                    Content::Files(_) | Content::Dashboard | Content::Hub => None,
+                    Content::Files(_)
+                    | Content::Dashboard
+                    | Content::Hub
+                    | Content::Asleep { .. } => None,
                 };
                 if let Some(content) = content
                     && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
@@ -4153,6 +4183,10 @@ impl App {
             return;
         }
         let id = tab.id;
+        if matches!(tab.content, Content::Asleep { .. }) {
+            crate::tabs::restore::asleep_page(ui, id, &tab.title(), actions);
+            return;
+        }
         let mut menu = None;
         // A band above the terminal of a coloured session: which one it is.
         let cfg = self.settings.tag_cfg.clone();
@@ -4464,7 +4498,7 @@ impl App {
                     None => {}
                 }
             }
-            Content::Dashboard | Content::Hub => {}
+            Content::Dashboard | Content::Hub | Content::Asleep { .. } => {}
         }
         // The colour of the session frames its terminal.
         if shell && let Some(color) = crate::tabcolor::tab_color(&style) {
@@ -4970,7 +5004,11 @@ impl App {
             self.active = (self.active + if next { 1 } else { n - 1 }) % n;
             self.focus_terminal = true;
         }
-        if close && let Some(tab) = self.tabs.get(self.active) {
+        // A pinned tab is not closed by the keyboard, only from its menu.
+        if close
+            && let Some(tab) = self.tabs.get(self.active)
+            && !tab.pinned
+        {
             actions.push(Action::CloseTab(tab.id));
         }
     }
@@ -4978,6 +5016,7 @@ impl App {
 
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_tabs();
         crate::audit::log("exit", "");
     }
 
@@ -5124,7 +5163,9 @@ impl eframe::App for App {
         if !rdp_full && self.status_bar_wanted() && self.snippets_panel_wanted() {
             self.snippets_panel(ui, &mut actions);
         }
-        if !self.tabs.is_empty() && !rdp_full {
+        self.watch_news();
+        // Without tabs the bar stays while a closed one can be brought back.
+        if !(self.tabs.is_empty() && self.closed_tabs.is_empty()) && !rdp_full {
             let side = self.settings.tab_bar;
             let fill = self.tab_theme.on(&theme::current()).bar;
             let frame = |left: i8, right: i8, top: i8, bottom: i8| {
@@ -5164,6 +5205,11 @@ impl eframe::App for App {
             self.run(action, &ctx);
         }
         self.dialogs(&ctx);
+        if self.dialog.is_none() {
+            // Opened, or given up in a question: the next tab is a new one.
+            self.landing = None;
+        }
+        self.keep_tabs(&ctx);
     }
 }
 
@@ -5194,15 +5240,26 @@ pub(crate) fn menu_detail(s: &Session) -> String {
 
 /// A thin one-color outline icon for the toolbar, drawn at `c`.
 pub(crate) fn outline_icon(p: &egui::Painter, c: egui::Pos2, tip: &str, color: Color32) {
-    let st = egui::Stroke::new(1.4, color);
-    let pt = |x: f32, y: f32| egui::pos2(c.x + x, c.y + y);
+    outline_icon_scaled(p, c, tip, color, 1.0);
+}
+
+/// The same icon, `k` times as large.
+pub(crate) fn outline_icon_scaled(
+    p: &egui::Painter,
+    c: egui::Pos2,
+    tip: &str,
+    color: Color32,
+    k: f32,
+) {
+    let st = egui::Stroke::new(1.4 * k.max(0.8), color);
+    let pt = |x: f32, y: f32| egui::pos2(c.x + x * k, c.y + y * k);
     let line = |a: (f32, f32), b: (f32, f32)| {
         p.line_segment([pt(a.0, a.1), pt(b.0, b.1)], st);
     };
     let boxr = |x0: f32, y0: f32, x1: f32, y1: f32, r: f32| {
         p.rect_stroke(
             egui::Rect::from_min_max(pt(x0, y0), pt(x1, y1)),
-            r,
+            r * k,
             st,
             egui::StrokeKind::Middle,
         );
@@ -5254,7 +5311,7 @@ pub(crate) fn outline_icon(p: &egui::Painter, c: egui::Pos2, tip: &str, color: C
         }
         "Lock (Ctrl+Shift+L)" => {
             boxr(-6.0, -1.0, 6.0, 7.0, 2.0);
-            p.circle_stroke(pt(0.0, -3.5), 3.5, st);
+            p.circle_stroke(pt(0.0, -3.5), 3.5 * k, st);
         }
         "Modern Hub" => {
             for (x, y) in [(-7.0, -7.0), (1.0, -7.0), (-7.0, 1.0), (1.0, 1.0)] {
@@ -5262,13 +5319,13 @@ pub(crate) fn outline_icon(p: &egui::Painter, c: egui::Pos2, tip: &str, color: C
             }
         }
         "Key generator" => {
-            p.circle_stroke(pt(-4.5, 2.5), 3.5, st);
+            p.circle_stroke(pt(-4.5, 2.5), 3.5 * k, st);
             line((-2.0, 0.0), (7.0, -7.0));
             line((3.0, -4.0), (5.5, -1.5));
         }
         _ => {
-            p.circle_stroke(pt(0.0, 0.0), 6.5, st);
-            p.circle_filled(pt(0.0, 0.0), 2.0, color);
+            p.circle_stroke(pt(0.0, 0.0), 6.5 * k, st);
+            p.circle_filled(pt(0.0, 0.0), 2.0 * k, color);
         }
     }
 }
