@@ -1036,6 +1036,7 @@ impl Settings {
             settings.proxies = proxies;
         }
         settings.font_size = settings.font_size.clamp(8.0, 32.0);
+        settings.tabbar.migrate();
         // Once: an older file moves to the colour icon set.
         if settings.icon_version < 1 {
             settings.icon_version = 1;

@@ -8,12 +8,13 @@ use std::collections::BTreeMap;
 use eframe::egui::{Key, Modifiers};
 
 /// Id, name in Options, default shortcut.
-pub const ACTIONS: [(&str, &str, &str); 7] = [
+pub const ACTIONS: [(&str, &str, &str); 8] = [
     ("new_local", "New local terminal", "ctrl+shift+t"),
     ("lock", "Lock xTemir", "ctrl+shift+l"),
     ("close_tab", "Close tab", "ctrl+shift+w"),
     ("next_tab", "Next tab", "ctrl+tab"),
     ("prev_tab", "Previous tab", "ctrl+shift+tab"),
+    ("reopen_tab", "Reopen closed tab", "ctrl+shift+r"),
     ("copy", "Copy selected text", "ctrl+shift+c"),
     ("paste", "Paste", "ctrl+shift+v"),
 ];

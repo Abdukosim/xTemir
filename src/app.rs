@@ -79,6 +79,8 @@ pub struct Tab {
     pub held: bool,
     /// Typing was allowed in a host that asks for it first (Options > Window > Tags).
     pub typing_ok: bool,
+    /// Kept in front of the other tabs, without a close button.
+    pub pinned: bool,
 }
 
 /// The name a tab has before it is numbered.
@@ -612,6 +614,9 @@ pub enum Action {
     ToggleSnippets,
     CloseTab(u64),
     CloseTabs(Vec<u64>),
+    DuplicateTab(u64),
+    TogglePin(u64),
+    ReopenTab,
     Reconnect,
     /// Asks for a new name for a tab.
     Rename(u64),
@@ -722,6 +727,8 @@ pub struct App {
     /// Sessions panel: only sessions with this tag.
     pub tag_filter: Option<String>,
     pub(crate) show_manager: bool,
+    /// Closed tabs that can be opened again, the last one at the end.
+    pub(crate) closed_tabs: Vec<crate::tabs::Closed>,
     pub dash: crate::dashboard::DashState,
     pub hub: crate::sessions::hub::HubState,
     /// The server status banner: theme, open tabs, the running reader.
@@ -835,6 +842,7 @@ impl App {
             filter: String::new(),
             tag_filter: None,
             show_manager: true,
+            closed_tabs: Vec::new(),
             dash: Default::default(),
             hub: Default::default(),
             proto_filter: None,
@@ -1894,7 +1902,8 @@ impl App {
 
     /// Reads tabs_theme.toml again.
     pub fn reload_tab_theme(&mut self) {
-        let (theme, problem) = crate::tabs::style::load(&crate::tabs::style::theme_path(&self.path));
+        let (theme, problem) =
+            crate::tabs::style::load(&crate::tabs::style::theme_path(&self.path));
         self.tab_theme = theme;
         self.tab_theme_problem = problem;
     }
@@ -2159,6 +2168,7 @@ impl App {
             retry_at: None,
             held: false,
             typing_ok: false,
+            pinned: false,
         });
         self.active = self.tabs.len() - 1;
         self.focus_terminal = true;
@@ -2381,6 +2391,7 @@ impl App {
         if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
             let s = &self.tabs[i].session;
             crate::audit::log("disconnect", &format!("{} ({}@{})", s.name, s.user, s.host));
+            self.remember_closed(i);
             self.tabs.remove(i);
             if self.active > i || self.active >= self.tabs.len() {
                 self.active = self.active.saturating_sub(1);
@@ -2777,6 +2788,17 @@ impl App {
                 }
             }
             Action::MoveTab(tab, before) => self.move_tab(tab, before),
+            Action::TogglePin(id) => self.toggle_pin(id),
+            Action::DuplicateTab(id) => {
+                if let Some(action) = self.duplicate_tab(id) {
+                    self.run(action, ctx);
+                }
+            }
+            Action::ReopenTab => {
+                if let Some(action) = self.reopen_action() {
+                    self.run(action, ctx);
+                }
+            }
             Action::InstallKey(i) => {
                 let Some(session) = self.store.sessions.get(i).cloned() else {
                     return;
@@ -4800,11 +4822,17 @@ impl App {
             return;
         }
         self.pane_keys(ctx, actions);
-        let mut list: Vec<(&'static str, keybind::Combo)> =
-            ["new_local", "lock", "close_tab", "next_tab", "prev_tab"]
-                .into_iter()
-                .filter_map(|id| keybind::combo(&self.settings.keys, id).map(|c| (id, c)))
-                .collect();
+        let mut list: Vec<(&'static str, keybind::Combo)> = [
+            "new_local",
+            "lock",
+            "close_tab",
+            "next_tab",
+            "prev_tab",
+            "reopen_tab",
+        ]
+        .into_iter()
+        .filter_map(|id| keybind::combo(&self.settings.keys, id).map(|c| (id, c)))
+        .collect();
         keybind::by_weight(&mut list);
         let (mut previous, mut next, mut close) = (false, false, false);
         for (id, combo) in list {
@@ -4814,10 +4842,12 @@ impl App {
                     "lock" => actions.push(Action::Lock),
                     "close_tab" => close = true,
                     "next_tab" => next = true,
+                    "reopen_tab" => actions.push(Action::ReopenTab),
                     _ => previous = true,
                 }
             }
         }
+        self.tab_number_keys(ctx);
         let n = self.tabs.len();
         if n > 0 && (previous || next) {
             self.active = (self.active + if next { 1 } else { n - 1 }) % n;
@@ -4967,11 +4997,7 @@ impl eframe::App for App {
         }
         if !self.tabs.is_empty() && !rdp_full {
             let side = self.settings.tab_bar;
-            let fill = if self.settings.tabbar.enabled {
-                self.tab_theme.on(&theme::current()).bar
-            } else {
-                ui.visuals().extreme_bg_color
-            };
+            let fill = self.tab_theme.on(&theme::current()).bar;
             let frame = |left: i8, right: i8, top: i8, bottom: i8| {
                 egui::Frame::new().fill(fill).inner_margin(egui::Margin {
                     left,

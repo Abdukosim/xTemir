@@ -1,18 +1,16 @@
-//! The tab bar module: looks, its own settings and the colours file
-//! `tabs_theme.toml`. The module is a built-in one and can be switched off in
-//! Options > Plugins; off, the tabs keep the plain look.
+//! Looks of the tab bar, its settings and the colours file `tabs_theme.toml`.
 
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 macro_rules! choice {
-    ($name:ident { $($var:ident => $text:literal),+ $(,)? }) => {
+    ($name:ident { $($(#[$meta:meta])* $var:ident => $text:literal),+ $(,)? }) => {
         #[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
         pub enum $name {
             #[default]
-            $($var),+
+            $($(#[$meta])* $var),+
         }
         impl $name {
             pub const ALL: &'static [$name] = &[$($name::$var),+];
@@ -23,14 +21,14 @@ macro_rules! choice {
     };
 }
 
+// The looks that are gone are still read, as the nearest one of these.
 choice!(Look {
-    Pill => "Pill",
-    Underline => "Underline",
-    Chrome => "Classic / Chrome",
+    #[serde(alias = "pill", alias = "chrome", alias = "boxed")]
+    Classic => "Classic",
     Compact => "Compact",
-    Boxed => "Boxed",
+    #[serde(alias = "underline")]
+    Minimal => "Minimal",
 });
-choice!(Height { Normal => "Normal", Small => "Compact", Large => "Large" });
 choice!(Proto { Text => "Text (• SSH)", Badge => "Badge", Dot => "Colour dot", Off => "Off" });
 choice!(Prod { Chip => "Red label", Dot => "Red dot", Off => "Off" });
 choice!(Close { Right => "Right", Left => "Left", Hover => "Only on hover" });
@@ -39,13 +37,13 @@ choice!(Width { Auto => "Automatic", Fixed => "Fixed", Range => "Minimum and max
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TabBarSettings {
-    /// The module is on (Options > Plugins).
-    pub enabled: bool,
+    /// Which defaults the saved values were made with (see `migrate`).
+    #[serde(default = "first_revision")]
+    pub revision: u8,
     pub look: Look,
-    pub height: Height,
     pub proto: Proto,
     pub prod: Prod,
-    /// The status dot of a tab (not with the colour dot of the protocol).
+    /// The connection state of a tab: the colour of its icon, or a dot.
     pub host_dot: bool,
     pub close: Close,
     pub width: Width,
@@ -59,13 +57,12 @@ pub struct TabBarSettings {
 impl Default for TabBarSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
-            look: Look::Pill,
-            height: Height::Normal,
-            proto: Proto::Text,
+            revision: REVISION,
+            look: Look::Classic,
+            proto: Proto::Off,
             prod: Prod::Chip,
             host_dot: true,
-            close: Close::Right,
+            close: Close::Hover,
             width: Width::Auto,
             fixed_width: 170.0,
             min_width: 110.0,
@@ -75,13 +72,26 @@ impl Default for TabBarSettings {
     }
 }
 
+const REVISION: u8 = 1;
+
+/// A file without a revision was saved before there was one.
+fn first_revision() -> u8 {
+    0
+}
+
 impl TabBarSettings {
-    /// Vertical padding factor of the height choice.
-    pub fn pad_factor(&self) -> f32 {
-        match self.height {
-            Height::Small => 0.55,
-            Height::Normal => 1.0,
-            Height::Large => 1.5,
+    /// Once: the old defaults, which were saved with everything else, move to
+    /// the new ones (no protocol text, the close button only on hover).
+    pub fn migrate(&mut self) {
+        if self.revision >= REVISION {
+            return;
+        }
+        self.revision = REVISION;
+        if self.proto == Proto::Text {
+            self.proto = Proto::Off;
+        }
+        if self.close == Close::Right {
+            self.close = Close::Hover;
         }
     }
 }
@@ -91,7 +101,6 @@ impl TabBarSettings {
 #[derive(Clone, PartialEq)]
 pub struct TabTheme {
     pub bar: Color32,
-    pub tab: Color32,
     pub active: Color32,
     pub hover: Color32,
     pub text: Color32,
@@ -104,7 +113,7 @@ pub struct TabTheme {
     pub vnc: Color32,
     pub terminal: Color32,
     pub other: Color32,
-    /// Corner radius of Boxed and Compact tabs.
+    /// Corner radius of Compact tabs.
     pub radius: f32,
 }
 
@@ -125,7 +134,6 @@ impl TabTheme {
 #[derive(Clone, PartialEq, Default)]
 pub struct TabColors {
     bar: Option<Color32>,
-    tab: Option<Color32>,
     active: Option<Color32>,
     hover: Option<Color32>,
     text: Option<Color32>,
@@ -147,7 +155,6 @@ impl TabColors {
         let mix = |t: f32| p.panel.lerp_to_gamma(p.text, t);
         TabTheme {
             bar: self.bar.unwrap_or(p.panel),
-            tab: self.tab.unwrap_or(mix(0.05)),
             active: self.active.unwrap_or(
                 p.panel
                     .lerp_to_gamma(p.accent, if p.dark { 0.2 } else { 0.16 }),
@@ -180,7 +187,6 @@ pub fn template() -> String {
         "# Colours of the tab bar (Options > Window > Tab bar). Every key is optional.\n\
          # Colours are \"#rrggbb\"; \"\" means automatic (follows the theme).\n\
          bar = \"\"\n\
-         tab = \"\"\n\
          active = \"\"\n\
          hover = \"\"\n\
          text = \"\"\n\
@@ -194,7 +200,7 @@ pub fn template() -> String {
          vnc = \"\"\n\
          terminal = \"\"\n\
          other = \"\"\n\
-         \n# Corner radius (Boxed, Compact)\nradius = 6\n",
+         \n# Corner radius (Compact)\nradius = 6\n",
     )
 }
 
@@ -220,7 +226,6 @@ const OLD_DEFAULTS: &[(&str, &str)] = &[
 #[derive(Deserialize, Default)]
 struct ThemeFile {
     bar: Option<String>,
-    tab: Option<String>,
     active: Option<String>,
     hover: Option<String>,
     text: Option<String>,
@@ -251,7 +256,6 @@ fn parse(text: &str) -> Result<TabColors, String> {
     };
     Ok(TabColors {
         bar: read(&f.bar, "bar")?,
-        tab: read(&f.tab, "tab")?,
         active: read(&f.active, "active")?,
         hover: read(&f.hover, "hover")?,
         text: read(&f.text, "text")?,
@@ -314,6 +318,32 @@ mod tests {
             .map(|(k, v)| format!("{k} = \"{v}\"\n"))
             .collect();
         assert!(parse(&old).unwrap() == TabColors::default());
+    }
+
+    #[test]
+    fn removed_looks_and_old_defaults_move_over() {
+        for (old, new) in [
+            ("pill", Look::Classic),
+            ("chrome", Look::Classic),
+            ("boxed", Look::Classic),
+            ("underline", Look::Minimal),
+            ("compact", Look::Compact),
+        ] {
+            let json = format!(
+                r#"{{"enabled":false,"look":"{old}","height":"large","proto":"text","close":"right"}}"#
+            );
+            let mut t: TabBarSettings = serde_json::from_str(&json).unwrap();
+            t.migrate();
+            assert!(t.look == new, "{old}");
+            assert!(t.proto == Proto::Off && t.close == Close::Hover);
+        }
+        // Chosen after the change: kept as it is.
+        let mut t = TabBarSettings {
+            proto: Proto::Text,
+            ..Default::default()
+        };
+        t.migrate();
+        assert!(t.proto == Proto::Text);
     }
 
     #[test]

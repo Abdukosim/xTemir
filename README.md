@@ -107,6 +107,8 @@ On Debian or Ubuntu the window system libraries are needed at run time
 |---|---|
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+Shift+W | Close tab |
+| Ctrl+Shift+R | Reopen closed tab |
+| Ctrl+1 … Ctrl+9 | Go to tab 1 … 9 |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 | Shift+Insert | Paste |
 | Shift+PageUp / PageDown | Scroll back |
@@ -292,11 +294,11 @@ So that two servers are never mistaken for each other, each session can have its
 
 Colors are saved with the session, so its tabs open in them every time. They can also be set in Session Properties > Colors. A group (Session Manager) can have colors too: its sessions take them unless they have their own, and subgroups take them from their parent.
 
-Drag a tab to move it to another place in the tab bar.
+Drag a tab to move it to another place in the tab bar. The right-click menu of a tab can duplicate or pin it: pinned tabs stay in front, have no close button and are left open by the Close Other, Right and All commands. Options > Window > Tab bar has three looks (Classic, Compact, Minimal).
 
 ### Where the tabs and the Session Manager are
 
-The tab bar can be at the **top** (the default), the **bottom**, or at the **left** or **right** side, where the tabs are shown as a list (drag its edge to make it wider). The Session Manager can be on the left or the right side. Choose them in View > Tab Bar Position and View > Session Manager Side, in the tab menu, or in Options > Window > Tabs and panels. The choice is saved.
+The tab bar can be at the **top** (the default), the **bottom**, or at the **left** or **right** side, where the tabs are shown as a list (drag its edge to make it wider). The Session Manager can be on the left or the right side. Choose them in View > Tab Bar Position and View > Session Manager Side, in the tab menu, or in Options > Window > Tab bar. The choice is saved.
 
 ## Lock
 
