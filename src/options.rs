@@ -93,7 +93,6 @@ const TREE: [Group; 9] = [
         &[
             (Page::SessionsPanel, "Sessions panel"),
             (Page::Tags, "Tags"),
-            (Page::Snippets, "Snippets"),
         ],
     ),
     (
@@ -104,6 +103,7 @@ const TREE: [Group; 9] = [
             (Page::CopyPaste, "Copy & Paste"),
             (Page::Keys, "Keyboard"),
             (Page::Command, "Local shell"),
+            (Page::Snippets, "Snippets"),
             (Page::Logging, "Session logging"),
         ],
     ),

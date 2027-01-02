@@ -292,6 +292,7 @@ pub enum Pic {
     Forward,
     Up,
     Home,
+    Refresh,
     Star,
     Disk,
     Upload,
@@ -342,6 +343,17 @@ pub fn pic_sized(p: &egui::Painter, c: egui::Pos2, pic: Pic, color: Color32, k: 
             line(&[(-7.0, 0.0), (0.0, -6.5), (7.0, 0.0)]);
             line(&[(-5.0, -1.5), (-5.0, 6.0), (5.0, 6.0), (5.0, -1.5)]);
             line(&[(-1.7, 6.0), (-1.7, 1.8), (1.7, 1.8), (1.7, 6.0)]);
+        }
+        Pic::Refresh => {
+            // Most of a circle, with an arrow head at its open end.
+            let arc: Vec<(f32, f32)> = (0..=20)
+                .map(|i| {
+                    let a = (i as f32 * 14.5 + 20.0).to_radians();
+                    (5.8 * a.cos(), 5.8 * a.sin())
+                })
+                .collect();
+            line(&arc);
+            line(&[(5.2, -6.6), (5.2, -2.6), (1.2, -2.6)]);
         }
         Pic::Star => {
             let points = (0..10)
@@ -518,8 +530,6 @@ pub struct BarButton<'a> {
     pub accent: bool,
     /// It opens a menu: a small arrow at the end.
     pub menu: bool,
-    /// The picture comes after the text.
-    pub pic_last: bool,
 }
 
 impl<'a> BarButton<'a> {
@@ -531,7 +541,6 @@ impl<'a> BarButton<'a> {
             on: false,
             accent: false,
             menu: false,
-            pic_last: false,
         }
     }
 
@@ -583,12 +592,10 @@ impl<'a> BarButton<'a> {
         let p = ui.painter();
         p.rect_filled(rect.shrink(2.5), 4.0, fill);
         let y = rect.center().y;
-        let last = self.pic_last && !self.text.is_empty();
-        let x = if last { rect.right() - 15.0 } else { rect.left() + 15.0 };
-        pic(p, egui::pos2(x, y), self.pic, ink);
+        pic(p, egui::pos2(rect.left() + 15.0, y), self.pic, ink);
         if !self.text.is_empty() {
             let galley = self.galley(ui);
-            let at = egui::pos2(rect.left() + if last { 11.0 } else { 30.0 }, y - galley.size().y / 2.0);
+            let at = egui::pos2(rect.left() + 30.0, y - galley.size().y / 2.0);
             p.galley(at, galley, color);
         }
         if self.menu {
