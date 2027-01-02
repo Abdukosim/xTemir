@@ -8,7 +8,8 @@
 //!
 //! plugin -> xTemir: 0 token, 1 size (w u16, h u16), 2 rectangle (x, y, w, h
 //! u16, then RGBA bytes), 3 status text, 4 ended (text), 5 needs a password,
-//! 6 the server certificate changed (old and new fingerprint on two lines),
+//! 6 the server certificate changed (old and new fingerprint on two lines; VNC:
+//! new is "none" when the server had TLS before and does not offer it any more),
 //! 7 why it ends (u8, see `End`; before 4), 8 remote cursor (u8: 0 arrow,
 //! 1 none, 2 picture: w, h, hot x, hot y u16, RGBA), 9 link (ping ms, bytes
 //! down, bytes up in the last second; u32), 10 encrypted (VNC: u8, 1 TLS).
@@ -50,12 +51,23 @@ pub fn take_full() -> bool {
     FULL.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
-pub fn log(text: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new()
+/// Above this size a log file becomes `<name>.old` and a new one starts.
+const LOG_MAX: u64 = 4 << 20;
+
+/// Opens the log `name` in the temp folder for writing at its end.
+fn open_log(name: &str) -> std::io::Result<std::fs::File> {
+    let path = std::env::temp_dir().join(name);
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_MAX) {
+        let _ = std::fs::rename(&path, path.with_extension("log.old"));
+    }
+    std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(std::env::temp_dir().join("xtemir-frames.log"))
-    {
+        .open(path)
+}
+
+pub fn log(text: &str) {
+    if let Ok(mut f) = open_log("xtemir-frames.log") {
         let _ = writeln!(f, "{text}");
     }
 }
@@ -271,7 +283,8 @@ struct View {
     cursor: Option<(egui::TextureHandle, [u16; 2])>,
     /// Wheel turns of a touchpad not yet sent (vertical, horizontal).
     wheel: [f32; 2],
-    /// A paste was passed on while V was down.
+    /// The press of V or Insert was passed on (as a paste or a key), so its
+    /// release needs nothing more.
     pasted: bool,
 }
 
@@ -672,24 +685,37 @@ impl Frames {
             return shown_result;
         }
         if let Some((old, new)) = cert {
+            let no_tls = new == "none";
             card(ui, |ui| {
                 ui.heading(
-                    egui::RichText::new(crate::lang::tr("The server certificate has changed"))
-                        .color(crate::theme::warn()),
+                    egui::RichText::new(crate::lang::tr(if no_tls {
+                        "The server no longer offers encryption"
+                    } else {
+                        "The server certificate has changed"
+                    }))
+                    .color(crate::theme::warn()),
                 );
                 ui.add_space(4.0);
-                ui.label(crate::lang::tr(
-                    "Trust it only if the server was reinstalled or its certificate renewed. Otherwise someone may be between you and the server.",
-                ));
+                ui.label(crate::lang::tr(if no_tls {
+                    "It had TLS before. Continue only if TLS was switched off on the server. Otherwise someone may be between you and the server."
+                } else {
+                    "Trust it only if the server was reinstalled or its certificate renewed. Otherwise someone may be between you and the server."
+                }));
                 ui.add_space(6.0);
                 ui.weak(crate::lang::tr("Remembered:"));
                 ui.label(egui::RichText::new(&old).monospace().size(10.5));
-                ui.weak(crate::lang::tr("Now:"));
-                ui.label(egui::RichText::new(&new).monospace().size(10.5));
+                if !no_tls {
+                    ui.weak(crate::lang::tr("Now:"));
+                    ui.label(egui::RichText::new(&new).monospace().size(10.5));
+                }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if ui
-                        .button(crate::lang::tr("Trust the new certificate"))
+                        .button(crate::lang::tr(if no_tls {
+                            "Continue without encryption"
+                        } else {
+                            "Trust the new certificate"
+                        }))
                         .clicked()
                     {
                         lock(&self.shared).cert = None;
@@ -976,6 +1002,7 @@ impl Frames {
         } else if view.had_focus {
             self.send(18, &[]);
             view.mods = 0;
+            view.pasted = false;
         }
         view.had_focus = focused;
         shown_result
@@ -1071,21 +1098,27 @@ impl Frames {
                     if repeat && !pressed {
                         continue;
                     }
-                    // Ctrl+V with files on the clipboard gives no paste event,
-                    // only the release of V: press it then.
-                    if !pressed && key == egui::Key::V {
-                        if mods.command && !view.pasted {
-                            self.send_key(20, None, egui::Key::V.name());
+                    // Ctrl+V (and Shift+Insert on Windows) with files on the
+                    // clipboard gives no paste event, only the release of the
+                    // key: press it then.
+                    if matches!(key, egui::Key::V | egui::Key::Insert) {
+                        let held = if key == egui::Key::V {
+                            mods.command
+                        } else {
+                            mods.shift && cfg!(windows)
+                        };
+                        if !pressed && held && !view.pasted {
+                            self.send_key(20, None, key.name());
                         }
-                        view.pasted = false;
+                        view.pasted = pressed;
                     }
-                    let name = physical_key.unwrap_or(key).name();
-                    if !typed.is_empty()
+                    if pressed
+                        && !typed.is_empty()
                         && !mods.command
-                        && (name.chars().count() == 1 || name == "Space")
+                        && types_text(physical_key.unwrap_or(key))
                     {
                         // A character key: the text says what was typed.
-                        if pressed && !text_sent {
+                        if !text_sent {
                             text_sent = true;
                             self.send(28, typed.as_bytes());
                         }
@@ -1094,10 +1127,23 @@ impl Frames {
                     self.send_key(10, Some(pressed), physical_key.unwrap_or(key).name());
                 }
                 Event::Copy => self.send_key(20, None, egui::Key::C.name()),
-                Event::Cut => self.send_key(20, None, egui::Key::X.name()),
+                // On Windows Shift+Delete and Shift+Insert come as these too.
+                Event::Cut => {
+                    let key = if mods.shift && !mods.command {
+                        egui::Key::Delete
+                    } else {
+                        egui::Key::X
+                    };
+                    self.send_key(20, None, key.name());
+                }
                 Event::Paste(_) | Event::PasteImage(_) => {
                     view.pasted = true;
-                    self.send_key(20, None, egui::Key::V.name());
+                    let key = if mods.shift && !mods.command {
+                        egui::Key::Insert
+                    } else {
+                        egui::Key::V
+                    };
+                    self.send_key(20, None, key.name());
                 }
                 Event::PointerMoved(p) if rect.contains(p) && !over(p) => self.send(12, &remote(p)),
                 Event::PointerButton {
@@ -1136,6 +1182,35 @@ impl Frames {
             self.send(28, typed.as_bytes());
         }
     }
+}
+
+/// Keys that type a character (the others, such as Enter, give no text).
+fn types_text(key: egui::Key) -> bool {
+    use egui::Key::*;
+    key.name().chars().count() == 1
+        || matches!(
+            key,
+            Space
+                | Colon
+                | Comma
+                | Backslash
+                | Slash
+                | Pipe
+                | Questionmark
+                | Exclamationmark
+                | OpenBracket
+                | CloseBracket
+                | OpenCurlyBracket
+                | CloseCurlyBracket
+                | Backtick
+                | Minus
+                | Period
+                | Plus
+                | Equals
+                | Semicolon
+                | Quote
+                | IntlBackslash
+        )
 }
 
 /// RDP wheel units (120 is one notch). A mouse turns whole notches; a
@@ -1195,6 +1270,102 @@ mod tests {
             d.add((i * 100, 300, i * 100 + 10, 310));
         }
         assert!(d.0.len() <= Dirty::MAX);
+    }
+
+    /// What the plugin gets when `steps` (modifiers and events of one frame
+    /// each) happen in the picture: `kind:payload`.
+    fn sent(rdp: bool, steps: Vec<(egui::Modifiers, Vec<Event>)>) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let frames = Frames::start(&ctx).unwrap();
+        frames.configure("host".into(), None, RdpProfile::default(), rdp);
+        let env = frames.env();
+        let (addr, token) = env.split_once('/').unwrap();
+        let mut s = TcpStream::connect(addr).unwrap();
+        put(&mut s, 0, token.as_bytes());
+        while lock(&frames.writer).is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut view = View::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(100.0, 100.0));
+        let uv = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1.0, 1.0));
+        for (mods, events) in steps {
+            let mut raw = egui::RawInput::default();
+            raw.events = vec![Event::ModifiersChanged(mods)];
+            raw.events.extend(events);
+            let mut first = true;
+            let mut out = ctx.run_ui(raw, |ui| {
+                if std::mem::take(&mut first) {
+                    frames.forward(ui, rect, uv, (100, 100), &mut view, &[]);
+                }
+            });
+            out.textures_delta.clear();
+        }
+        frames.send(99, &[]);
+        let mut got = Vec::new();
+        loop {
+            let (kind, b) = read_message(&mut s).unwrap();
+            if kind == 99 {
+                return got;
+            }
+            // The first byte of a key message is 1 (pressed) or 0.
+            let text = match kind {
+                10 => format!("{}{}", b[0], String::from_utf8_lossy(&b[1..])),
+                11 => b[0].to_string(),
+                _ => String::from_utf8_lossy(&b).into_owned(),
+            };
+            got.push(format!("{kind}:{text}"));
+        }
+    }
+
+    fn key(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> Event {
+        Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn a_typed_sign_is_sent_once() {
+        use egui::{Key, Modifiers as M};
+        for (k, text) in [(Key::Minus, "-"), (Key::Comma, ","), (Key::A, "a")] {
+            let down = vec![key(k, true, M::NONE), Event::Text(text.into())];
+            let up = vec![key(k, false, M::NONE)];
+            let got = sent(false, vec![(M::NONE, down), (M::NONE, up)]);
+            // The plugin ignores the release of a key it did not press.
+            assert_eq!(got, [format!("28:{text}"), format!("10:0{}", k.name())]);
+        }
+    }
+
+    #[test]
+    fn shift_delete_and_insert_stay_what_they_are() {
+        use egui::{Key, Modifiers as M};
+        let up = |k| (M::SHIFT, vec![key(k, false, M::SHIFT)]);
+        let got = sent(true, vec![(M::SHIFT, vec![Event::Cut]), up(Key::Delete)]);
+        assert_eq!(got, ["11:4", "20:Delete", "10:0Delete"]);
+        let paste = Event::Paste("x".into());
+        let got = sent(true, vec![(M::SHIFT, vec![paste]), up(Key::Insert)]);
+        assert_eq!(got, ["11:4", "20:Insert", "10:0Insert"]);
+        // Ctrl+X is still a cut.
+        let ctrl = M::CTRL | M::COMMAND;
+        assert_eq!(sent(true, vec![(ctrl, vec![Event::Cut])]), ["11:1", "20:X"]);
+    }
+
+    #[test]
+    fn ctrl_v_is_sent_once() {
+        use egui::{Key, Modifiers as M};
+        let ctrl = M::CTRL | M::COMMAND;
+        let both = ctrl | M::SHIFT;
+        let up = |m| (m, vec![key(Key::V, false, m)]);
+        // Ctrl+Shift+V comes as a key.
+        let got = sent(true, vec![(both, vec![key(Key::V, true, both)]), up(both)]);
+        assert_eq!(got, ["11:5", "10:1V", "10:0V"]);
+        // Text on the clipboard, then files (no event for the press).
+        let paste = Event::Paste("x".into());
+        let got = sent(true, vec![(ctrl, vec![paste]), up(ctrl), up(ctrl)]);
+        assert_eq!(got, ["11:1", "20:V", "10:0V", "20:V", "10:0V"]);
     }
 
     fn put(s: &mut TcpStream, kind: u8, body: &[u8]) {
