@@ -675,6 +675,8 @@ pub struct Settings {
     pub tab_bar: Side,
     /// The Session Manager is at the right side of the window.
     pub manager_right: bool,
+    /// Where the bar of a remote desktop is and how its picture is scaled.
+    pub rdp_bar: crate::rdpbar::BarPlace,
     /// Old key exchange, ciphers and host keys for every session.
     pub legacy_ssh: bool,
     /// Own cipher preference for every session (a session's own choice wins).
@@ -869,6 +871,7 @@ impl Default for Settings {
             dashboard_on_start: true,
             tab_bar: Side::Top,
             manager_right: false,
+            rdp_bar: crate::rdpbar::BarPlace::default(),
             legacy_ssh: false,
             cipher_custom: false,
             cipher_order: Vec::new(),

@@ -685,6 +685,11 @@ struct Locked {
 }
 
 pub struct App {
+    /// The place of the remote desktop bar changed and is not saved yet.
+    rdp_bar_unsaved: bool,
+    /// A remote desktop fills the screen; what the window was before.
+    rdp_full: bool,
+    was_fullscreen: bool,
     pub store: Store,
     pub path: PathBuf,
     /// Set when a master password is in use.
@@ -862,6 +867,9 @@ impl App {
             moved_missing: Store::missing_moved_dir(),
             update_hidden: false,
             focus_terminal: false,
+            rdp_bar_unsaved: false,
+            rdp_full: false,
+            was_fullscreen: false,
             prefix_until: None,
             quit_confirmed: false,
             tray: None,
@@ -1226,6 +1234,30 @@ impl App {
                 continue;
             };
             if !tab.session.is_ssh() {
+                // A remote desktop: the plugin tells when the network broke.
+                let Some(f) = t.pid().and_then(crate::frames::get) else {
+                    continue;
+                };
+                if let Some(up) = f.connected_for() {
+                    if up >= AUTO_MIN_AGE {
+                        tab.held = true;
+                    }
+                    if up > std::time::Duration::from_secs(60) {
+                        tab.retries = 0;
+                    }
+                    tab.retry_at = None;
+                } else if f.lost() && tab.held && tab.retries < AUTO_TRIES {
+                    match tab.retry_at {
+                        None => {
+                            tab.retry_at = Some(now + AUTO_WAIT);
+                            waiting = true;
+                        }
+                        Some(at) if at <= now => due = due.or(Some(i)),
+                        Some(_) => waiting = true,
+                    }
+                } else if !f.lost() {
+                    tab.retry_at = None;
+                }
                 continue;
             }
             let ended = t.ended_by_server();
@@ -1995,6 +2027,13 @@ impl App {
                                     };
                                 let tags = session.tag_list();
                                 envs.extend(crate::frames::profile_env(&session.rdp));
+                                let native = ctx
+                                    .input(|i| i.viewport().native_pixels_per_point)
+                                    .unwrap_or(1.0);
+                                envs.push((
+                                    "XTEMIR_RDP_SCALE".into(),
+                                    format!("{}", (native * 100.0).round()),
+                                ));
                                 f.configure(
                                     label,
                                     crate::rdpbar::Env::from_tags(&tags),
@@ -4208,9 +4247,19 @@ impl App {
                 });
                 if let Some(frames) = terminal.pid().and_then(crate::frames::get) {
                     // The remote screen is drawn here; the plugin has no window.
-                    let saved = ui.push_id(id, |ui| frames.show(ui, !blocked)).inner;
-                    if let Some(profile) = saved {
+                    let mut place = self.settings.rdp_bar;
+                    let shown = ui
+                        .push_id(id, |ui| frames.show(ui, !blocked, &mut place))
+                        .inner;
+                    if place != self.settings.rdp_bar {
+                        self.settings.rdp_bar = place;
+                        self.rdp_bar_unsaved = true;
+                    }
+                    if let Some(profile) = shown.save {
                         actions.push(Action::SaveRdp(tab.session.clone(), profile));
+                    }
+                    if shown.reconnect {
+                        actions.push(Action::Reconnect);
                     }
                     return;
                 }
@@ -4949,19 +4998,28 @@ impl eframe::App for App {
         }
         self.shortcuts(&ctx, &mut actions);
 
-        egui::Panel::top("menu").show(ui, |ui| {
-            self.menu(ui, &mut actions);
-        });
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(1.0);
-            self.toolbar(ui, &mut actions);
-            ui.add_space(1.0);
-        });
-        self.recover_banner(ui);
-        self.update_banner(ui);
-        // "Full Screen" of a remote desktop: only the picture grows; the menu
-        // and the tool bar above stay.
+        // "Full Screen" of a remote desktop: the window fills the screen and
+        // only the picture (with its own bar) is shown.
         let rdp_full = crate::frames::take_full();
+        if rdp_full != self.rdp_full {
+            self.rdp_full = rdp_full;
+            if rdp_full {
+                self.was_fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(rdp_full || self.was_fullscreen));
+        }
+        if !rdp_full {
+            egui::Panel::top("menu").show(ui, |ui| {
+                self.menu(ui, &mut actions);
+            });
+            egui::Panel::top("toolbar").show(ui, |ui| {
+                ui.add_space(1.0);
+                self.toolbar(ui, &mut actions);
+                ui.add_space(1.0);
+            });
+            self.recover_banner(ui);
+            self.update_banner(ui);
+        }
         if !rdp_full && self.status_bar_wanted() {
             egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &mut actions));
         }
@@ -5025,6 +5083,11 @@ impl eframe::App for App {
         egui::CentralPanel::no_frame().show(ui, |ui| self.central(ui, &mut actions));
         self.host_run_window(&ctx, &mut actions);
         crate::embed::finish();
+        // Not at every step of a drag of the remote desktop bar.
+        if self.rdp_bar_unsaved && !ctx.input(|i| i.pointer.any_down()) {
+            self.rdp_bar_unsaved = false;
+            self.save_settings();
+        }
 
         for action in actions {
             self.run(action, &ctx);
