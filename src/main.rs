@@ -51,7 +51,7 @@ mod ssh;
 mod sshconfig;
 mod status;
 mod tabcolor;
-mod tabstyle;
+mod tabs;
 mod terminal;
 mod theme;
 mod totp;

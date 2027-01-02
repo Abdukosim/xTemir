@@ -638,7 +638,7 @@ pub struct Settings {
     /// Small kind icon and a number on tabs of the same name.
     pub tab_icons: bool,
     /// The tab bar module: looks and its own settings.
-    pub tabbar: crate::tabstyle::TabBarSettings,
+    pub tabbar: crate::tabs::style::TabBarSettings,
     /// Color for tabs that have none of their own (`#rrggbb`); empty keeps
     /// them plain. (Tab groups and their settings went in 0.6.38: their old
     /// keys are ignored.)
@@ -1036,6 +1036,7 @@ impl Settings {
             settings.proxies = proxies;
         }
         settings.font_size = settings.font_size.clamp(8.0, 32.0);
+        settings.tabbar.migrate();
         // Once: an older file moves to the colour icon set.
         if settings.icon_version < 1 {
             settings.icon_version = 1;

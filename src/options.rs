@@ -90,7 +90,7 @@ const TREE: [Group; 9] = [
         &[
             (Page::Appearance, "Theme and colors"),
             (Page::Themes, "Themes"),
-            (Page::Layout, "Tabs and panels"),
+            (Page::Layout, "Toolbar and panels"),
             (Page::TabBar, "Tab bar"),
             (Page::Status, "Server status"),
             (Page::Icons, "Icons"),
@@ -3228,23 +3228,6 @@ impl App {
         });
     }
 
-    /// The Modern Hub module, listed with the plugins: on/off and its settings.
-    fn builtin_tabbar_module(&mut self, ui: &mut egui::Ui) {
-        let tr = crate::lang::tr;
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                switch(ui, &mut self.settings.tabbar.enabled, "");
-                ui.label(RichText::new(tr("Tab bar")).strong());
-                helper(ui, tr("built-in module"));
-            });
-            helper(
-                ui,
-                tr("Five tab looks, protocol labels and own colours (tabs_theme.toml). Settings: Window > Tab bar."),
-            );
-        });
-    }
-
     /// The server status module, listed with the plugins: on/off, its theme file.
     fn builtin_status_module(&mut self, ui: &mut egui::Ui) {
         let tr = crate::lang::tr;
@@ -3416,7 +3399,6 @@ impl App {
         ui.add_space(4.0);
         self.builtin_hub_module(ui);
         ui.add_space(4.0);
-        self.builtin_tabbar_module(ui);
         ui.add_space(4.0);
         self.builtin_status_module(ui);
         ui.add_space(4.0);
@@ -4435,29 +4417,10 @@ impl App {
     }
 
     fn page_layout(&mut self, ui: &mut egui::Ui) {
-        use crate::settings::Side;
-        page_title(ui, &crate::lang::tr("Tabs and panels"));
+        page_title(ui, &crate::lang::tr("Toolbar and panels"));
         let mut card = card_begin(ui, "Layout Positions");
         let outer = ui;
         let ui = &mut card.content_ui;
-        row(ui, &crate::lang::tr("Tab bar"), |ui| {
-            seg_group(ui, |ui| {
-                for side in Side::ALL {
-                    seg(
-                        ui,
-                        &mut self.settings.tab_bar,
-                        side,
-                        crate::lang::tr(side.name()),
-                    );
-                }
-            });
-        });
-        helper(
-            ui,
-            crate::lang::tr(
-                "Left and right show the tabs as a list; drag its edge to make it wider.",
-            ),
-        );
         row(ui, &crate::lang::tr("Session Manager"), |ui| {
             seg_group(ui, |ui| {
                 seg(
@@ -4480,7 +4443,7 @@ impl App {
             crate::lang::tr("Pin Session Manager"),
         );
         card_end(card, outer);
-        let mut card = card_begin(outer, "Tabs");
+        let mut card = card_begin(outer, "Toolbar");
         let ui = &mut card.content_ui;
         switch(
             ui,
@@ -4492,68 +4455,36 @@ impl App {
             &mut self.settings.toolbar_own_icons,
             crate::lang::tr("Toolbar uses the picked icon style (not thin outlines)"),
         );
-        switch(
-            ui,
-            &mut self.settings.tab_icons,
-            crate::lang::tr("Kind icon and number on tabs"),
-        );
-        row(ui, &crate::lang::tr("Tab size"), |ui| {
-            let mut percent = (self.settings.tab_size * 100.0).round();
-            ui.spacing_mut().slider_width = 260.0;
-            if ui
-                .add(
-                    egui::Slider::new(&mut percent, 70.0..=180.0)
-                        .suffix(" %")
-                        .fixed_decimals(0),
-                )
-                .changed()
-            {
-                self.settings.tab_size = percent / 100.0;
-            }
-            if ui.small_button(crate::lang::tr("Reset")).clicked() {
-                self.settings.tab_size = 1.0;
-            }
-        });
-        {
-            let (label, hint) = (
-                "Tab color",
-                "Tabs with no color of their own. Off keeps them plain.",
-            );
-            let text = &mut self.settings.tab_color;
-            let mut on = crate::tabcolor::parse(text).is_some();
-            let mut color = crate::tabcolor::parse(text).unwrap_or(crate::theme::current().accent);
-            row(ui, &crate::lang::tr(label), |ui| {
-                let was = on;
-                switch(ui, &mut on, crate::lang::tr("Own"));
-                let changed = ui.color_edit_button_srgba(&mut color).changed();
-                if changed || on != was {
-                    *text = if on {
-                        crate::tabcolor::hex(color)
-                    } else {
-                        String::new()
-                    };
-                }
-                helper(ui, crate::lang::tr(hint));
-            });
-        }
         card_end(card, outer);
     }
 
-    /// The tab bar module: looks, and the colours file beside them.
+    /// Everything about the tabs: where they are, how they look, their colours.
     fn page_tabbar(&mut self, ui: &mut egui::Ui) {
-        use crate::tabstyle::*;
+        use crate::settings::Side;
+        use crate::tabs::style::*;
         page_title(ui, &crate::lang::tr("Tab bar"));
-        crate::menu::check(
-            ui,
-            &mut self.settings.tabbar.enabled,
-            crate::lang::tr("Switch the tab bar module on (also in Plugins)"),
-        );
-        if !self.settings.tabbar.enabled {
-            ui.weak(crate::lang::tr("Off: tabs have the plain look."));
-            return;
-        }
-        ui.add_space(6.0);
         let outer = ui;
+        let mut card = card_begin(outer, "Position");
+        let ui = &mut card.content_ui;
+        row(ui, &crate::lang::tr("Tab bar"), |ui| {
+            seg_group(ui, |ui| {
+                for side in Side::ALL {
+                    seg(
+                        ui,
+                        &mut self.settings.tab_bar,
+                        side,
+                        crate::lang::tr(side.name()),
+                    );
+                }
+            });
+        });
+        helper(
+            ui,
+            crate::lang::tr(
+                "Left and right show the tabs as a list; drag its edge to make it wider.",
+            ),
+        );
+        card_end(card, outer);
         let mut card = card_begin(outer, "Look");
         let ui = &mut card.content_ui;
         fn pick<T: Copy + PartialEq + 'static>(
@@ -4576,7 +4507,6 @@ impl App {
         }
         let t = &mut self.settings.tabbar;
         pick(ui, "Style", &mut t.look, Look::ALL, Look::name);
-        pick(ui, "Height", &mut t.height, Height::ALL, Height::name);
         pick(ui, "Protocol label", &mut t.proto, Proto::ALL, Proto::name);
         pick(ui, "PROD mark", &mut t.prod, Prod::ALL, Prod::name);
         pick(ui, "Close button", &mut t.close, Close::ALL, Close::name);
@@ -4601,8 +4531,52 @@ impl App {
         switch(
             ui,
             &mut t.host_dot,
-            crate::lang::tr("Status dot on tabs (a colour dot of the protocol replaces it)"),
+            crate::lang::tr("Connection state on tabs (the colour of the icon, or a dot)"),
         );
+        switch(
+            ui,
+            &mut self.settings.tab_icons,
+            crate::lang::tr("Kind icon on tabs"),
+        );
+        row(ui, &crate::lang::tr("Tab size"), |ui| {
+            let mut percent = (self.settings.tab_size * 100.0).round();
+            ui.spacing_mut().slider_width = 260.0;
+            if ui
+                .add(
+                    egui::Slider::new(&mut percent, 70.0..=180.0)
+                        .suffix(" %")
+                        .fixed_decimals(0),
+                )
+                .changed()
+            {
+                self.settings.tab_size = percent / 100.0;
+            }
+            if ui.small_button(crate::lang::tr("Reset")).clicked() {
+                self.settings.tab_size = 1.0;
+            }
+        });
+        {
+            let text = &mut self.settings.tab_color;
+            let mut on = crate::tabcolor::parse(text).is_some();
+            let mut color = crate::tabcolor::parse(text).unwrap_or(crate::theme::current().accent);
+            row(ui, &crate::lang::tr("Tab color"), |ui| {
+                let was = on;
+                switch(ui, &mut on, crate::lang::tr("Own"));
+                let changed = ui.color_edit_button_srgba(&mut color).changed();
+                if changed || on != was {
+                    *text = if on {
+                        crate::tabcolor::hex(color)
+                    } else {
+                        String::new()
+                    };
+                }
+                helper(
+                    ui,
+                    crate::lang::tr("Tabs with no color of their own. Off keeps them plain."),
+                );
+            });
+        }
+        let t = &mut self.settings.tabbar;
         {
             let mut own = crate::tabcolor::parse(&t.accent).is_some();
             let mut color = crate::tabcolor::parse(&t.accent)
@@ -4622,9 +4596,7 @@ impl App {
             });
         }
         if ui.small_button(crate::lang::tr("Reset the look")).clicked() {
-            let enabled = t.enabled;
             *t = TabBarSettings::default();
-            t.enabled = enabled;
         }
         card_end(card, outer);
         let mut card = card_begin(outer, "Colours (tabs_theme.toml)");
