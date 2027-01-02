@@ -650,7 +650,7 @@ pub struct Settings {
     /// Windows: closing the window hides it in the tray instead of quitting.
     pub tray_close: bool,
     pub dark_interface: bool,
-    /// Interface theme: `dark`, `refined_light`, `midnight`,
+    /// Interface theme: `dark`, `github_light`, `midnight`,
     /// `nord` or `custom`. Empty (old settings): taken from `dark_interface`.
     pub ui_theme: String,
     /// Colours of the Custom theme (`#rrggbb`).
@@ -1049,13 +1049,20 @@ impl Settings {
                 settings.icon_style = "outline".into();
             }
         }
+        // Light themes that are gone: GitHub Light, with its terminal colours
+        // unless a scheme of the user's own choice is set.
+        let was_light = crate::theme::REMOVED_LIGHT.contains(&settings.ui_theme.as_str())
+            || (settings.ui_theme.is_empty() && path.exists() && !settings.dark_interface);
+        if (was_light && settings.scheme == "xTemir") || settings.scheme == "Light" {
+            settings.scheme = "GitHub Light".into();
+        }
         if settings.ui_theme.is_empty() {
             settings.ui_theme = if !path.exists() {
                 "warm_dark".into()
             } else if settings.dark_interface {
                 "dark".into()
             } else {
-                "refined_light".into()
+                "github_light".into()
             };
         }
         // A theme that was removed (Light Clean, Light Soft, KDE) or is unknown.
@@ -1083,15 +1090,21 @@ mod look_tests {
         assert_eq!(Settings::load(&path).ui_theme, "dark");
         std::fs::write(&path, r#"{"dark_interface": false}"#).unwrap();
         let s = Settings::load(&path);
-        assert_eq!(s.ui_theme, "refined_light");
+        assert_eq!(s.ui_theme, "github_light");
         assert_eq!(s.frame_light.style, 1);
+        assert_eq!(s.scheme, "GitHub Light");
+        // A terminal scheme the user chose stays.
+        std::fs::write(&path, r#"{"ui_theme":"nord_light","scheme":"Monokai"}"#).unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.ui_theme, "github_light");
+        assert_eq!(s.scheme, "Monokai");
         std::fs::write(
             &path,
             r##"{"ui_theme":"light_soft","accent_override":"#112233"}"##,
         )
         .unwrap();
         let s = Settings::load(&path);
-        assert_eq!(s.ui_theme, "refined_light");
+        assert_eq!(s.ui_theme, "github_light");
         assert_eq!(s.accent_override, "#112233");
         std::fs::write(&path, r#"{"ui_theme":"oxygen"}"#).unwrap();
         assert_eq!(Settings::load(&path).ui_theme, "refined_dark");

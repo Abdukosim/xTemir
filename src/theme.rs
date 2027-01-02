@@ -76,14 +76,14 @@ pub const SCHEMES: &[Scheme] = &[
         ],
     ),
     scheme(
-        "Light",
+        "GitHub Light",
         0xffffff,
         0x1f2328,
         0x1f2328,
-        0xbcd6fb,
+        0xb6e3ff,
         [
-            0x24292f, 0xcf222e, 0x116329, 0x7d4e00, 0x0969da, 0x8250df, 0x1b7c83, 0x6e7781,
-            0x57606a, 0xa40e26, 0x1a7f37, 0x633c01, 0x218bff, 0xa475f9, 0x3192aa, 0x8c959f,
+            0x24292f, 0xcf222e, 0x116329, 0x953800, 0x0550ae, 0x8250df, 0x1b7c83, 0x6e7781,
+            0x57606a, 0xa40e26, 0x1a7f37, 0x633c01, 0x0969da, 0x6639ba, 0x136e75, 0x8c959f,
         ],
     ),
     scheme(
@@ -97,10 +97,46 @@ pub const SCHEMES: &[Scheme] = &[
     scheme(
         "Solarized Light",
         0xfdf6e3,
-        0x586e75,
-        0x586e75,
-        0xd9d2c0,
-        SOLARIZED,
+        0x073642,
+        0x073642,
+        0xe6d9a8,
+        [
+            0x073642, 0xc42724, 0x5c6e00, 0x8a6800, 0x1a6fae, 0xb02a6f, 0x1a7a72, 0x6b6a5e,
+            0x4f666e, 0xa5371a, 0x4d5c00, 0x735700, 0x125a8f, 0x5b60b0, 0x14665f, 0x839496,
+        ],
+    ),
+    scheme(
+        "One Light",
+        0xfafafa,
+        0x232429,
+        0x232429,
+        0xd3dcf5,
+        [
+            0x232429, 0xca1243, 0x35792f, 0x8f5e00, 0x3161d6, 0x9c239a, 0x0a7285, 0x6a6c74,
+            0x4f525d, 0xa80f38, 0x2a6325, 0x754d00, 0x2450b5, 0x831d81, 0x085d6d, 0x8e9099,
+        ],
+    ),
+    scheme(
+        "Catppuccin Latte",
+        0xeff1f5,
+        0x303246,
+        0x303246,
+        0xd5c4f5,
+        [
+            0x303246, 0xd20f39, 0x2b7a1c, 0xa24a00, 0x1e55d0, 0x8839ef, 0x0f7278, 0x6c6f85,
+            0x5c5f77, 0xb00d30, 0x236517, 0x873e00, 0x1746ad, 0x6f2ac9, 0x0b5d62, 0x8c8fa1,
+        ],
+    ),
+    scheme(
+        "Gruvbox Light",
+        0xfbf1c7,
+        0x282828,
+        0x282828,
+        0xeac98a,
+        [
+            0x282828, 0x9d0006, 0x5f5b0a, 0x8f5a0c, 0x076678, 0x8f3f71, 0x3a6b47, 0x665c54,
+            0x504945, 0x7c0005, 0x4c4908, 0x75490a, 0x055260, 0x74325b, 0x2e5639, 0x7c6f64,
+        ],
     ),
     scheme(
         "Dracula",
@@ -166,6 +202,12 @@ pub fn all() -> Vec<&'static Scheme> {
 }
 
 pub fn find(name: &str) -> &'static Scheme {
+    // The old "Light" scheme is GitHub Light now.
+    let name = if name == "Light" {
+        "GitHub Light"
+    } else {
+        name
+    };
     all()
         .into_iter()
         .find(|s| s.name == name)
@@ -375,9 +417,11 @@ pub const THEMES: &[(&str, &str)] = &[
     ("dark", "Dark"),
     ("warm_dark", "Warm Dark / Ember"),
     ("refined_dark", "Dark (refined)"),
-    ("refined_light", "Warm Light"),
-    ("nord_light", "Nord Light / Glacier"),
-    ("calm_soft", "Calm Soft Light"),
+    ("github_light", "GitHub Light"),
+    ("solarized_light", "Solarized Light"),
+    ("one_light", "One Light"),
+    ("catppuccin_latte", "Catppuccin Latte"),
+    ("gruvbox_light", "Gruvbox Light"),
     ("refined_nord", "Nord (refined)"),
     ("midnight", "Midnight"),
     ("nord", "Nord / Slate"),
@@ -408,15 +452,39 @@ pub const ACCENTS: &[(&str, &str)] = &[
     ("#8a6fc0", "Violet"),
 ];
 
+/// Light themes that are gone; GitHub Light took their place.
+pub const REMOVED_LIGHT: &[&str] = &[
+    "refined_light",
+    "nord_light",
+    "calm_soft",
+    "light_clean",
+    "light_soft",
+    "kde_oxygen",
+    "kde_breeze_light",
+];
+
 /// The theme to use for a saved name: a removed or unknown theme falls back
-/// to the default (the warm light one for the removed light themes).
+/// to a default (GitHub Light for the removed light themes).
 pub fn known_theme(name: &str) -> &'static str {
     if let Some((k, _)) = THEMES.iter().find(|(k, _)| *k == name) {
         return k;
     }
-    match name {
-        "light_clean" | "light_soft" | "kde_oxygen" | "kde_breeze_light" => "refined_light",
-        _ => "refined_dark",
+    if REMOVED_LIGHT.contains(&name) {
+        "github_light"
+    } else {
+        "refined_dark"
+    }
+}
+
+/// The terminal scheme that goes with a light interface theme.
+pub fn light_scheme(theme: &str) -> Option<&'static str> {
+    match theme {
+        "github_light" => Some("GitHub Light"),
+        "solarized_light" => Some("Solarized Light"),
+        "one_light" => Some("One Light"),
+        "catppuccin_latte" => Some("Catppuccin Latte"),
+        "gruvbox_light" => Some("Gruvbox Light"),
+        _ => None,
     }
 }
 
@@ -504,58 +572,91 @@ fn base_palette(theme: &str, custom: &CustomColors) -> Palette {
             error: rgb(0xec6a6e),
             info: rgb(0xa98bf0),
         },
-        // The three light themes follow the mockups (theme-warm-light,
-        // theme-nord-light, theme-calm-soft) token by token.
-        "refined_light" => Palette {
+        // The light themes follow the mockups (mockups/light).
+        "github_light" => Palette {
             dark: false,
-            panel: c(0xeb, 0xe5, 0xdc),
-            window: c(0xf3, 0xef, 0xe8),
-            sunken: c(0xff, 0xff, 0xff),
-            faint: c(0xfa, 0xf7, 0xf2),
-            text: c(0x2d, 0x26, 0x20),
-            weak_text: c(0x76, 0x6b, 0x5f),
-            line: c(0xd8, 0xcf, 0xc2),
-            button: c(0xef, 0xea, 0xe1),
-            button_hover: c(0xe5, 0xdd, 0xd0),
-            accent: c(0xb0, 0x6d, 0x32),
-            ok: rgb(0x3c7a34),
-            warn: rgb(0x935f00),
-            error: rgb(0xb93a30),
-            info: rgb(0x7350b0),
+            panel: rgb(0xf6f8fa),
+            window: rgb(0xffffff),
+            sunken: rgb(0xffffff),
+            faint: rgb(0xf6f8fa),
+            text: rgb(0x1f2328),
+            weak_text: rgb(0x59636e),
+            line: rgb(0xd0d7de),
+            button: rgb(0xf6f8fa),
+            button_hover: rgb(0xeaeef2),
+            accent: rgb(0x0969da),
+            ok: rgb(0x116329),
+            warn: rgb(0x953800),
+            error: rgb(0xcf222e),
+            info: rgb(0x8250df),
         },
-        "nord_light" => Palette {
+        "solarized_light" => Palette {
             dark: false,
-            panel: c(0xdc, 0xe1, 0xea),
-            window: c(0xe5, 0xe9, 0xf0),
-            sunken: c(0xf4, 0xf6, 0xf9),
-            faint: c(0xec, 0xef, 0xf4),
-            text: c(0x2e, 0x34, 0x40),
-            weak_text: c(0x64, 0x70, 0x84),
-            line: c(0xc6, 0xcf, 0xdc),
-            button: c(0xe1, 0xe6, 0xee),
-            button_hover: c(0xd4, 0xdb, 0xe6),
-            accent: c(0x4c, 0x70, 0x93),
-            ok: rgb(0x3b7350),
-            warn: rgb(0x85600f),
-            error: rgb(0xb23a48),
-            info: rgb(0x74549a),
+            panel: rgb(0xeee8d5),
+            window: rgb(0xfdf6e3),
+            sunken: rgb(0xfdf6e3),
+            faint: rgb(0xeee8d5),
+            text: rgb(0x073642),
+            weak_text: rgb(0x4f666e),
+            line: rgb(0xd3cbb3),
+            button: rgb(0xeee8d5),
+            button_hover: rgb(0xe4ddc8),
+            accent: rgb(0x1a6fae),
+            ok: rgb(0x5c6e00),
+            warn: rgb(0x8a6800),
+            error: rgb(0xc42724),
+            info: rgb(0x5b60b0),
         },
-        "calm_soft" => Palette {
+        "one_light" => Palette {
             dark: false,
-            panel: c(0xe2, 0xde, 0xd7),
-            window: c(0xea, 0xe7, 0xe2),
-            sunken: c(0xfa, 0xf9, 0xf7),
-            faint: c(0xf4, 0xf2, 0xee),
-            text: c(0x2a, 0x29, 0x27),
-            weak_text: c(0x70, 0x6b, 0x63),
-            line: c(0xd2, 0xcc, 0xc2),
-            button: c(0xe7, 0xe3, 0xdc),
-            button_hover: c(0xdc, 0xd7, 0xce),
-            accent: c(0x5b, 0x7b, 0x7a),
-            ok: rgb(0x3f7345),
-            warn: rgb(0x85600f),
-            error: rgb(0xb03c38),
-            info: rgb(0x6d5a9c),
+            panel: rgb(0xeaeaeb),
+            window: rgb(0xfafafa),
+            sunken: rgb(0xfafafa),
+            faint: rgb(0xeaeaeb),
+            text: rgb(0x232429),
+            weak_text: rgb(0x5c5e66),
+            line: rgb(0xd0d0d3),
+            button: rgb(0xeaeaeb),
+            button_hover: rgb(0xdfdfe1),
+            accent: rgb(0x3b66d6),
+            ok: rgb(0x35792f),
+            warn: rgb(0x8f5e00),
+            error: rgb(0xca1243),
+            info: rgb(0xa626a4),
+        },
+        "catppuccin_latte" => Palette {
+            dark: false,
+            panel: rgb(0xe6e9ef),
+            window: rgb(0xeff1f5),
+            sunken: rgb(0xeff1f5),
+            faint: rgb(0xe6e9ef),
+            text: rgb(0x303246),
+            weak_text: rgb(0x5c5f77),
+            line: rgb(0xccd0da),
+            button: rgb(0xe6e9ef),
+            button_hover: rgb(0xdce0e8),
+            accent: rgb(0x8839ef),
+            ok: rgb(0x2b7a1c),
+            warn: rgb(0xa24a00),
+            error: rgb(0xd20f39),
+            info: rgb(0x6f42c1),
+        },
+        "gruvbox_light" => Palette {
+            dark: false,
+            panel: rgb(0xf2e5bc),
+            window: rgb(0xfbf1c7),
+            sunken: rgb(0xfbf1c7),
+            faint: rgb(0xf2e5bc),
+            text: rgb(0x282828),
+            weak_text: rgb(0x5a4f47),
+            line: rgb(0xd5c4a1),
+            button: rgb(0xf2e5bc),
+            button_hover: rgb(0xebdbb2),
+            accent: rgb(0xaf3a03),
+            ok: rgb(0x5f5b0a),
+            warn: rgb(0x8f5a0c),
+            error: rgb(0x9d0006),
+            info: rgb(0x8f3f71),
         },
         "refined_nord" => Palette {
             dark: true,
@@ -1145,15 +1246,23 @@ mod tests {
     }
 
     #[test]
-    fn light_themes_are_never_pure_white() {
-        for name in ["refined_light", "nord_light", "calm_soft"] {
-            let p = palette(name, &CustomColors::default());
-            assert!(!p.dark);
-            for c in [p.panel, p.window, p.faint, p.button] {
-                assert_ne!(c, Color32::WHITE, "{name}");
-                assert!(c.r() < 0xfa || c.g() < 0xfa || c.b() < 0xfa, "{name}");
+    fn every_light_theme_has_a_light_terminal_scheme() {
+        for (key, name) in THEMES {
+            let Some(scheme) = light_scheme(key) else {
+                continue;
+            };
+            assert_eq!(scheme, *name);
+            assert!(!palette(key, &CustomColors::default()).dark, "{key}");
+            let s = find(scheme);
+            assert_eq!(s.name, scheme);
+            assert!(contrast(s.foreground, s.background) >= 7.0, "{key}");
+            // Everything but the last, faint grey can be read.
+            for i in 0..15 {
+                let have = contrast(s.ansi(i), s.background);
+                assert!(have >= 3.0, "{key}: ansi {i} {have:.2}");
             }
         }
+        assert_eq!(find("Light").name, "GitHub Light");
     }
 
     /// Status colours, the accent and the quiet text can be read on every
@@ -1219,13 +1328,8 @@ mod tests {
 
     #[test]
     fn removed_themes_fall_back_without_error() {
-        for old in [
-            "light_clean",
-            "light_soft",
-            "kde_oxygen",
-            "kde_breeze_light",
-        ] {
-            assert_eq!(known_theme(old), "refined_light");
+        for old in REMOVED_LIGHT {
+            assert_eq!(known_theme(old), "github_light");
         }
         assert_eq!(known_theme("kde_breeze_dark"), "refined_dark");
         assert_eq!(known_theme("midnight"), "midnight");
@@ -1234,19 +1338,19 @@ mod tests {
 
     #[test]
     fn the_accent_override_changes_only_the_accent() {
-        let plain = palette("refined_light", &CustomColors::default());
+        let plain = palette("github_light", &CustomColors::default());
         let custom = CustomColors {
             accent_override: "#112233".into(),
             ..Default::default()
         };
-        let p = palette("refined_light", &custom);
+        let p = palette("github_light", &custom);
         assert_eq!(p.accent, Color32::from_rgb(0x11, 0x22, 0x33));
         assert_eq!(p.window, plain.window);
         let bad = CustomColors {
             accent_override: "nope".into(),
             ..Default::default()
         };
-        assert_eq!(palette("refined_light", &bad).accent, plain.accent);
+        assert_eq!(palette("github_light", &bad).accent, plain.accent);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Color themes
 
-xTemir ships with several terminal color schemes (Dark, Desert, Light, Solarized, Monokai, ...). Choose one under **Options > Window > Appearance > Colors**.
+xTemir ships with several terminal color schemes (Dark, Desert, Solarized, Monokai, GitHub Light, ...). Choose one under **Options > Window > Appearance > Colors**.
 
 ## Your own theme
 

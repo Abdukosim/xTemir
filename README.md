@@ -41,7 +41,7 @@ bug reports are welcome.
 - A notice in the window when a new version has been released
 - *Options > SSH > Options*: connect to old SSH servers (old key exchange,
   CBC/3DES ciphers, ssh-rsa/ssh-dss) for all sessions, or per session
-- Monospace font and size, colour schemes (Desert, Dark, Light, Solarized,
+- Monospace font and size, colour schemes (Desert, Dark, Solarized, five light ones,
   Dracula, Nord, Green on Black)
 - Optional master password that encrypts the sessions file
 - Tabs with connection status, reconnect, Quick Connect

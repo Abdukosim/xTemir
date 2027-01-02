@@ -4199,6 +4199,15 @@ impl App {
         if self.settings.font != before.font {
             self.apply_font(ctx);
         }
+        // A light theme brings its light terminal colours; leaving it takes
+        // them away again.
+        if self.settings.ui_theme != before.ui_theme {
+            if let Some(scheme) = theme::light_scheme(&self.settings.ui_theme) {
+                self.settings.scheme = scheme.into();
+            } else if theme::light_scheme(&before.ui_theme) == Some(self.settings.scheme.as_str()) {
+                self.settings.scheme = "xTemir".into();
+            }
+        }
         if self.settings.ui_theme != before.ui_theme
             || self.settings.custom_accent != before.custom_accent
             || self.settings.custom_background != before.custom_background
