@@ -11,7 +11,7 @@
 //! 6 the server certificate changed (old and new fingerprint on two lines),
 //! 7 why it ends (u8, see `End`; before 4), 8 remote cursor (u8: 0 arrow,
 //! 1 none, 2 picture: w, h, hot x, hot y u16, RGBA), 9 link (ping ms, bytes
-//! down, bytes up in the last second; u32).
+//! down, bytes up in the last second; u32), 10 encrypted (VNC: u8, 1 TLS).
 //!
 //! xTemir -> plugin: 10 key (pressed u8, key name), 11 modifiers (bit 1 ctrl,
 //! 2 alt, 4 shift), 12 mouse move (x, y u16 in remote pixels), 13 mouse button
@@ -224,6 +224,8 @@ struct Shared {
     /// A cursor picture that is not a texture yet.
     cursor_new: Option<(egui::ColorImage, [u16; 2])>,
     link: Option<Link>,
+    /// VNC: whether the connection is encrypted (message 10).
+    encrypted: Option<bool>,
     /// The user asked to disconnect: do not connect again by itself.
     user_closed: bool,
 }
@@ -513,6 +515,7 @@ impl Frames {
                     s.cert = Some((old.to_string(), new.to_string()));
                 }
                 7 => s.end = body.first().copied(),
+                10 => s.encrypted = body.first().map(|&v| v != 0),
                 8 => match body.first() {
                     Some(0) => s.cursor = Cursor::Arrow,
                     Some(1) => s.cursor = Cursor::Hidden,
@@ -798,13 +801,16 @@ impl Frames {
             );
             let mut bar = RdpBar::new(ui.scope_id().with("rdp bar"), host, env, profile);
             bar.files = true;
-            bar.remote_files = !rdp;
+            if !rdp {
+                bar.set_vnc();
+            }
             bar
         });
         // The settings say where the bar is and how the picture is scaled.
         bar.place = *place;
         bar.scale = Scale::from_code(place.scale);
         bar.link = link;
+        bar.encrypted = lock(&self.shared).encrypted;
         let (bar_scale, keep_aspect) = (bar.scale, bar.keep_aspect);
         let fit = (avail.width() / w).min(avail.height() / h);
         let is_rdp = lock(&self.cfg).as_ref().is_none_or(|c| c.rdp);

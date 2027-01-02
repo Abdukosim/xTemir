@@ -573,8 +573,11 @@ pub struct RdpBar {
     toast: Option<(String, Instant)>,
     /// Show the file transfer button.
     pub files: bool,
-    /// The button opens the file window of the caller (VNC), not the share box.
-    pub remote_files: bool,
+    /// A VNC tab: only what VNC can do is offered, and the files button opens
+    /// the file window of the caller, not the share box.
+    pub vnc: bool,
+    /// VNC: whether the connection is encrypted, once the plugin said so.
+    pub encrypted: Option<bool>,
     /// Where the bar and the box are, so that clicks there stay out of the
     /// remote picture.
     covered: Vec<Rect>,
@@ -605,8 +608,32 @@ impl RdpBar {
             open: Open::None,
             toast: None,
             files: true,
-            remote_files: false,
+            vnc: false,
+            encrypted: None,
             covered: Vec::new(),
+        }
+    }
+
+    /// Makes this the bar of a VNC tab. "Custom" is a set of RDP switches, so
+    /// a host saved with it is Medium here (as in the plugin).
+    pub fn set_vnc(&mut self) {
+        self.vnc = true;
+        for p in [&mut self.profile, &mut self.applied] {
+            if p.speed == Speed::Custom {
+                p.speed = Speed::Medium;
+            }
+        }
+    }
+
+    /// The security line of the tooltip.
+    fn security(&self) -> Option<&'static str> {
+        match (self.vnc, self.encrypted) {
+            (false, _) => Some("TLS + NLA"),
+            (true, Some(true)) => Some("TLS"),
+            (true, Some(false)) => {
+                Some("Not encrypted: the screen and what you type can be read on the way")
+            }
+            (true, None) => None,
         }
     }
 
@@ -797,7 +824,10 @@ impl RdpBar {
             grip(ui, vertical).on_hover_text(crate::lang::tr("Drag to move the bar to any edge"));
 
         // The state of the connection.
-        let mut tip = format!("{}\nTLS + NLA", self.host);
+        let mut tip = self.host.clone();
+        if let Some(line) = self.security() {
+            tip += &format!("\n{}", crate::lang::tr(line));
+        }
         let mut ping = None;
         if let Some(link) = self.link {
             if link.ping_ms > 0 {
@@ -810,7 +840,21 @@ impl RdpBar {
                 link.up / 1024
             );
         }
-        status_dot(ui, ping, vertical).on_hover_text(tip);
+        status_dot(ui, ping, vertical).on_hover_text(tip.as_str());
+        if self.vnc && self.encrypted == Some(false) {
+            let text = if vertical {
+                "!".to_string()
+            } else {
+                crate::lang::tr("No TLS")
+            };
+            ui.label(
+                egui::RichText::new(text)
+                    .size(11.5)
+                    .strong()
+                    .color(pal::yellow()),
+            )
+            .on_hover_text(tip);
+        }
         if let Some(env) = self.env {
             let r = badge(ui, env);
             let r = ui.interact(r.rect, self.id.with("env badge"), Sense::click());
@@ -856,7 +900,7 @@ impl RdpBar {
                 tip,
             );
             if r.clicked() {
-                if self.remote_files {
+                if self.vnc {
                     events.push(BarEvent::Files);
                 } else {
                     self.toggle(Open::Files);
@@ -997,7 +1041,7 @@ impl RdpBar {
             Open::More => {
                 let at = self.at(anchor.more, bar);
                 // The VNC plugin knows only the first keys.
-                let keys = if self.remote_files {
+                let keys = if self.vnc {
                     &SpecialKey::BASIC[..]
                 } else {
                     &SpecialKey::ALL[..]
@@ -1190,88 +1234,113 @@ impl RdpBar {
         let mut configure = false;
         let host = self.short_host().to_string();
         let dirty = self.profile != self.applied;
+        let (vnc, encrypted) = (self.vnc, self.encrypted);
         let profile = &mut self.profile;
         let as_default = &mut self.as_default;
         let rect = popup(ctx, self.id.with("conn"), at, 430.0, |ui| {
             box_title(ui, Icon::Gear, "Connection settings");
             section_icon(ui, Icon::Gauge, "Speed & quality");
-            let modes = [
-                (
-                    Speed::Low,
-                    "Low \u{2014} Fastest (low bandwidth, disables effects)",
-                ),
-                (
-                    Speed::Medium,
-                    "Medium \u{2014} Balanced (standard performance, recommended)",
-                ),
-                (
-                    Speed::Quality,
-                    "Quality / High \u{2014} Best graphics (high bandwidth, font smoothing)",
-                ),
-                (Speed::Custom, "Custom... (Advanced fine-tuning)"),
-            ];
-            for (s, text) in modes {
-                if radio_row(ui, text, profile.speed == s).clicked() {
-                    if s == Speed::Custom {
-                        profile.make_custom();
-                    } else {
+            if vnc {
+                let modes = [
+                    (Speed::Low, "Low \u{2014} Fewer screen updates (slow links)"),
+                    (Speed::Medium, "Medium \u{2014} Balanced"),
+                    (
+                        Speed::Quality,
+                        "Quality / High \u{2014} Most updates (fast links)",
+                    ),
+                ];
+                for (s, text) in modes {
+                    if radio_row(ui, text, profile.speed == s).clicked() {
                         profile.speed = s;
                     }
                 }
-            }
-            ui.add_space(2.0);
-            let (mut smoothing, mut themes, mut fx) = profile.quick();
-            let (mut c1, mut c2, mut c3) = (false, false, false);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                c1 = check_box(ui, "Font smoothing", &mut smoothing);
-                c2 = check_box(ui, "Visual themes", &mut themes);
-                c3 = check_box(ui, "Wallpaper & animations", &mut fx);
-            });
-            if c1 || c2 || c3 {
-                profile.make_custom();
-                profile.smoothing = smoothing;
-                profile.themes = themes;
-                profile.wallpaper = fx;
-                profile.animations = fx;
-                profile.shadows = fx;
-            }
-            if profile.speed == Speed::Custom {
-                switch_row(ui, "Shadows & cursor effects", &mut profile.shadows);
-                switch_row(ui, "32-bit colour", &mut profile.depth32);
-            }
-            let bandwidth = match profile.speed {
-                Speed::Low => "Low bandwidth",
-                Speed::Medium => "Medium bandwidth",
-                Speed::Quality => "High bandwidth",
-                Speed::Custom => "Custom bandwidth",
-            };
-            let line = format!(
-                "{} {}",
-                crate::lang::tr("Current:"),
-                crate::lang::tr(bandwidth)
-            );
-            ui.add_space(2.0);
-            ui.label(egui::RichText::new(line).size(11.5).color(pal::muted()));
 
-            section_icon(ui, Icon::Share, "Sharing & Redirection");
-            switch_row(ui, "Clipboard (text and files)", &mut profile.clipboard);
-            if switch_link_row(
-                ui,
-                "File transfer (share folders)",
-                &mut profile.drive,
-                "Configure...",
-            ) {
-                configure = true;
-            }
-            switch_row(
-                ui,
-                "Printers (redirect local printers)",
-                &mut profile.printer,
-            );
+                section_icon(ui, Icon::Share, "Sharing & Redirection");
+                switch_row(ui, "Clipboard (text)", &mut profile.clipboard);
 
-            section_icon(ui, Icon::Lock, "Advanced & Security");
-            disabled_switch(ui, "Network level authentication (NLA)", true, "Always on");
+                section_icon(ui, Icon::Lock, "Advanced & Security");
+                if let Some(on) = encrypted {
+                    disabled_switch(ui, "Encryption (TLS)", on, "Set by the server");
+                }
+            } else {
+                let modes = [
+                    (
+                        Speed::Low,
+                        "Low \u{2014} Fastest (low bandwidth, disables effects)",
+                    ),
+                    (
+                        Speed::Medium,
+                        "Medium \u{2014} Balanced (standard performance, recommended)",
+                    ),
+                    (
+                        Speed::Quality,
+                        "Quality / High \u{2014} Best graphics (high bandwidth, font smoothing)",
+                    ),
+                    (Speed::Custom, "Custom... (Advanced fine-tuning)"),
+                ];
+                for (s, text) in modes {
+                    if radio_row(ui, text, profile.speed == s).clicked() {
+                        if s == Speed::Custom {
+                            profile.make_custom();
+                        } else {
+                            profile.speed = s;
+                        }
+                    }
+                }
+                ui.add_space(2.0);
+                let (mut smoothing, mut themes, mut fx) = profile.quick();
+                let (mut c1, mut c2, mut c3) = (false, false, false);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 14.0;
+                    c1 = check_box(ui, "Font smoothing", &mut smoothing);
+                    c2 = check_box(ui, "Visual themes", &mut themes);
+                    c3 = check_box(ui, "Wallpaper & animations", &mut fx);
+                });
+                if c1 || c2 || c3 {
+                    profile.make_custom();
+                    profile.smoothing = smoothing;
+                    profile.themes = themes;
+                    profile.wallpaper = fx;
+                    profile.animations = fx;
+                    profile.shadows = fx;
+                }
+                if profile.speed == Speed::Custom {
+                    switch_row(ui, "Shadows & cursor effects", &mut profile.shadows);
+                    switch_row(ui, "32-bit colour", &mut profile.depth32);
+                }
+                let bandwidth = match profile.speed {
+                    Speed::Low => "Low bandwidth",
+                    Speed::Medium => "Medium bandwidth",
+                    Speed::Quality => "High bandwidth",
+                    Speed::Custom => "Custom bandwidth",
+                };
+                let line = format!(
+                    "{} {}",
+                    crate::lang::tr("Current:"),
+                    crate::lang::tr(bandwidth)
+                );
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(line).size(11.5).color(pal::muted()));
+
+                section_icon(ui, Icon::Share, "Sharing & Redirection");
+                switch_row(ui, "Clipboard (text and files)", &mut profile.clipboard);
+                if switch_link_row(
+                    ui,
+                    "File transfer (share folders)",
+                    &mut profile.drive,
+                    "Configure...",
+                ) {
+                    configure = true;
+                }
+                switch_row(
+                    ui,
+                    "Printers (redirect local printers)",
+                    &mut profile.printer,
+                );
+
+                section_icon(ui, Icon::Lock, "Advanced & Security");
+                disabled_switch(ui, "Network level authentication (NLA)", true, "Always on");
+            }
 
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -1352,7 +1421,7 @@ impl RdpBar {
         let dirty = self.profile != self.applied;
         let active = self.applied.clipboard;
         // The RDP plugin has no clipboard elsewhere; VNC does.
-        let windows_only = !self.remote_files && !cfg!(windows);
+        let windows_only = !self.vnc && !cfg!(windows);
         let changed = self.profile.clipboard != self.applied.clipboard;
         let profile = &mut self.profile;
         let rect = popup(ctx, self.id.with("clip"), at, 380.0, |ui| {
