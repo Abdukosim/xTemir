@@ -278,7 +278,7 @@ impl Files {
                     }
                 });
                 if let Some(e) = &self.error {
-                    ui.colored_label(crate::theme::error(), e);
+                    ui.colored_label(crate::theme::error(), crate::lang::msg(e));
                 }
                 let mut enter: Option<String> = None;
                 egui::ScrollArea::vertical()
@@ -417,7 +417,10 @@ impl Files {
                                             ui.colored_label(crate::theme::ok(), tr("Done"));
                                         }
                                         State::Failed(e) => {
-                                            ui.colored_label(crate::theme::error(), e);
+                                            ui.colored_label(
+                                                crate::theme::error(),
+                                                crate::lang::msg(e),
+                                            );
                                         }
                                     }
                                 });
