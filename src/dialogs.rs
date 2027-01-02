@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 
 use crate::app::{Action, App};
 use crate::config::{Session, normalize_folder};
-use crate::icons::{self, Glyph, Look};
+use crate::icons::{self, Look};
 use crate::keystore::KeePass;
 use crate::options::{OptionsState, Page};
 use crate::{ssh, view};
@@ -238,6 +238,37 @@ fn page_glyph(painter: &egui::Painter, r: egui::Rect, kind: u8, color: egui::Col
             painter.add(egui::Shape::closed_line(pts, w));
         }
     }
+}
+
+/// The icon of a host in its properties: what it has now, and the picker.
+fn session_icon_row(ui: &mut egui::Ui, draft: &mut Session, dir: &std::path::Path) {
+    let open_id = ui.make_persistent_id("session icon picker");
+    let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+    ui.horizontal(|ui| {
+        ui.label(crate::lang::tr("Icon"));
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+        let weak = ui.visuals().text_color();
+        crate::kindicon::session_icon(ui, rect, draft, weak, dir);
+        if crate::ui::secondary(ui, crate::lang::tr("Choose…")).clicked() {
+            open = !open;
+        }
+        if !draft.icon.is_empty()
+            && crate::ui::secondary(ui, crate::lang::tr("Automatic")).clicked()
+        {
+            draft.icon.clear();
+        }
+    });
+    if open {
+        let mut look = if draft.icon.is_empty() {
+            Look::default()
+        } else {
+            Look::parse(&draft.icon)
+        };
+        if crate::iconpick::show(ui, "session icon", &mut look, dir) {
+            draft.icon = look.to_text();
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(open_id, open));
 }
 
 /// The glyph kind of each page of the session dialog.
@@ -480,6 +511,8 @@ impl App {
                     520.0
                 } else if matches!(dialog, Dialog::Edit { .. }) {
                     (ctx.content_rect().width() - 60.0).clamp(520.0, 900.0)
+                } else if matches!(dialog, Dialog::Folder { .. }) {
+                    440.0
                 } else if matches!(dialog, Dialog::Color { .. }) {
                     540.0
                 } else if matches!(dialog, Dialog::CloseTab(_) | Dialog::CloseTabs(_) | Dialog::Quit) {
@@ -680,6 +713,8 @@ let (ssh, serial, local) =
                                 "Own colors for this host, so that its tabs are not mistaken for another server's.",
                             ));
                             ui.add_space(4.0);
+                            session_icon_row(ui, draft, &icons::dir_of(&self.path));
+                            ui.add_space(8.0);
                             crate::tabcolor::editor(
                                 ui,
                                 "session",
@@ -1398,94 +1433,7 @@ let (ssh, serial, local) =
                         let mut look = Look::parse(icon);
                         let icon_dir = icons::dir_of(&self.path);
                         ui.label(crate::lang::tr("Icon"));
-                        ui.horizontal_wrapped(|ui| {
-                            let color = match look.glyph {
-                                Glyph::Char(_) | Glyph::Kind(_) => look.color,
-                                Glyph::Image(_) => Look::default().color,
-                            };
-                            for (kind, label) in crate::kindicon::KINDS {
-                                let chosen = look.glyph == Glyph::Kind((*kind).to_string());
-                                let (rect, response) = ui.allocate_exact_size(
-                                    egui::vec2(28.0, 26.0),
-                                    egui::Sense::click(),
-                                );
-                                if chosen || response.hovered() {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        4.0,
-                                        ui.visuals().widgets.hovered.weak_bg_fill,
-                                    );
-                                }
-                                crate::kindicon::draw(
-                                    ui,
-                                    rect.shrink(4.0),
-                                    kind,
-                                    color,
-                                );
-                                if response
-                                    .on_hover_text(crate::lang::tr(label))
-                                    .clicked()
-                                {
-                                    look.glyph = Glyph::Kind((*kind).to_string());
-                                    look.color = color;
-                                }
-                            }
-                            ui.separator();
-                            for choice in icons::GLYPHS {
-                                let chosen = look.glyph == Glyph::Char((*choice).to_string());
-                                let text = egui::RichText::new(*choice).size(20.0).color(color);
-                                if ui.add(egui::Button::selectable(chosen, text)).clicked() {
-                                    look.glyph = Glyph::Char((*choice).to_string());
-                                    look.color = color;
-                                }
-                            }
-                        });
-                        ui.label(crate::lang::tr("Color"));
-                        ui.horizontal_wrapped(|ui| {
-                            for (label, color) in icons::COLORS {
-                                let chosen =
-                                    look.color == *color && !matches!(look.glyph, Glyph::Image(_));
-                                let (rect, response) = ui.allocate_exact_size(
-                                    egui::vec2(22.0, 22.0),
-                                    egui::Sense::click(),
-                                );
-                                ui.painter().rect_filled(rect.shrink(2.0), 3.0, *color);
-                                if chosen {
-                                    ui.painter().rect_stroke(
-                                        rect,
-                                        3.0,
-                                        egui::Stroke::new(2.0, ui.visuals().text_color()),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                }
-                                if response.on_hover_text(crate::lang::msg(label)).clicked() {
-                                    look.color = *color;
-                                    if matches!(look.glyph, Glyph::Image(_)) {
-                                        look.glyph = Look::default().glyph;
-                                    }
-                                }
-                            }
-                        });
-                        let imported = icons::list(&icon_dir);
-                        if imported.is_empty() {
-                            ui.weak(crate::lang::tr("Your own PNG or SVG icons: Options > Icons."));
-                        } else {
-                            ui.label(crate::lang::tr("Imported"));
-                            ui.horizontal_wrapped(|ui| {
-                                for name in &imported {
-                                    let chosen = look.glyph == Glyph::Image(name.clone());
-                                    let picture = egui::Image::new(format!(
-                                        "file://{}",
-                                        icon_dir.join(name).display()
-                                    ))
-                                    .fit_to_exact_size(egui::vec2(22.0, 22.0));
-                                    let button = egui::Button::image(picture).selected(chosen);
-                                    if ui.add(button).on_hover_text(name).clicked() {
-                                        look.glyph = Glyph::Image(name.clone());
-                                    }
-                                }
-                            });
-                        }
+                        crate::iconpick::show(ui, "group icon", &mut look, &icon_dir);
                         *icon = look.to_text();
                         ui.horizontal(|ui| {
                             if crate::ui::primary(ui, crate::lang::tr("Save")).clicked() || enter {

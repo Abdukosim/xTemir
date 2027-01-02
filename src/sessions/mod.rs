@@ -1296,6 +1296,11 @@ impl App {
                     }
                 });
             }
+            ui.separator();
+            if ui.button(crate::lang::tr("More icons…")).clicked() {
+                actions.push(Action::EditFolder(folder.to_string()));
+                ui.close();
+            }
         });
         if let Some(choice) = new_icon {
             match choice {
@@ -1869,7 +1874,8 @@ impl App {
                         egui::pos2(x, rect.center().y - isz / 2.0),
                         egui::vec2(isz, isz),
                     );
-                    crate::kindicon::draw(ui, r, crate::kindicon::kind_for_session(&session), weak);
+                    let dir = icons::dir_of(&self.path);
+                    crate::kindicon::session_icon(ui, r, &session, weak, &dir);
                     x += isz + 4.0;
                 }
                 let tags_on = self.settings.tag_cfg.badge_in_tree;

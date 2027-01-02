@@ -196,6 +196,11 @@ fn proto_pic(session: &Session) -> (Pic, Color32) {
     }
 }
 
+/// Whether a row shows the host's icon in place of the protocol picture.
+fn own_icon(session: &Session) -> bool {
+    !session.icon.is_empty() || crate::kindicon::tabler_on()
+}
+
 /// `5m`, `3d`: the time of `dashboard::ago` for a narrow column.
 fn short_ago(t: u64) -> String {
     let text = crate::dashboard::ago(t);
@@ -811,7 +816,9 @@ impl App {
                 None => {
                     let tint = color.unwrap_or(crate::menu::accent());
                     match crate::kindicon::kind_for_group(folder) {
-                        "folder" => pic_sized(&p, at.center(), Pic::Folder, tint, 0.95),
+                        "folder" if !crate::kindicon::tabler_on() => {
+                            pic_sized(&p, at.center(), Pic::Folder, tint, 0.95)
+                        }
                         kind => crate::kindicon::draw(ui, at, kind, tint),
                     }
                 }
@@ -1226,8 +1233,14 @@ impl App {
                 let tile =
                     Rect::from_min_size(pos2(left + 7.0, mid - side / 2.0), vec2(side, side));
                 p.rect_filled(tile, 6.0, v.extreme_bg_color);
-                let (pic, _) = proto_pic(session);
-                pic_sized(p, tile.center(), pic, v.text_color(), 0.85);
+                if own_icon(session) {
+                    let at = Rect::from_center_size(tile.center(), egui::Vec2::splat(side * 0.65));
+                    let dir = icons::dir_of(&self.path);
+                    crate::kindicon::session_icon(ui, at, session, v.text_color(), &dir);
+                } else {
+                    let (pic, _) = proto_pic(session);
+                    pic_sized(p, tile.center(), pic, v.text_color(), 0.85);
+                }
                 if self.settings.host_status {
                     // A ring in the colour of the card keeps the dot readable.
                     let c = tile.right_bottom() - vec2(1.5, 1.5);
@@ -1257,7 +1270,14 @@ impl App {
                 let mut x = left + 10.0;
                 if icon {
                     let (pic, color) = proto_pic(session);
-                    pic_sized(p, pos2(x + 7.0, mid), pic, color, 0.8);
+                    if own_icon(session) {
+                        let at =
+                            Rect::from_center_size(pos2(x + 7.0, mid), egui::Vec2::splat(14.0));
+                        let dir = icons::dir_of(&self.path);
+                        crate::kindicon::session_icon(ui, at, session, color, &dir);
+                    } else {
+                        pic_sized(p, pos2(x + 7.0, mid), pic, color, 0.8);
+                    }
                     x += 20.0;
                 }
                 let mut end = right;

@@ -2470,7 +2470,7 @@ impl App {
                                 _ => e.url.clone(),
                             };
                             let chosen = form.selected.as_deref() == Some(e.id.as_str());
-                            let r = item_row(ui, chosen, "key", &e.title, &sub, &e.tags, false);
+                            let r = item_row(ui, chosen, "key", None, &e.title, &sub, &e.tags, false);
                             if r.clicked() {
                                 pick = Some(e.id.clone());
                             }

@@ -400,6 +400,7 @@ impl App {
         page_title(ui, &crate::lang::tr("Sessions panel"));
         let before = self.settings.clone();
         let tr = crate::lang::tr;
+        let icon_dir = crate::icons::dir_of(&self.path);
         options_card(ui, "View", |ui| {
             let look = &mut self.settings.sessions_look;
             ui.horizontal_wrapped(|ui| {
@@ -652,31 +653,33 @@ impl App {
             row(ui, &tr("Colour strength"), |ui| {
                 slider(ui, egui::Slider::new(&mut look.group_tint, 0.0..=0.6));
             });
+            let open_id = ui.make_persistent_id("new group icon picker");
+            let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
             row(ui, &tr("Icon of a new group"), |ui| {
-                let cur = look
-                    .new_group_icon
-                    .strip_prefix("kind:")
-                    .and_then(|r| r.split_whitespace().next())
-                    .map(str::to_string);
-                egui::ComboBox::from_id_salt("new group icon")
-                    .selected_text(cur.clone().unwrap_or_else(|| tr("Automatic (by name)")))
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(cur.is_none(), tr("Automatic (by name)"))
-                            .clicked()
-                        {
-                            look.new_group_icon.clear();
-                        }
-                        for (kind, label) in crate::kindicon::KINDS {
-                            if ui
-                                .selectable_label(cur.as_deref() == Some(*kind), tr(label))
-                                .clicked()
-                            {
-                                look.new_group_icon = format!("kind:{kind} #8b949e");
-                            }
-                        }
-                    });
+                if look.new_group_icon.is_empty() {
+                    ui.weak(tr("Automatic (by name)"));
+                } else {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+                    let icon = crate::icons::Look::parse(&look.new_group_icon);
+                    crate::kindicon::paint_look(ui, rect, &icon, &icon_dir);
+                }
+                if crate::ui::secondary(ui, tr("Choose…")).clicked() {
+                    open = !open;
+                }
+                if !look.new_group_icon.is_empty()
+                    && crate::ui::secondary(ui, tr("Automatic")).clicked()
+                {
+                    look.new_group_icon.clear();
+                }
             });
+            if open {
+                let mut icon = crate::icons::Look::parse(&look.new_group_icon);
+                if crate::iconpick::show(ui, "new group icon", &mut icon, &icon_dir) {
+                    look.new_group_icon = icon.to_text();
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(open_id, open));
             helper(ui, tr("Right-click a group: Group look settings…"));
         });
         options_card(ui, "Groups", |ui| {
@@ -692,6 +695,12 @@ impl App {
                 tr("Number of hosts in a group header"),
             );
             switch(ui, &mut look.group_icons, tr("Group icons"));
+            row(ui, &tr("Icon set"), |ui| {
+                seg_group(ui, |ui| {
+                    seg(ui, &mut look.icon_set, 0, tr("Default"));
+                    seg(ui, &mut look.icon_set, 1, tr("Tabler (recommended)"));
+                });
+            });
             switch(
                 ui,
                 &mut look.auto_collapse,
