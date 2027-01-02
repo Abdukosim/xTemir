@@ -554,6 +554,148 @@ fn lock_button(ui: &mut egui::Ui, size: f32, color: Color32, tip: &str, enabled:
     response.clicked()
 }
 
+// Outline icons in one color with a label; the tooltip names the command.
+fn tool(
+    ui: &mut egui::Ui,
+    icon: &str,
+    color: Color32,
+    size: f32,
+    tip: &str,
+    enabled: bool,
+) -> bool {
+    let key = egui::Id::NULL.with("toolbar labels");
+    let labels: bool = ui.ctx().data(|d| d.get_temp(key)).unwrap_or(false);
+    let on: bool = ui
+        .ctx()
+        .data(|d| d.get_temp(egui::Id::NULL.with("toolbar active")))
+        .unwrap_or_default();
+    let active = on == (tip == "New Local Terminal") && on;
+    // The picked icon style (colored, glossy) is used only when asked for.
+    let own: bool = ui
+        .ctx()
+        .data(|d| d.get_temp(egui::Id::NULL.with("toolbar own icons")))
+        .unwrap_or(false);
+    let word = if labels {
+        match tip {
+            "New Local Terminal" => "Terminal",
+            "Quick Connect…" => "Quick",
+            "Connect selected session" => "Play",
+            "Reconnect" => "Refresh",
+            "Disconnect" => "Stop",
+            "Open SFTP" => "Folder",
+            "Lock (Ctrl+Shift+L)" => "Lock",
+            "Modern Hub" => "Hub",
+            "Global Options" => "Settings",
+            "Key generator" => "Key",
+            _ => "",
+        }
+    } else {
+        ""
+    };
+    let word = if word.is_empty() {
+        String::new()
+    } else {
+        crate::lang::tr(word).to_string()
+    };
+    let icons: crate::iconset::MenuIcons = ui
+        .ctx()
+        .data(|d| d.get_temp(egui::Id::NULL))
+        .unwrap_or_default();
+    let lookup = match tip {
+        "Global Options" => "Global Options…",
+        "Lock (Ctrl+Shift+L)" => "Lock xTemir",
+        other => other,
+    };
+    let picture = own
+        .then(|| crate::iconset::icon(ui, &icons, lookup, enabled))
+        .flatten();
+    let text_color = if enabled {
+        ui.visuals().text_color()
+    } else {
+        ui.visuals().weak_text_color().gamma_multiply(0.6)
+    };
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui.painter().layout_no_wrap(word.clone(), font, text_color);
+    let isize = if picture.is_some() {
+        size.max(16.0)
+    } else {
+        16.0
+    };
+    let pad = 9.0;
+    let gap = if word.is_empty() { 0.0 } else { 7.0 };
+    let width = pad * 2.0 + isize + gap + galley.size().x;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), Sense::click());
+    let response = if enabled {
+        response
+    } else {
+        response.on_disabled_hover_text("")
+    };
+    if ui.is_rect_visible(rect) {
+        let hover = enabled && response.hovered();
+        let fill = if active {
+            ui.visuals().widgets.hovered.weak_bg_fill
+        } else if hover {
+            ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(
+                if response.is_pointer_button_down_on() {
+                    1.0
+                } else {
+                    0.6
+                },
+            )
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, 6.0, fill);
+        let center = egui::pos2(rect.left() + pad + isize / 2.0, rect.center().y);
+        match picture {
+            Some(image) => {
+                let r = egui::Rect::from_center_size(center, egui::Vec2::splat(isize));
+                image.paint_at(ui, r);
+            }
+            None => outline_icon(ui.painter(), center, tip, text_color),
+        }
+        if !word.is_empty() {
+            ui.painter().galley(
+                egui::pos2(
+                    rect.left() + pad + isize + gap,
+                    rect.center().y - galley.size().y / 2.0,
+                ),
+                galley,
+                text_color,
+            );
+        }
+        if hover {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    }
+    let _ = (icon, color, size);
+    response.on_hover_text(crate::lang::tr(tip)).clicked()
+}
+
+/// The small arrow that folds the toolbar away, or brings it back.
+fn fold_button(ui: &mut egui::Ui, hide: bool, tip: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
+    let response = response.on_hover_text(crate::lang::tr(tip));
+    let color = if response.hovered() {
+        let fill = ui.visuals().widgets.hovered.weak_bg_fill;
+        ui.painter().rect_filled(rect, 3.0, fill);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.visuals().strong_text_color()
+    } else {
+        theme::current().weak_text
+    };
+    let d = if hide { -1.0 } else { 1.0 };
+    let c = rect.center();
+    let points = vec![
+        c + egui::vec2(-4.0, -2.0 * d),
+        c + egui::vec2(0.0, 2.0 * d),
+        c + egui::vec2(4.0, -2.0 * d),
+    ];
+    ui.painter()
+        .add(egui::Shape::line(points, egui::Stroke::new(1.6, color)));
+    response.clicked()
+}
+
 /// `HH:MM` as hour and minute, when it is a time of day.
 fn parse_time(text: &str) -> Option<(u32, u32)> {
     let (h, m) = text.trim().split_once(':')?;
@@ -664,6 +806,7 @@ pub enum Action {
     LockKeePass,
     ToggleManager,
     PinManager,
+    ToggleToolbar,
     About,
     Quit,
 }
@@ -3095,6 +3238,10 @@ impl App {
                 self.dialog = Some(Dialog::Options(Box::new(state)));
             }
             Action::LockKeePass => self.lock_keepass(),
+            Action::ToggleToolbar => {
+                self.settings.toolbar_visible = !self.settings.toolbar_visible;
+                self.save_settings();
+            }
             Action::ToggleManager => self.show_manager = !self.show_manager,
             Action::PinManager => {
                 self.settings.sidebar_pinned = !self.settings.sidebar_pinned;
@@ -3212,6 +3359,16 @@ impl App {
                 }
                 crate::menu::separator(ui);
                 crate::menu::section(ui, "Panels");
+                if crate::iconset::toggle(
+                    ui,
+                    "Tab Bar Position",
+                    "Toolbar",
+                    &mut self.settings.toolbar_visible,
+                )
+                .changed()
+                {
+                    self.save_settings();
+                }
                 crate::iconset::toggle(
                     ui,
                     "Session Manager",
@@ -3407,6 +3564,15 @@ impl App {
                     actions.push(Action::About);
                 }
             });
+            if !self.settings.toolbar_visible {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if fold_button(ui, false, "Show the toolbar") {
+                        actions.push(Action::ToggleToolbar);
+                    }
+                    // Small enough not to make the menu bar taller.
+                    self.end_buttons(ui, 14.0, actions);
+                });
+            }
         });
     }
 
@@ -3473,123 +3639,6 @@ impl App {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        // Outline icons in one color with a label; the tooltip names the command.
-        fn tool(
-            ui: &mut egui::Ui,
-            icon: &str,
-            color: Color32,
-            size: f32,
-            tip: &str,
-            enabled: bool,
-        ) -> bool {
-            let key = egui::Id::NULL.with("toolbar labels");
-            let labels: bool = ui.ctx().data(|d| d.get_temp(key)).unwrap_or(false);
-            let on: bool = ui
-                .ctx()
-                .data(|d| d.get_temp(egui::Id::NULL.with("toolbar active")))
-                .unwrap_or_default();
-            let active = on == (tip == "New Local Terminal") && on;
-            // The picked icon style (colored, glossy) is used only when asked for.
-            let own: bool = ui
-                .ctx()
-                .data(|d| d.get_temp(egui::Id::NULL.with("toolbar own icons")))
-                .unwrap_or(false);
-            let word = if labels {
-                match tip {
-                    "New Local Terminal" => "Terminal",
-                    "Quick Connect…" => "Quick",
-                    "Connect selected session" => "Play",
-                    "Reconnect" => "Refresh",
-                    "Disconnect" => "Stop",
-                    "Open SFTP" => "Folder",
-                    "Lock (Ctrl+Shift+L)" => "Lock",
-                    "Modern Hub" => "Hub",
-                    "Global Options" => "Settings",
-                    "Key generator" => "Key",
-                    _ => "",
-                }
-            } else {
-                ""
-            };
-            let word = if word.is_empty() {
-                String::new()
-            } else {
-                crate::lang::tr(word).to_string()
-            };
-            let icons: crate::iconset::MenuIcons = ui
-                .ctx()
-                .data(|d| d.get_temp(egui::Id::NULL))
-                .unwrap_or_default();
-            let lookup = match tip {
-                "Global Options" => "Global Options…",
-                "Lock (Ctrl+Shift+L)" => "Lock xTemir",
-                other => other,
-            };
-            let picture = own
-                .then(|| crate::iconset::icon(ui, &icons, lookup, enabled))
-                .flatten();
-            let text_color = if enabled {
-                ui.visuals().text_color()
-            } else {
-                ui.visuals().weak_text_color().gamma_multiply(0.6)
-            };
-            let font = egui::FontId::proportional(13.0);
-            let galley = ui.painter().layout_no_wrap(word.clone(), font, text_color);
-            let isize = if picture.is_some() {
-                size.max(16.0)
-            } else {
-                16.0
-            };
-            let pad = 9.0;
-            let gap = if word.is_empty() { 0.0 } else { 7.0 };
-            let width = pad * 2.0 + isize + gap + galley.size().x;
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), Sense::click());
-            let response = if enabled {
-                response
-            } else {
-                response.on_disabled_hover_text("")
-            };
-            if ui.is_rect_visible(rect) {
-                let hover = enabled && response.hovered();
-                let fill = if active {
-                    ui.visuals().widgets.hovered.weak_bg_fill
-                } else if hover {
-                    ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(
-                        if response.is_pointer_button_down_on() {
-                            1.0
-                        } else {
-                            0.6
-                        },
-                    )
-                } else {
-                    Color32::TRANSPARENT
-                };
-                ui.painter().rect_filled(rect, 6.0, fill);
-                let center = egui::pos2(rect.left() + pad + isize / 2.0, rect.center().y);
-                match picture {
-                    Some(image) => {
-                        let r = egui::Rect::from_center_size(center, egui::Vec2::splat(isize));
-                        image.paint_at(ui, r);
-                    }
-                    None => outline_icon(ui.painter(), center, tip, text_color),
-                }
-                if !word.is_empty() {
-                    ui.painter().galley(
-                        egui::pos2(
-                            rect.left() + pad + isize + gap,
-                            rect.center().y - galley.size().y / 2.0,
-                        ),
-                        galley,
-                        text_color,
-                    );
-                }
-                if hover {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-            }
-            let _ = (icon, color, size);
-            response.on_hover_text(crate::lang::tr(tip)).clicked()
-        }
         // In a narrow window the labels would run under the icons at the right
         // end, so only the icons are shown there.
         let labels = self.settings.toolbar_labels && {
@@ -3679,39 +3728,58 @@ impl App {
                 actions.push(Action::Options(Page::Credentials));
             }
             ui.add_space(8.0);
-            // The Sessions Hub, the server status and the lock sit at the right
-            // end, in this order from the left (added right to left).
-            let hub_open = self
-                .tabs
-                .get(self.active)
-                .is_some_and(|t| matches!(t.content, Content::Hub));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // The drawn padlock is the line icon; other styles have a picture.
-                let lock_tip = "Lock (Ctrl+Shift+L)";
-                let locked = if !crate::iconset::is_plain(&icons.style)
-                    || icons.map.contains_key("Lock xTemir")
-                {
-                    tool(ui, "🔒", amber, size, lock_tip, self.vault.is_some())
-                } else {
-                    lock_button(ui, size * 0.8 + 4.0, amber, lock_tip, self.vault.is_some())
-                };
-                if locked {
-                    actions.push(Action::Lock);
+                if fold_button(ui, true, "Hide the toolbar") {
+                    actions.push(Action::ToggleToolbar);
                 }
-                if self.settings.status.enabled {
-                    let id = self.tabs.get(self.active).map(|t| t.id);
-                    let on = id.is_some_and(|id| self.status.visible(&self.settings.status, id));
-                    if crate::status::button(ui, size * 0.8 + 4.0, green, "Server status", on) {
-                        actions.push(Action::Status);
-                    }
-                }
-                if self.settings.hub.enabled
-                    && hub_button(ui, size * 0.8 + 4.0, sky, "Modern Hub", true, hub_open)
-                {
-                    actions.push(Action::Hub);
-                }
+                self.end_buttons(ui, size * 0.8 + 4.0, actions);
             });
         });
+    }
+
+    /// The Sessions Hub, the server status and the lock: at the right end of
+    /// the toolbar, or of the menu bar when the toolbar is hidden. Added in a
+    /// right-to-left layout, so the lock comes first.
+    fn end_buttons(&self, ui: &mut egui::Ui, size: f32, actions: &mut Vec<Action>) {
+        let icons = crate::iconset::current(ui);
+        let amber = theme::warn();
+        let hub_open = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| matches!(t.content, Content::Hub));
+        // The drawn padlock is the line icon; other styles have a picture.
+        let lock_tip = "Lock (Ctrl+Shift+L)";
+        let shown = self.settings.toolbar_visible;
+        let locked = if shown
+            && (!crate::iconset::is_plain(&icons.style) || icons.map.contains_key("Lock xTemir"))
+        {
+            let size = icons.tool_size();
+            tool(ui, "🔒", amber, size, lock_tip, self.vault.is_some())
+        } else {
+            lock_button(ui, size, amber, lock_tip, self.vault.is_some())
+        };
+        if locked {
+            actions.push(Action::Lock);
+        }
+        if self.settings.status.enabled {
+            let id = self.tabs.get(self.active).map(|t| t.id);
+            let on = id.is_some_and(|id| self.status.visible(&self.settings.status, id));
+            if crate::status::button(ui, size, theme::ok(), "Server status", on) {
+                actions.push(Action::Status);
+            }
+        }
+        if self.settings.hub.enabled
+            && hub_button(
+                ui,
+                size,
+                crate::menu::accent(),
+                "Modern Hub",
+                true,
+                hub_open,
+            )
+        {
+            actions.push(Action::Hub);
+        }
     }
 
     /// The saved session a tab was opened from.
@@ -5012,11 +5080,13 @@ impl eframe::App for App {
             egui::Panel::top("menu").show(ui, |ui| {
                 self.menu(ui, &mut actions);
             });
-            egui::Panel::top("toolbar").show(ui, |ui| {
-                ui.add_space(1.0);
-                self.toolbar(ui, &mut actions);
-                ui.add_space(1.0);
-            });
+            if self.settings.toolbar_visible {
+                egui::Panel::top("toolbar").show(ui, |ui| {
+                    ui.add_space(1.0);
+                    self.toolbar(ui, &mut actions);
+                    ui.add_space(1.0);
+                });
+            }
             self.recover_banner(ui);
             self.update_banner(ui);
         }
